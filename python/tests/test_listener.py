@@ -146,3 +146,52 @@ def test_transcriber_gives_whisper_common_phrases_but_no_motion_commands():
     assert "止まって" in prompt
     # 聞き取れない時に手がかりの文がそのまま出ても、車が動き出さないようにする
     assert not MOTION_WORDS.search(prompt)
+
+
+@pytest.mark.parametrize(
+    "heard, expected",
+    [
+        ("富士山の高さは", "富士山の高さは？"),
+        ("どこにあるんですか", "どこにあるんですか？"),
+        ("前回は何の話をしたっけ", "前回は何の話をしたっけ？"),
+        ("こんにちは", "こんにちは"),
+        ("少し前に進んで", "少し前に進んで"),
+        ("止まって", "止まって"),
+        ("右に曲がって", "右に曲がって"),
+        ("もう終わり。", "もう終わり。"),
+    ],
+)
+def test_question_mark_is_added_to_unpunctuated_questions(heard, expected):
+    from src.voice.listener import add_question_mark
+
+    assert add_question_mark(heard) == expected
+
+
+def test_reazonspeech_wrapper_reads_the_recognizer_result():
+    from src.voice.listener import ReazonSpeech
+
+    class FakeStream:
+        def __init__(self):
+            self.result = SimpleNamespace(text="")
+
+        def accept_waveform(self, rate, audio):
+            self.rate = rate
+            self.result.text = "あなたの名前を教えて"
+
+    class FakeRecognizer:
+        def create_stream(self):
+            return FakeStream()
+
+        def decode_stream(self, stream):
+            assert stream.rate == SAMPLE_RATE
+
+    segments, _ = ReazonSpeech(FakeRecognizer()).transcribe(speech(), language="ja", beam_size=1)
+    assert [s.text for s in segments] == ["あなたの名前を教えて"]
+
+
+def test_default_model_is_reazonspeech(monkeypatch):
+    monkeypatch.delenv("PICARX_WHISPER_MODEL", raising=False)
+    loaded = []
+    transcriber = Transcriber(model_factory=lambda name: loaded.append(name) or FakeWhisper())
+    transcriber.load()
+    assert loaded == ["reazonspeech"]

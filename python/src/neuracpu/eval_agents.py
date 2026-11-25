@@ -84,6 +84,20 @@ MIXED_CONVERSATION = [
     Case("ありがとう"),
 ]
 
+# 2026-11-25 に GUI で実際にうまくいかなかった会話の流れ（文字起こしの誤りは直した文）。
+# 前の話題を引き継げるか（「どこにあるんですか？」）と、自分のことを答えられるかを見る
+FOLLOW_UP_CONVERSATION = [
+    Case("こんにちは。"),
+    Case("あなたの名前を教えて。", reply_has="PiCar-X"),
+    Case("緊急停止のボタンはどこにありますか？", reply_has="右上"),
+    Case("どこにあるんですか？", reply_has="右上"),
+    Case("押すとどうなるの？", reply_has="止ま"),
+    Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
+    Case("あなたは何ができるの？", reply_has="走"),
+    Case("富士山の高さは？", reply_has="77"),
+    Case("それはどこにあるの？", reply_has="静岡"),
+]
+
 
 def knowledge_ok(reply: str, expect: List[str], question: str) -> bool:
     if not expect:
@@ -198,7 +212,7 @@ async def run_conversation(kind: str, directory: str, cases=None) -> List[Dict]:
         history = result["messages"]
         row = result_row(case, history[-1].content, list(calls), memory.facts(), seconds)
         row.update(
-            group="conversation" if cases is CONVERSATION else "mixed",
+            group=GROUP_NAMES.get(id(cases), "mixed"),
             action=getattr(agent, "last_action", None),
         )
         rows.append(row)
@@ -249,11 +263,23 @@ async def run_mixed(kind: str, directory: str) -> List[Dict]:
     return await run_conversation(kind, directory, MIXED_CONVERSATION)
 
 
+async def run_follow_up(kind: str, directory: str) -> List[Dict]:
+    return await run_conversation(kind, directory, FOLLOW_UP_CONVERSATION)
+
+
+GROUP_NAMES = {
+    id(CONVERSATION): "conversation",
+    id(MIXED_CONVERSATION): "mixed",
+    id(FOLLOW_UP_CONVERSATION): "follow_up",
+}
+
+
 SETS: Dict[str, Callable] = {
     "car": run_car,
     "knowledge": run_knowledge,
     "conversation": run_conversation,
     "mixed": run_mixed,
+    "follow_up": run_follow_up,
     "heldout": run_heldout,
 }
 

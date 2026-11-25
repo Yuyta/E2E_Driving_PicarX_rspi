@@ -127,3 +127,33 @@ def test_wikipedia_backs_off_after_429():
     with pytest.raises(urllib.error.HTTPError):
         wiki.search("エベレストの標高は？")
     assert len(calls) == 2
+
+
+def test_table_cells_stay_separated():
+    from html.parser import HTMLParser
+    from types import SimpleNamespace
+
+    from src.neuracpu.sidecar import keep_table_cells
+
+    class TextHTMLParser(HTMLParser):  # NeuraCPU の読み取り器と同じ形
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+            self.skip_depth = 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.parts.append("\n")
+
+        def handle_data(self, data):
+            self.parts.append(data)
+
+    module = SimpleNamespace(_TextHTMLParser=TextHTMLParser)
+    keep_table_cells(module)
+    keep_table_cells(module)  # 2回呼んでも区切りは1つ
+    parser = TextHTMLParser()
+    parser.feed(
+        "<table><tr><td>Control Center を開く</td><td>uv run python -m src.gui.web</td></tr>"
+    )
+    text = "".join(parser.parts)
+    assert "Control Center を開く ｜ uv run python -m src.gui.web" in text

@@ -2,19 +2,61 @@
 
 - ボタンを押している間だけ録音する。車体にはマイクがないので、PC のそばで話す
 - 音声はメモリ上だけで扱い、ファイルに保存しない（個人情報を残さない）
-- 文字起こしは PC のローカルの Whisper で行い、音声をクラウドへ送らない
+- 文字起こしは PC のローカルで行い、音声をクラウドへ送らない
 
-`sounddevice`、`faster-whisper`、`numpy` は `uv sync --extra voice` で入れる。
+文字起こしの既定は ReazonSpeech（日本語専用、sherpa-onnx で CPU 実行）。発話の長さだけを
+計算するので、30秒分を毎回計算する Whisper small より約30倍速く（約0.08秒 対 約2.4秒）、
+合成音声の評価で読みの誤りも少なかった（2026-11-26、src.voice.eval_asr）。
+環境変数 PICARX_WHISPER_MODEL に Whisper のモデル名（small など）を入れると Whisper を使う。
+
+`sounddevice`、`faster-whisper`、`sherpa-onnx`、`numpy` は `uv sync --extra voice` で入れる。
 入っていなくても GUI は起動できるよう、使う時に読み込む。
 """
 
 import os
+import re
 import threading
+from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 SAMPLE_RATE = 16000
 WHISPER_MODEL_ENV = "PICARX_WHISPER_MODEL"
-DEFAULT_WHISPER_MODEL = "small"
+WHISPER_FALLBACK_MODEL = "small"
+REAZONSPEECH = "reazonspeech"
+DEFAULT_WHISPER_MODEL = REAZONSPEECH  # 既定のモデル名（名前は互換のため残す）
+REAZONSPEECH_REPO = "reazon-research/reazonspeech-k2-v2"
+REAZONSPEECH_FILES = {
+    "encoder": "encoder-epoch-99-avg-1.int8.onnx",
+    "decoder": "decoder-epoch-99-avg-1.int8.onnx",
+    "joiner": "joiner-epoch-99-avg-1.int8.onnx",
+    "tokens": "tokens.txt",
+}
+# 聞き取りで優先する語（Whisper の手がかりの文と同じ役目）。強さ 2.0 で、調整に使っていない文の
+# 読みの誤りが 3.1% → 2.7% に減った。走行の語は入れない（聞き違いで動き出さないように）
+HOTWORDS = (
+    "名前",
+    "緊急停止",
+    "ボタン",
+    "ハンドル",
+    "カメラ",
+    "センサー",
+    "電池",
+    "コントロールセンター",
+    "マニュアル",
+    "録画",
+    "天気",
+    "ニュース",
+    "右",
+    "左",
+)
+HOTWORDS_SCORE = 2.0
+ASR_THREADS = 4
+# ReazonSpeech は「？」を付けない。質問の終わり方なら補う（Agent は「？」も質問の手がかりにする）。
+# 「止まって」「曲がって」のような頼みごとに付けないよう、「って」は質問の終わり方に入れない
+QUESTION_END = re.compile(
+    r"(か|の|かな|っけ|は|どこ|何|なに|いつ|誰|だれ|どう|どれ|いくつ|いくら|なんで|なぜ)$"
+)
+GREETING_END = re.compile(r"(こんにちは|こんばんは)$")
 # 短すぎる録音は押し間違いとみなす
 MIN_SECONDS = 0.4
 MAX_SECONDS = 30.0
@@ -26,8 +68,12 @@ MAX_GAIN = 30.0
 # よく使う言い回しを手がかりとして渡す。手がかりがないと「止まって」が
 # 「ご視聴ありがとうございました。」になることがあった（2026-11-07、合成音声で確認）。
 # 聞き取れない時に手がかりの文がそのまま出ることがあるので、動く指示は入れない
+# 会話の話題の語を並べると、合成音声の評価で文字の誤りが減った（2026-11-25、src.voice.eval_asr）。
+# 聞き取れない時にこの文がそのまま出ても車が動かないよう、走行の語（前進、後退など）は入れない。
+# 「止まって」は、手がかりがないと別の文になった（2026-11-07）ので残す
 INITIAL_PROMPT = (
-    "ロボットへの話しかけ。何が見える？前に映っているものを教えて。止まって。電池どう？"
+    "PiCar-X というロボットカーとの会話。止まって。話題の例: 名前、緊急停止、ボタン、右、左、"
+    "ハンドル、カメラ、センサー、電池、コントロールセンター、マニュアル、録画、天気、ニュース。"
 )
 
 VOICE_EXTRA_HINT = "音声入力には `uv sync --extra voice` が必要です"
@@ -114,8 +160,17 @@ def _default_stream(callback):
     return sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback)
 
 
+def add_question_mark(text: str) -> str:
+    """句読点のない文字起こしで、質問の終わり方なら「？」を付ける"""
+    if not text or text[-1] in "。．.？?！!、":
+        return text
+    if QUESTION_END.search(text) and not GREETING_END.search(text):
+        return text + "？"
+    return text
+
+
 class Transcriber:
-    """ローカルの Whisper で日本語を文字にする。モデルは最初に使う時に読み込む"""
+    """ローカルで日本語を文字にする。モデルは最初に使う時に読み込む"""
 
     def __init__(self, model_name: Optional[str] = None, model_factory: Optional[Callable] = None):
         self.model_name = model_name or os.getenv(WHISPER_MODEL_ENV) or DEFAULT_WHISPER_MODEL
@@ -141,12 +196,76 @@ class Transcriber:
             vad_filter=True,
             initial_prompt=INITIAL_PROMPT,
         )
-        text = "".join(segment.text for segment in segments).strip()
+        text = add_question_mark("".join(segment.text for segment in segments).strip())
         seconds = len(audio) / SAMPLE_RATE
         return Transcript(text, None if text else NOT_HEARD, seconds)
 
 
+class _Segment(NamedTuple):
+    text: str
+
+
+class ReazonSpeech:
+    """sherpa-onnx で ReazonSpeech を動かす。faster-whisper と同じ形の transcribe を持つ"""
+
+    def __init__(self, recognizer):
+        self._recognizer = recognizer
+
+    def transcribe(self, audio, **_whisper_options):
+        stream = self._recognizer.create_stream()
+        stream.accept_waveform(SAMPLE_RATE, audio)
+        self._recognizer.decode_stream(stream)
+        return [_Segment(stream.result.text)], None
+
+
+def _reazonspeech_files() -> dict:
+    from huggingface_hub import hf_hub_download
+
+    try:
+        # ダウンロード済みなら、起動のたびに更新を確かめに行かない
+        return {
+            key: hf_hub_download(REAZONSPEECH_REPO, name, local_files_only=True)
+            for key, name in REAZONSPEECH_FILES.items()
+        }
+    except Exception:
+        return {
+            key: hf_hub_download(REAZONSPEECH_REPO, name)
+            for key, name in REAZONSPEECH_FILES.items()
+        }
+
+
+def _load_reazonspeech() -> ReazonSpeech:
+    import tempfile
+
+    import sherpa_onnx
+
+    files = _reazonspeech_files()
+    hotwords = Path(tempfile.gettempdir()) / "picarx_hotwords.txt"
+    hotwords.write_text("\n".join(HOTWORDS) + "\n", encoding="utf-8")
+    recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
+        encoder=files["encoder"],
+        decoder=files["decoder"],
+        joiner=files["joiner"],
+        tokens=files["tokens"],
+        num_threads=ASR_THREADS,
+        sample_rate=SAMPLE_RATE,
+        feature_dim=80,
+        decoding_method="modified_beam_search",
+        max_active_paths=4,
+        hotwords_file=str(hotwords),
+        hotwords_score=HOTWORDS_SCORE,
+        modeling_unit="cjkchar",
+    )
+    return ReazonSpeech(recognizer)
+
+
 def _load_whisper(name: str):
+    if name == REAZONSPEECH:
+        try:
+            return _load_reazonspeech()
+        except ImportError:
+            # sherpa-onnx がない環境では、これまでどおり Whisper を使う
+            name = WHISPER_FALLBACK_MODEL
     from faster_whisper import WhisperModel
 
     try:

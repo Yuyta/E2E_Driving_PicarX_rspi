@@ -29,6 +29,7 @@ dev = [
 voice = [
     "faster-whisper>=1.1.0",
     "numpy>=1.26.0",
+    "sherpa-onnx>=1.12",
     "sounddevice>=0.5.0",
 ]
 e2e = [

@@ -13,7 +13,10 @@ from src.agents.neuracpu_agent import (
     best_sentence,
     correct_route,
     fast_motion,
+    is_broken_answer,
     is_direct_question,
+    is_follow_up,
+    profile_section,
     spoken,
     ungrounded_numbers,
 )
@@ -98,11 +101,11 @@ async def test_answer_in_context_reuses_the_routing_prompt():
     agent._answer_in_context = True
     await say(agent, "▲を押すと何秒進む？")
 
-    first, second = [call.args[0] for call in agent._llm.ainvoke.await_args_list]
-    # 判断と同じプロンプトの続きで答えを作る（先頭を読み直さない）
-    assert second[: len(first)] == first
-    assert "<資料>" in second[-1].content and "0.4 秒" in second[-1].content
-    agent._answer_llm.ainvoke.assert_not_awaited()
+    routing = agent._llm.ainvoke.await_args.args[0]
+    answer = agent._answer_llm.ainvoke.await_args.args[0]
+    # 判断と同じプロンプトの続きで、普通の文の答えを作る（先頭を読み直さない）
+    assert answer[: len(routing)] == routing
+    assert "<資料>" in answer[-1].content and "0.4 秒" in answer[-1].content
 
 
 async def test_web_search_cites_wikipedia_title():
@@ -252,7 +255,8 @@ async def test_memory_question_is_answered_from_memory_not_documents():
         ("前へお願い", Motion(drive="forward")),
         # 迷う発言や、動く指示でない発言は LLM に任せる
         ("前に進みながら曲がって", None),
-        ("うしろに行って", None),
+        ("うしろに行って", Motion(drive="backward")),  # 後ろの語が向きを決める
+        ("前に行ったり後ろに下がったりして", None),
         ("右の部屋は寒いね", None),
         ("左利きなんだ", None),
         ("前に食べたカレーがおいしかった", None),
@@ -406,3 +410,91 @@ async def test_memory_miss_falls_back_to_general_knowledge():
     agent._knowledge_llm = agent._answer_llm
     reply = await say(agent, "地球の衛星の名前は？")
     assert reply.content == "月です。"
+
+
+async def test_follow_up_question_keeps_the_previous_topic():
+    agent = make_agent({"action": "search_local"}, direct=True, answer="画面の右上にあります。")
+    history = []
+    for text in ("緊急停止ボタンはどこにありますか？", "どこにあるんですか？"):
+        result = await agent.ainvoke({"messages": history + [HumanMessage(content=text)]})
+        history = result["messages"]
+    assert agent.last_action == "follow_up:local"
+    kind, query = agent._search.calls[-1]
+    assert kind == "local" and "緊急停止ボタン" in query and "どこにあるんですか" in query
+    assert agent._llm.ainvoke.await_count == 1  # 続きの質問は判断の LLM を待たない
+
+
+async def test_where_question_without_a_topic_is_not_a_camera_request():
+    agent = make_agent({"action": "look"}, answer="何のことでしょうか。")
+    vision = AsyncMock()
+    agent._vision = vision
+    await say(agent, "どこにあるんですか？")
+    vision.describe.assert_not_awaited()
+    assert agent.last_action == "knowledge"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("どこにあるんですか？", True),
+        ("それはどこ？", True),
+        ("もっと詳しく教えて", True),
+        ("なんで？", True),
+        ("押すとどうなるの？", True),
+        ("富士山の高さは？", False),
+        ("少し前に進んで", False),
+        ("止まって", False),
+        ("前回は何の話をしたっけ？", False),
+        ("ありがとう", False),
+    ],
+)
+def test_is_follow_up(text, expected):
+    assert is_follow_up(text) is expected
+
+
+@pytest.mark.parametrize(
+    "text, section",
+    [
+        ("あなたの名前を教えて", "名前と正体"),
+        ("あなたは誰？", "名前と正体"),
+        ("あなたは何ができるの？", "会話でできること"),
+    ],
+)
+def test_profile_section_picks_the_matching_part(text, section):
+    found = profile_section(text)
+    assert found is not None and found.locator == section
+
+
+async def test_self_question_is_answered_from_the_profile():
+    agent = make_agent(direct=True, answer="わたしは PiCar-X です。")
+    reply = await say(agent, "あなたの名前を教えて。")
+    assert agent.last_action == "direct:self"
+    evidence = agent._answer_llm.ainvoke.await_args.args[0][-1].content
+    assert "PiCar-X" in evidence
+    agent._llm.ainvoke.assert_not_awaited()
+    assert reply.additional_kwargs["speech"] == "わたしは PiCar-X です。"
+
+
+@pytest.mark.parametrize(
+    "answer, broken",
+    [
+        ("出典：[1]", True),
+        ("[1]", True),
+        ("。", True),
+        ("50", False),
+        ("R", False),
+        ("右上です。", False),
+    ],
+)
+def test_is_broken_answer(answer, broken):
+    assert is_broken_answer(answer) is broken
+
+
+async def test_llm_forward_on_a_backward_request_drives_backward():
+    tools = make_tools()
+    agent = make_agent({"action": "forward"}, tools=tools)
+    agent._direct_search_enabled = False
+    # 「後ろへ行ってくれる？」は質問の形なので規則では動かさず、LLM の判断を検証する
+    await say(agent, "後ろへ行ってくれる？")
+    assert tools["drive_forward"].calls == []
+    assert len(tools["drive_backward"].calls) == 1

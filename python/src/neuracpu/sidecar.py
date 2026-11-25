@@ -293,10 +293,42 @@ class Brave:
         return results
 
 
+CELL_SEPARATOR = " ｜ "
+
+
+def keep_table_cells(document_sources) -> None:
+    """NeuraCPU の HTML の読み取りで、表のセルと見出しの区切りを残す。
+
+    区切りがないと、マニュアルの表の「Control Center を開く」と「cd python の後に…」が
+    1行につながり、LLM が答えの行を読み違えた（2026-11-25）。NeuraCPU 本体は変えない。
+    """
+    parser = document_sources._TextHTMLParser
+    if getattr(parser, "_picarx_cells", False):
+        return
+    original = parser.handle_starttag
+
+    def handle_starttag(self, tag, attrs):
+        name = tag.lower()
+        if not self.skip_depth:
+            if name in ("td", "th"):
+                self.parts.append(CELL_SEPARATOR)
+            elif name in ("h4", "h5", "h6", "dt", "dd", "table", "dl"):
+                self.parts.append("\n")
+        original(self, tag, attrs)
+
+    parser.handle_starttag = handle_starttag
+    parser._picarx_cells = True
+
+
 class Service:
     def __init__(self, root: Path, sources: List[Path], cache_file: Path, threads: int):
         sys.path.insert(0, str(root))
+        import document_sources
         from rag_engine import LocalRAGEngine, _tokens
+
+        # 表のセルの区切りを残すと、根拠に答えを含む割合が 24/26 → 23/26 に下がったので既定では使わない
+        if os.environ.get("NEURACPU_TABLE_CELLS", "0") == "1":
+            keep_table_cells(document_sources)
 
         self.tokens = _tokens
         self.sources = [path for path in sources if path.exists()]
