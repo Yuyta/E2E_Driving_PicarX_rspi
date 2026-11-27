@@ -83,21 +83,12 @@ def ensure_ollama_model(
 def preload_models() -> None:
     """判断と知識のモデルを、会話の前にメモリへ読み込んでおく（初回の数秒の待ちを避ける）。
 
-    Agent と同じ作り方の LLM で短く呼ぶ。読み込みだけの API で呼ぶと、後の会話の呼び出しと
-    設定が食い違い、Ollama が読み込み直すことがあった（2026-11-25 のログで確認）。
+    Agent と同じ設定の LLM で、Agent と同じ固定の指示を付けて呼ぶ。読み込みだけの API で呼ぶと、
+    後の会話の呼び出しと設定が食い違い、Ollama が読み込み直すことがあった（2026-11-25 のログで確認）。
     """
-    from langchain_core.messages import HumanMessage
+    from src.agents.neuracpu_agent import warm_up_models
 
-    from src.llm_factory import LLMFactory
-
-    for model in dict.fromkeys((settings.neuracpu_model, settings.neuracpu_knowledge_model)):
-        try:
-            llm = LLMFactory.create_local(
-                model=model, temperature=0.0, num_predict=1, keep_alive=NEURACPU_KEEP_ALIVE
-            )
-            llm.invoke([HumanMessage(content="こんにちは")])
-        except Exception:
-            pass
+    warm_up_models()
 
 
 class NeuraCPUClient:

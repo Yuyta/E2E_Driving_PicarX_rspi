@@ -12,6 +12,7 @@
 """
 
 import re
+import sqlite3
 from pathlib import Path
 from typing import List, NamedTuple, Optional
 
@@ -128,6 +129,7 @@ MEMORY_MISS = ("見つかりません", "分かりません", "わかりませ�
 CITATION = re.compile(r"\s*[\[［]\d+[\]］]")
 NOT_FOUND = "調べましたが、答えは見つかりませんでした。"
 SEARCH_FAILED = "調べられませんでした。"
+NO_SURE_ANSWER = "資料の中に、確かな答えは見つかりませんでした。"
 
 
 # 質問の形。走行の指示とは区別する
@@ -155,6 +157,75 @@ SELF_QUESTION = re.compile(
     r"(あなた|君|きみ|お前|おまえ|PiCar-X|ピーカー)(の名前|は誰|はだれ|って誰|は何者|のこと|は何が"
     r"|は何を|に何が|は何ができ|ができること)|自己紹介|何ができる"
 )
+
+
+# 名前の記憶。利用者が付けた名前は自己紹介の資料（PiCar-X）より優先する。
+# Gemini は車の名前を「私の名前」で記憶したことがあるので、古い見出しも読む（新しい記憶を優先）
+ROBOT_NAME_KEY = "PiCar-Xの名前"
+ROBOT_NAME_KEYS = (ROBOT_NAME_KEY, "あなたの名前", "ロボットの名前", "私の名前")
+USER_NAME_KEY = "ユーザーの名前"
+_YOU = r"(?:あなた|君|きみ|お前|おまえ|PiCar-X|ピーカー)"
+_ME = r"(?:私|わたし|僕|ぼく|俺|おれ)"
+_NAME = r"「?(?P<name>[^\s「」、。,.!！?？]{1,16}?)」?"
+# 「あなたの名前を変更してハイカー君にします」「名前をタロウにして」「これからポチって呼ぶね」
+RENAME_ROBOT = re.compile(
+    rf"(?:{_YOU}の)?名前を(?:変更して|変えて)?{_NAME}"
+    r"に(?:する|します|しよう|しました|して|変更|変え|決め)"
+)
+CALL_ROBOT = re.compile(rf"(?:{_YOU}(?:のこと)?を|これから|今日から){_NAME}(?:って|と)呼")
+# 「あなたの名前はタイカーペンです」
+ROBOT_NAME_IS = re.compile(rf"^{_YOU}の名前は{_NAME}(?:です|だよ|だ|ね|よ|に決まり)")
+# 「私の名前はたろうです」
+USER_NAME_IS = re.compile(rf"^{_ME}の名前は{_NAME}(?:です|だよ|だ|と言います|といいます)")
+NOT_A_NAME = re.compile(r"^(何|なに|なん|誰|だれ|どれ|PiCar-X)$")
+# 「あなたの名前は？」「私の名前を知ってる？」
+ASKS_NAME = re.compile(r"名前(は|を|って|、)?(何|なに|なん|教え|知|分か|わか|覚え)|名前は?[?？]?$")
+ASKS_USER_NAME = re.compile(rf"{_ME}の名前")
+
+
+def naming(text: str) -> Optional[tuple]:
+    """名前を付ける発言なら（記憶の見出し、名前）を返す。質問や、名前でない語は None"""
+    text = text.strip().rstrip("。!！")
+    if not text or text.endswith(("？", "?", "か")):
+        return None
+    for pattern, key in (
+        (RENAME_ROBOT, ROBOT_NAME_KEY),
+        (CALL_ROBOT, ROBOT_NAME_KEY),
+        (ROBOT_NAME_IS, ROBOT_NAME_KEY),
+        (USER_NAME_IS, USER_NAME_KEY),
+    ):
+        match = pattern.search(text)
+        if match:
+            name = match.group("name")
+            if not NOT_A_NAME.match(name):
+                return key, name
+    return None
+
+
+# あいさつだけの発言。LLM を呼ばずに返す（CPU で判断の LLM を待つと数秒かかる）
+GREETING = re.compile(
+    r"^(こんにちは|こんにちわ|こんばんは|こんばんわ|おはよう(?:ございます)?|はじめまして|初めまして|"
+    r"やあ|ハロー|もしもし|ただいま)[、。!！〜ー\s]*$"
+)
+
+
+def greeting_reply(text: str, user_name: str = "", robot_name: str = "") -> Optional[str]:
+    match = GREETING.match(text.strip())
+    if not match:
+        return None
+    word = match.group(1)
+    to = f"、{user_name}さん" if user_name else ""
+    if word in ("はじめまして", "初めまして"):
+        return f"はじめまして、わたしは{robot_name or 'PiCar-X'}です。よろしくお願いします！"
+    if word == "ただいま":
+        return f"おかえりなさい{to}！"
+    if word == "もしもし":
+        return "はい、聞こえています！何をしましょうか？"
+    if word.startswith("おはよう"):
+        return f"おはようございます{to}！今日は何をしましょうか？"
+    if word.startswith("こんばん"):
+        return f"こんばんは{to}！何をしましょうか？"
+    return f"こんにちは{to}！何をしましょうか？"
 
 
 PROFILE_FILE = Path(__file__).resolve().parents[1] / "neuracpu" / "knowledge" / "picarx_profile.md"
@@ -400,6 +471,64 @@ def spoken(text: str) -> str:
     return CITATION.sub("", text).strip()
 
 
+def make_router_llm():
+    """発言ごとの判断（JSON）。走行・記憶・検索のどれにするかを決める"""
+    return LLMFactory.create_local(
+        model=settings.neuracpu_model,
+        temperature=0.0,
+        format=action_schema(NEURACPU_ACTIONS),
+        num_predict=MAX_REPLY_TOKENS,
+        keep_alive=NEURACPU_KEEP_ALIVE,
+    )
+
+
+def make_answer_llm():
+    """資料を根拠に答えの文を作る"""
+    return LLMFactory.create_local(
+        model=settings.neuracpu_model,
+        temperature=0.0,
+        num_predict=ANSWER_TOKENS,
+        keep_alive=NEURACPU_KEEP_ALIVE,
+    )
+
+
+def make_knowledge_llm():
+    """会話と一般知識の答え。Qwen2.5-3B は日本語の一般知識が弱かった（12問中6問）ので、
+    従来のローカル LLM と同じ qwen3.5:4b（12問中10問）に任せる。短い答えなら約2秒"""
+    return LLMFactory.create_local(
+        model=settings.neuracpu_knowledge_model,
+        temperature=0.0,
+        num_predict=ANSWER_TOKENS,
+        keep_alive=NEURACPU_KEEP_ALIVE,
+    )
+
+
+def warm_up_models() -> None:
+    """モデルを読み込み、毎回同じ先頭（固定の指示）を読んでおく（同期。背景スレッドで呼ぶ）。
+
+    判断の固定の指示は約540トークンあり、読んでいないと最初の発言だけ約9秒かかった
+    （2026-11-27、Ollama のログで確認）。Ollama は読んだ先頭を覚えておき、答えの LLM を
+    呼んだ後でも使い回す。本番と同じ設定の LLM で呼ぶ（設定が違うと読み込み直すことがある）。
+    """
+    question = HumanMessage(content="こんにちは")
+    calls = (
+        (make_router_llm, [SystemMessage(content=NEURACPU_PROMPT), question]),
+        (
+            make_answer_llm,
+            [
+                SystemMessage(content=ANSWER_PROMPT),
+                HumanMessage(content="<資料>\n[1] 例\nこんにちは\n</資料>\n\n質問: こんにちは"),
+            ],
+        ),
+        (make_knowledge_llm, [SystemMessage(content=CHAT_PROMPT), question]),
+    )
+    for make, messages in calls:
+        try:
+            make().invoke(messages)
+        except Exception:
+            pass
+
+
 class NeuraCPUAgent(LocalAgent):
     """`LocalAgent` に資料と Web の検索を足した Agent。`ainvoke` で呼ぶ"""
 
@@ -417,28 +546,9 @@ class NeuraCPUAgent(LocalAgent):
         direct_search: bool = True,
         **kwargs,
     ):
-        llm = llm or LLMFactory.create_local(
-            model=settings.neuracpu_model,
-            temperature=0.0,
-            format=action_schema(NEURACPU_ACTIONS),
-            num_predict=MAX_REPLY_TOKENS,
-            keep_alive=NEURACPU_KEEP_ALIVE,
-        )
-        super().__init__(llm=llm, **kwargs)
-        self._answer_llm = answer_llm or LLMFactory.create_local(
-            model=settings.neuracpu_model,
-            temperature=0.0,
-            num_predict=ANSWER_TOKENS,
-            keep_alive=NEURACPU_KEEP_ALIVE,
-        )
-        # 会話と一般知識の答え。Qwen2.5-3B は日本語の一般知識が弱かった（12問中6問）ので、
-        # 従来のローカル LLM（qwen3.5:4b-text、12問中10問）に任せる。短い答えなら約2秒
-        self._knowledge_llm = knowledge_llm or LLMFactory.create_local(
-            model=settings.neuracpu_knowledge_model,
-            temperature=0.0,
-            num_predict=ANSWER_TOKENS,
-            keep_alive=NEURACPU_KEEP_ALIVE,
-        )
+        super().__init__(llm=llm or make_router_llm(), **kwargs)
+        self._answer_llm = answer_llm or make_answer_llm()
+        self._knowledge_llm = knowledge_llm or make_knowledge_llm()
         self._search = search_client or shared_client()
         self._correct_routes = correct_routes
         self._answer_in_context = answer_in_context
@@ -458,6 +568,9 @@ class NeuraCPUAgent(LocalAgent):
         text = message_text(latest)
         self._turn += 1
         self._messages = messages
+        quick = self._name_or_greeting(text)
+        if quick is not None:
+            return quick
         topic = self._topic
         if topic and self._turn - topic.turn <= TOPIC_TURNS and is_follow_up(text):
             return await self._follow_up(topic, text)
@@ -494,6 +607,46 @@ class NeuraCPUAgent(LocalAgent):
             return await self._chat(text)
         return await self._execute(action, text)
 
+    def _facts(self) -> dict:
+        try:
+            return self._memory_store().facts()
+        except (OSError, sqlite3.Error):
+            return {}
+
+    def _names(self) -> tuple:
+        """（今の自分の名前、利用者の名前）。記憶になければ空文字"""
+        facts = self._facts()  # 新しい順
+        robot = next((v for k, v in facts.items() if k in ROBOT_NAME_KEYS), "")
+        return robot, facts.get(USER_NAME_KEY, "")
+
+    def _name_or_greeting(self, text: str) -> Optional[Reply | str]:
+        """名前を付ける・聞く発言と、あいさつに、LLM を呼ばずに答える。当てはまらなければ None"""
+        named = naming(text)
+        if named is not None:
+            key, name = named
+            try:
+                self._memory_store().remember_fact(key, name)
+            except (OSError, sqlite3.Error) as error:
+                return Reply(f"記憶できませんでした（詳細: {error}）", "記憶できませんでした。")
+            self.last_action = "remember:name"
+            if key == ROBOT_NAME_KEY:
+                return f"分かりました。これからわたしの名前は「{name}」です。よろしくお願いします！"
+            return f"{name}さんですね。覚えました。"
+        robot, user = self._names()
+        if ASKS_NAME.search(text) and (QUESTION.search(text) or "教えて" in text):
+            if ASKS_USER_NAME.search(text):
+                if user:
+                    self.last_action = "memory:user_name"
+                    return f"{user}さんです。"
+                return None  # 記憶になければ、これまでどおり記憶と会話の流れで答える
+            if robot and SELF_QUESTION.search(text):
+                self.last_action = "memory:robot_name"
+                return f"わたしの名前は{robot}です。"
+        reply = greeting_reply(text, user, robot)
+        if reply is not None:
+            self.last_action = "greeting"
+        return reply
+
     async def _follow_up(self, topic: Topic, text: str) -> Reply | str:
         """前の話題の続きとして答える。検索は前の質問と合わせた語で行う"""
         self.last_action = f"follow_up:{topic.kind}"
@@ -529,7 +682,12 @@ class NeuraCPUAgent(LocalAgent):
             section = profile_section(text)
             if section is not None:
                 self.last_action = "direct:self"
-                result = SearchResult(True, "local", "profile", [section])
+                sources = [section]
+                robot, _ = self._names()
+                if robot:  # 利用者が付けた名前は、資料の名前より優先する
+                    note = f"利用者が付けた今の名前は「{robot}」です（資料の名前より優先する）。"
+                    sources.insert(0, Source("会話の記憶", note))
+                result = SearchResult(True, "local", "profile", sources)
                 reply = await self._answer(result, text)
                 self._remember_topic("local", text, reply.speech)
                 return reply
@@ -685,5 +843,8 @@ class NeuraCPUAgent(LocalAgent):
                 sentence = best_sentence(question, format_evidence(result))
                 if sentence and re.search(r"\d", sentence) and len(sentence) <= QUOTE_MAX_CHARS:
                     answer = f"資料には「{sentence}」とあります。"
+                else:
+                    # 引用できる一文がなければ、根拠のない数字（「8080」など）を読み上げない
+                    answer = NO_SURE_ANSWER
         speech = spoken(answer)
         return Reply(f"{answer}\n（出典: {cite(result)}）", speech)

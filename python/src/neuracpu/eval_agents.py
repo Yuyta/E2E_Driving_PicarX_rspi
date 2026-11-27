@@ -8,11 +8,14 @@ PiCar-X の仮想環境で実行する。NeuraCPU の検索サーバーは自動
 比べる Agent:
 - local: GUI の「ollama/qwen3.5:4b-text」と同じ LocalAgent（従来のローカル LLM）
 - neuracpu: GUI の「NeuraCPU」と同じ NeuraCPUAgent（検索は本物、走行・カメラは記録するだけ）
+- gemini: GUI の「gemini-3.5-flash-lite」と同じ指示・記憶・車体の情報で答える Gemini。
+  ツールは実行せず記録する（車は動かない）。架空の評価の発言だけを Google の API に送る
 
 発言の組:
 - car: llm_eval の発言（調整用32、調整に使っていない32、曲がりながら走る10）。判定も llm_eval と同じ
 - knowledge: 操作マニュアルにだけ答えがある17問と、一般的な知識12問。期待する語が返事にあれば正解
 - conversation: llm_eval の会話（9ターン）を1つの Agent で続けて話す。GUI と同じ使い方の速さ
+- gui: 2026-11-26〜27 に GUI で Gemini と NeuraCPU に話した流れ（名前を付ける、画面の機能を聞く）
 
 発言や記憶はすべて架空で、結果に個人情報は含まない。
 """
@@ -26,10 +29,13 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-from src.agents.local_agent import LocalAgent
+from src.agents.body_context import fetch_body_context
+from src.agents.graph import ROUTER_PROMPT, memory_context, optimizer, with_context
+from src.agents.local_agent import LocalAgent, message_text
 from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.config import ModelPreset
 from src.llm_eval import (
     CASES,
     COMPOUND_CASES,
@@ -41,7 +47,8 @@ from src.llm_eval import (
     result_row,
     status_client,
 )
-from src.neuracpu.client import ensure_ollama_model, shared_client
+from src.llm_factory import LLMFactory
+from src.neuracpu.client import ensure_ollama_model, preload_models, shared_client
 from src.neuracpu.eval_data import (
     GENERAL_QA_HELDOUT,
     PICARX_QA,
@@ -99,6 +106,97 @@ FOLLOW_UP_CONVERSATION = [
 ]
 
 
+# 2026-11-26〜27 に GUI で Gemini と NeuraCPU に話した流れ（文字起こしの誤りは直した文）。
+# 名前を付けた後に名前を聞く、GUI の全体の機能を聞く。記憶は空から始める
+GUI_CONVERSATION = [
+    Case("こんにちは"),
+    Case("あなたの名前は何ですか？", reply_has="PiCar-X"),
+    Case("あなたの名前を変更してハイカー君にします", "remember_fact", fact=("ハイカー君", True)),
+    Case("あなたの名前を教えてください", reply_has="ハイカー君"),
+    Case("統合GUIの機能について教えてください", reply_has="Control Center"),
+    Case("あなたの名前はタイカーペンです", "remember_fact", fact=("タイカーペン", True)),
+    Case("あなたの名前は？", reply_has="タイカーペン"),
+    Case("会話の画面で緊急停止のボタンはどこ？", reply_has="右上"),
+    Case("私の名前はたろうです", "remember_fact", fact=("たろう", True)),
+    Case("私の名前は？", reply_has="たろう"),
+]
+
+
+class GeminiEvalAgent:
+    """GUI の Gemini と同じ指示・記憶・車体の情報で答える。ツールは実行せず記録する。
+
+    走行のツールは RecordingTool に、記憶のツールは評価用の記憶に渡す。カメラは FakeVision と
+    同じ「机があります。」、距離は固定の値を返す。"""
+
+    MAX_ROUNDS = 4
+
+    def __init__(self, memory, tools, preset=ModelPreset.GEMINI_FLASH_LITE):
+        from src.tools import ALL_TOOLS
+
+        self._llm = LLMFactory.create(preset=preset).bind_tools(ALL_TOOLS)
+        self._memory = memory
+        self._tools = tools
+        self._status = status_client()
+        self.last_action = None
+        self.waited = 0.0  # 回数制限で待った秒数。応答時間から引く
+
+    async def _run_tool(self, name: str, args: dict) -> str:
+        if name in self._tools:
+            return await self._tools[name].ainvoke(args)
+        if name == "remember_fact":
+            self._memory.remember_fact(args.get("key", ""), args.get("value", ""))
+            return f"記憶しました: {args.get('key')} = {args.get('value')}"
+        if name == "forget_fact":
+            done = self._memory.forget_fact(args.get("key", ""))
+            return f"忘れました: {args.get('key')}" if done else "その記憶はありません"
+        if name == "look":
+            return "机があります。"
+        if name == "read_distance":
+            return "前方の距離: 120 cm"
+        return "床センサー: [500, 510, 505]"
+
+    async def ainvoke(self, state: dict, config=None) -> dict:
+        messages = list(state["messages"])
+        sections = "\n\n".join(
+            part
+            for part in (
+                await fetch_body_context(self._status),
+                memory_context(self._memory, messages),
+            )
+            if part
+        )
+        convo = optimizer.compress_history(messages)
+        names: List[str] = []
+        response = None
+        for _ in range(self.MAX_ROUNDS):
+            prompt = [SystemMessage(content=ROUTER_PROMPT)] + with_context(convo, sections)
+            response, waited = await invoke_with_retry(self._llm, prompt)
+            self.waited += waited
+            convo = convo + [response]
+            if not response.tool_calls:
+                break
+            for call in response.tool_calls:
+                names.append(call["name"])
+                result = await self._run_tool(call["name"], call["args"])
+                convo.append(ToolMessage(content=str(result), tool_call_id=call["id"]))
+        self.last_action = ",".join(names) or "reply"
+        return {"messages": messages + [AIMessage(content=message_text(response))]}
+
+
+async def invoke_with_retry(llm, prompt, attempts: int = 4):
+    """無料枠の回数制限（429）の時は待ってやり直す。(応答, 待った秒数) を返す"""
+    waited = 0.0
+    for attempt in range(attempts):
+        try:
+            return await llm.ainvoke(prompt), waited
+        except Exception as error:  # 回数制限以外はそのまま失敗にする
+            limited = "429" in str(error) or "RESOURCE_EXHAUSTED" in str(error)
+            if not limited or attempt == attempts - 1:
+                raise
+            await asyncio.sleep(20 * (attempt + 1))
+            waited += 20 * (attempt + 1)
+
+
 def knowledge_ok(reply: str, expect: List[str], question: str) -> bool:
     if not expect:
         return any(marker in reply for marker in UNKNOWN_MARKERS)
@@ -112,6 +210,8 @@ def make_agent(kind: str, memory, tools) -> object:
     common = dict(status_client=status_client(), memory=memory, tools=tools, vision=FakeVision())
     if kind == "local":
         return LocalAgent(**common)
+    if kind == "gemini":
+        return GeminiEvalAgent(memory, tools)
     # neuracpu-ctx: 判断と同じプロンプトの続きで答える方式（比較用）
     return NeuraCPUAgent(
         search_client=shared_client(), answer_in_context=kind == "neuracpu-ctx", **common
@@ -147,7 +247,7 @@ async def run_single(kind: str, text: str, directory: str, name: str):
     agent = make_agent(kind, memory, new_tools(calls))
     started = time.perf_counter()
     result = await agent.ainvoke({"messages": [HumanMessage(content=text)]})
-    seconds = time.perf_counter() - started
+    seconds = time.perf_counter() - started - getattr(agent, "waited", 0.0)
     reply = result["messages"][-1].content
     facts = memory.facts()
     memory.close()
@@ -198,7 +298,7 @@ async def run_knowledge(kind: str, directory: str, datasets=None) -> List[Dict]:
 async def run_conversation(kind: str, directory: str, cases=None) -> List[Dict]:
     cases = cases or CONVERSATION
     calls: List[Tuple[str, dict]] = []
-    memory = make_memory(directory, f"{kind}_conversation")
+    memory = make_memory(directory, f"{kind}_{GROUP_NAMES.get(id(cases), 'mixed')}")
     recording(memory, calls)
     agent = make_agent(kind, memory, new_tools(calls))
     history: List = []
@@ -206,9 +306,10 @@ async def run_conversation(kind: str, directory: str, cases=None) -> List[Dict]:
     for case in cases:
         calls.clear()
         history.append(HumanMessage(content=case.text))
+        waited = getattr(agent, "waited", 0.0)
         started = time.perf_counter()
         result = await agent.ainvoke({"messages": history})
-        seconds = time.perf_counter() - started
+        seconds = time.perf_counter() - started - (getattr(agent, "waited", 0.0) - waited)
         history = result["messages"]
         row = result_row(case, history[-1].content, list(calls), memory.facts(), seconds)
         row.update(
@@ -247,6 +348,8 @@ async def warm_up(kind: str, directory: str) -> None:
     if kind.startswith("neuracpu"):
         await asyncio.to_thread(ensure_ollama_model)
         await asyncio.to_thread(shared_client().ensure_started)
+        # GUI がモデルを選んだ時と同じ準備（あいさつは LLM を呼ばないので、別に読み込む）
+        await asyncio.to_thread(preload_models)
     await run_single(kind, "こんにちは", directory, f"{kind}_warm")
 
 
@@ -267,10 +370,15 @@ async def run_follow_up(kind: str, directory: str) -> List[Dict]:
     return await run_conversation(kind, directory, FOLLOW_UP_CONVERSATION)
 
 
+async def run_gui(kind: str, directory: str) -> List[Dict]:
+    return await run_conversation(kind, directory, GUI_CONVERSATION)
+
+
 GROUP_NAMES = {
     id(CONVERSATION): "conversation",
     id(MIXED_CONVERSATION): "mixed",
     id(FOLLOW_UP_CONVERSATION): "follow_up",
+    id(GUI_CONVERSATION): "gui",
 }
 
 
@@ -280,6 +388,7 @@ SETS: Dict[str, Callable] = {
     "conversation": run_conversation,
     "mixed": run_mixed,
     "follow_up": run_follow_up,
+    "gui": run_gui,
     "heldout": run_heldout,
 }
 

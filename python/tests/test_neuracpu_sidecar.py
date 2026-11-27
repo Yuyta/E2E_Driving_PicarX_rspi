@@ -6,9 +6,11 @@ from src.neuracpu.sidecar import (
     Wikipedia,
     best_passages,
     is_relevant,
+    join_headings,
     keywords,
     line_range,
     search_terms,
+    select_evidence,
     title_candidates,
 )
 
@@ -157,3 +159,17 @@ def test_table_cells_stay_separated():
     )
     text = "".join(parser.parts)
     assert "Control Center を開く ｜ uv run python -m src.gui.web" in text
+
+
+def test_heading_is_kept_with_its_body_and_a_trailing_heading_is_dropped():
+    paragraphs = ["## 統合GUIの機能", "ツールを起動します。", "## 画面の呼び方"]
+    assert join_headings(paragraphs) == ["統合GUIの機能: ツールを起動します。"]
+
+
+def test_overlapping_chunks_are_not_repeated_in_the_evidence():
+    first = "起動のコマンドは launcher です。\n右上で Control Center を開きます。"
+    second = "右上で Control Center を開きます。\nブラウザのアドレスは 127.0.0.1:8765 です。"
+    picked = select_evidence(tokens, "Control Center を開く", [first, second], 400)
+    text = "\n".join(part for _, part in picked)
+    assert text.count("右上で Control Center を開きます。") == 1
+    assert "8765" in text
