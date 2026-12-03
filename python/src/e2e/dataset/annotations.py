@@ -32,17 +32,22 @@ except ImportError:
 ANNOTATIONS_DIRNAME = "annotations"
 SCHEMA_VERSION = 1
 
-# 門番の試験（`evaluation/gate.py`）の場面を選ぶタグ → 期待する動き。日本語が正式な名前で、
-# データビューアのタグの候補にいつも出す。英語は別名
+# 門番の試験（`evaluation/gate.py`）の場面を選ぶタグ → 期待する動き。
+# データビューアのタグの候補にいつも出す
 GATE_TAGS = {
-    "門番:左へ避ける": "left",
-    "門番:右へ避ける": "right",
-    "門番:まっすぐ": "straight",
     "gate:left": "left",
     "gate:right": "right",
     "gate:straight": "straight",
 }
-GATE_TAG_CHOICES = ("門番:左へ避ける", "門番:右へ避ける", "門番:まっすぐ")
+GATE_TAG_CHOICES = tuple(GATE_TAGS)
+
+# 改名した古いタグ → 今の名前。読み込む時に置き換えるので、古い注釈もそのまま使える
+# （2026-12-03 に「門番:左へ避ける」などから改名）
+RENAMED_TAGS = {
+    "門番:左へ避ける": "gate:left",
+    "門番:右へ避ける": "gate:right",
+    "門番:まっすぐ": "gate:straight",
+}
 
 # 上書きできる学習のラベル
 OVERRIDE_FIELDS = ("intent", "blocked")
@@ -65,6 +70,7 @@ def _check(field: str, value: Any) -> Any:
         tags = []
         for tag in value:
             tag = str(tag).strip()
+            tag = RENAMED_TAGS.get(tag, tag)
             if tag and tag not in tags:
                 tags.append(tag)
         return tags

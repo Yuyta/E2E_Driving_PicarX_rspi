@@ -5,10 +5,11 @@
 避ける側へ切るか、まっすぐの所で曲がらないかを採点する。`deploy.pi push` は合格しないモデルを
 送らない（理由を表示し、人が明示すれば送れる）。
 
-門番のタグ（データビューアの「タグ」に入力する。英語の別名も使える）:
-    門番:左へ避ける  (gate:left)      左へ切るべき場面。舵角が -turn_min_deg 以下で合格
-    門番:右へ避ける  (gate:right)     右へ切るべき場面。舵角が +turn_min_deg 以上で合格
-    門番:まっすぐ    (gate:straight)  曲がらない場面。舵角の大きさが straight_max_deg 以下で合格
+門番のタグ（データビューアの「タグ」の候補から選ぶ）:
+    gate:left      左へ切るべき場面。舵角が -turn_min_deg 以下で合格
+    gate:right     右へ切るべき場面。舵角が +turn_min_deg 以上で合格
+    gate:straight  曲がらない場面。舵角の大きさが straight_max_deg 以下で合格
+古い名前（門番:左へ避ける など）の注釈は、読み込む時に今の名前へ置き換わる。
 
 モデルへ渡す意図はタグで決める（記録の意図と注釈の上書きは使わない）。左右へ避ける場面は
 その向きの意図、まっすぐの場面はおまかせ（any）。走行モデルは「障害物を避けて進む」技能で、
@@ -312,12 +313,12 @@ def judge(
     if avoid_cases < criteria.min_cases:
         reasons.append(
             f"避ける場面が {avoid_cases} フレームしかありません（{criteria.min_cases} 以上必要）。"
-            "データビューアで「門番:左へ避ける」か「門番:右へ避ける」のタグを付けてください"
+            "データビューアで「gate:left」か「gate:right」のタグを付けてください"
         )
     if by_kind[STRAIGHT]["cases"] < criteria.min_cases:
         reasons.append(
             f"まっすぐの場面が {by_kind[STRAIGHT]['cases']} フレームしかありません"
-            f"（{criteria.min_cases} 以上必要）。「門番:まっすぐ」のタグを付けてください"
+            f"（{criteria.min_cases} 以上必要）。「gate:straight」のタグを付けてください"
         )
     for name in EXPECTATIONS:
         kind = by_kind[name]

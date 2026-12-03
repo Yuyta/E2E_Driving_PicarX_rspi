@@ -119,10 +119,10 @@ def test_dropping_below_the_baseline_fails_even_above_the_minimum():
 def test_cases_come_from_the_data_viewer_tags(tmp_path: Path):
     session = make_session(tmp_path, "20261201_000000", 6, intents=["any"] * 5 + ["left"])
     store = AnnotationStore(tmp_path / "annotations")
-    tag(store, session, [0, 1], "門番:右へ避ける")
+    tag(store, session, [0, 1], "gate:right")
     tag(store, session, [2], "gate:straight")
     tag(store, session, [3], "脚")  # 門番ではないタグは使わない
-    tag(store, session, [5], "門番:まっすぐ")
+    tag(store, session, [5], "門番:まっすぐ")  # 改名前の古い名前も使える
     store.session(session).set_field(["frame_000002.jpg"], "intent", "right")
     store.save()
 
@@ -142,16 +142,38 @@ def test_cases_come_from_the_data_viewer_tags(tmp_path: Path):
 def test_conflicting_gate_tags_stop_the_test(tmp_path: Path):
     session = make_session(tmp_path, "s1", 2)
     store = AnnotationStore(tmp_path / "annotations")
-    tag(store, session, [0], "門番:左へ避ける")
-    tag(store, session, [0], "門番:右へ避ける")
+    tag(store, session, [0], "gate:left")
+    tag(store, session, [0], "gate:right")
     with pytest.raises(GateError, match="矛盾"):
         collect_cases([tmp_path / "raw"], AnnotationStore(tmp_path / "annotations"))
+
+
+def test_old_gate_tag_names_are_renamed_when_loaded(tmp_path: Path):
+    session = make_session(tmp_path, "s1", 3)
+    path = tmp_path / "annotations" / "s1.json"
+    path.parent.mkdir()
+    frames = {
+        "frame_000000.jpg": {"tags": ["門番:左へ避ける", "脚"]},
+        "frame_000001.jpg": {"tags": ["門番:右へ避ける", "gate:right"]},
+        "frame_000002.jpg": {"tags": ["門番:まっすぐ"]},
+    }
+    path.write_text(
+        json.dumps({"version": 1, "session_id": "s1", "frames": frames}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    store = AnnotationStore(tmp_path / "annotations")
+    notes = store.session(session)
+    assert notes.get("frame_000000.jpg")["tags"] == ["gate:left", "脚"]
+    assert notes.get("frame_000001.jpg")["tags"] == ["gate:right"]
+    assert store.all_tags() == ["gate:left", "gate:right", "gate:straight", "脚"]
+    cases, _ = collect_cases([tmp_path / "raw"], store)
+    assert [c.expect for c in cases] == [LEFT, RIGHT, STRAIGHT]
 
 
 def test_missing_images_are_skipped_with_a_warning(tmp_path: Path):
     session = make_session(tmp_path, "s1", 2)
     store = AnnotationStore(tmp_path / "annotations")
-    tag(store, session, [0, 1], "門番:まっすぐ")
+    tag(store, session, [0, 1], "gate:straight")
     (session / "images" / "frame_000001.jpg").unlink()
     cases, warnings = collect_cases(
         [tmp_path / "raw", tmp_path / "missing"], AnnotationStore(tmp_path / "annotations")
