@@ -118,6 +118,7 @@ class RemoteAutonomousDriver:
         gamepad=None,
         runs_dir=None,
         corrections_dir=None,
+        map_file=None,
     ):
         self.model_path = model_path
         self.min_speed = min_speed
@@ -212,13 +213,20 @@ class RemoteAutonomousDriver:
         # Phase 3.5: 動的オキュパンシーグリッド地図 & 可視化ダッシュボード
         self.grid_map: Optional[OccupancyGridMap] = None
         self.visualizer: Optional[MapVisualizer] = None
+        # 地図を残すファイル（MAP-5）。あれば続きから使い、終わる時に保存する
+        # 続きから使う時は、前回の終わりの位置と向きに車を置いてから始める（推測航法なので）
+        self.map_file = Path(map_file).with_suffix(".npz") if map_file else None
         if self.enable_mapping:
-            self.grid_map = OccupancyGridMap(
-                grid_width=grid_size,
-                grid_height=grid_size,
-                cell_size_m=cell_size_m,
-                decay_rate=decay_rate,
-            )
+            if self.map_file and self.map_file.is_file():
+                self.grid_map = OccupancyGridMap.load(self.map_file)
+                print(f"Loaded map: {self.map_file}")
+            else:
+                self.grid_map = OccupancyGridMap(
+                    grid_width=grid_size,
+                    grid_height=grid_size,
+                    cell_size_m=cell_size_m,
+                    decay_rate=decay_rate,
+                )
             self.visualizer = MapVisualizer(self.grid_map, display_scale=3)
 
     def set_intent(self, intent: str) -> None:
@@ -855,6 +863,11 @@ class RemoteAutonomousDriver:
                 print(f"\nRun log: {self.run_log.dir} {self.run_log.counts}")
             if self.visualizer:
                 self.visualizer.close()
+            if self.grid_map and self.map_file:
+                try:
+                    print(f"Map saved: {self.grid_map.save(self.map_file)}")
+                except OSError as exc:
+                    print(f"Could not save the map: {exc}")
             try:
                 self.client.stop_sync()
                 self.client.steer_sync(0)
@@ -965,6 +978,12 @@ def main():
         help="Map grid dimensions in cells (default: 200 = 10m x 10m)",
     )
     parser.add_argument(
+        "--map_file",
+        default=None,
+        help="Keep the map between runs in this file (.npz, e.g. data/maps/home.npz). "
+        "Loaded at start if it exists, saved when the run ends",
+    )
+    parser.add_argument(
         "--cell_size",
         type=float,
         default=0.05,
@@ -1030,6 +1049,7 @@ def main():
         gamepad=gamepad,
         runs_dir=args.runs_dir,
         corrections_dir=args.corrections_dir,
+        map_file=args.map_file,
     )
     driver.run()
 

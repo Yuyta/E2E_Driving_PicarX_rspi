@@ -5,10 +5,17 @@ Phase 3.5: Dynamic Occupancy Grid Map
 家具の移動やドアの開閉に対応する時間忘却機能（Decay）を備える。
 """
 
+import json
 import math
-from typing import List, Optional, Tuple
+import os
+import tempfile
+from pathlib import Path
+from typing import List, Optional, Tuple, Union
 
 import numpy as np
+
+# 保存の形式の版。中身を変えたら上げる
+MAP_FORMAT_VERSION = 1
 
 
 class OccupancyGridMap:
@@ -86,7 +93,8 @@ class OccupancyGridMap:
         v = speed * self.speed_scale  # m/s
         steer_rad = math.radians(steer_angle_deg)
 
-        # アッカーマン移動モデル
+        # アッカーマン移動モデル。θ は左回り（反時計回り）が正、舵角は右が正（Pi と同じ）なので、
+        # 右へ切って前進すると θ は減る（右へ曲がる）。後退では v が負になり、向きの変化も逆になる
         if abs(steer_rad) < 1e-4:
             # 直進
             dx = v * math.cos(self.robot_theta) * dt
@@ -94,7 +102,7 @@ class OccupancyGridMap:
             dtheta = 0.0
         else:
             # 旋回
-            dtheta = (v / self.wheelbase) * math.tan(steer_rad) * dt
+            dtheta = -(v / self.wheelbase) * math.tan(steer_rad) * dt
             dx = v * math.cos(self.robot_theta + dtheta * 0.5) * dt
             dy = v * math.sin(self.robot_theta + dtheta * 0.5) * dt
 
@@ -109,13 +117,14 @@ class OccupancyGridMap:
             # 自車が通過した直下のセルは確実に「空き（0.1）」として更新
             self.grid[curr_grid[1], curr_grid[0]] = 0.1
 
-    def update_sensor_ultrasonic(
-        self, distance_cm: float, max_range_cm: float = 100.0
-    ) -> None:
+    def update_sensor_ultrasonic(self, distance_cm: float, max_range_cm: float = 100.0) -> None:
         """
         前方超音波センサーの距離観測によるグリッドマップの確率更新。
         Ray casting で通過経路をFree(0.2)、到達点をOccupied(0.85)に更新。
         """
+        # 距離が 0 以下や数でない値は「分からない」。空きとして書き込まない
+        if not math.isfinite(distance_cm) or distance_cm <= 0.0:
+            return
         origin_pt = self.world_to_grid(self.robot_x, self.robot_y)
         if not origin_pt:
             return
@@ -124,9 +133,7 @@ class OccupancyGridMap:
 
         # 障害物の世界座標を算出
         is_obstacle_detected = 0.0 < distance_cm < max_range_cm
-        sensing_dist_m = (
-            (distance_cm / 100.0) if is_obstacle_detected else (max_range_cm / 100.0)
-        )
+        sensing_dist_m = (distance_cm / 100.0) if is_obstacle_detected else (max_range_cm / 100.0)
 
         obs_x_m = self.robot_x + sensing_dist_m * math.cos(self.robot_theta)
         obs_y_m = self.robot_y + sensing_dist_m * math.sin(self.robot_theta)
@@ -171,6 +178,66 @@ class OccupancyGridMap:
         self.robot_y = 0.0
         self.robot_theta = 0.0
         self.path = [(self.origin_x, self.origin_y)]
+
+    # ------------------------------------------------------------------ 保存と読み込み
+
+    def save(self, path: Union[str, Path]) -> Path:
+        """地図、自車の姿勢、軌跡、設定を1つのファイル（.npz）に保存する。途中で止まっても壊さない"""
+        path = Path(path)
+        if path.suffix != ".npz":
+            path = path.with_suffix(".npz")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        meta = {
+            "version": MAP_FORMAT_VERSION,
+            "cell_size_m": self.cell_size,
+            "decay_rate": self.decay_rate,
+            "wheelbase_m": self.wheelbase,
+            "speed_scale": self.speed_scale,
+        }
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".npz")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                np.savez_compressed(
+                    f,
+                    grid=self.grid,
+                    pose=np.array([self.robot_x, self.robot_y, self.robot_theta], dtype=np.float64),
+                    path=np.array(self.path, dtype=np.int32).reshape(-1, 2),
+                    meta=np.array(json.dumps(meta)),
+                )
+            os.replace(tmp, path)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return path
+
+    @classmethod
+    def load(cls, path: Union[str, Path]) -> "OccupancyGridMap":
+        """`save` で保存した地図を読み込む。形式が違えば ValueError"""
+        with np.load(Path(path), allow_pickle=False) as data:
+            try:
+                meta = json.loads(str(data["meta"]))
+                grid = np.asarray(data["grid"], dtype=np.float32)
+                pose = np.asarray(data["pose"], dtype=np.float64)
+                path_cells = np.asarray(data["path"], dtype=np.int32)
+            except KeyError as exc:
+                raise ValueError(f"{path}: 地図のファイルではありません（{exc} がない）") from exc
+        if meta.get("version") != MAP_FORMAT_VERSION:
+            raise ValueError(f"{path}: 地図の形式の版 {meta.get('version')!r} は読めません")
+        if grid.ndim != 2 or pose.shape != (3,) or path_cells.ndim != 2:
+            raise ValueError(f"{path}: 地図の形が正しくありません")
+        height, width = grid.shape
+        grid_map = cls(
+            grid_width=width,
+            grid_height=height,
+            cell_size_m=float(meta["cell_size_m"]),
+            decay_rate=float(meta["decay_rate"]),
+            wheelbase_m=float(meta["wheelbase_m"]),
+            speed_scale=float(meta["speed_scale"]),
+        )
+        grid_map.grid = np.clip(grid, 0.0, 1.0)
+        grid_map.robot_x, grid_map.robot_y, grid_map.robot_theta = (float(v) for v in pose)
+        grid_map.path = [(int(x), int(y)) for x, y in path_cells] or grid_map.path
+        return grid_map
 
     @staticmethod
     def _bresenham_line(x0: int, y0: int, x1: int, y1: int) -> List[Tuple[int, int]]:
