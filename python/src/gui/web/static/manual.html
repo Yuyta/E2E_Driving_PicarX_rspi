@@ -47,6 +47,7 @@
       <tr><td>モデルを Pi に入れて使う</td><td><a href="#/manual?s=tool-deploy_push">Pi へデプロイ</a>（失敗したら <a href="#/manual?s=tool-deploy_rollback">Pi のモデルを戻す</a>）</td><td>—</td></tr>
       <tr><td>Pi で自律走行させる</td><td><a href="#/manual?s=tool-pi_autopilot">Pi 自律走行</a></td><td class="moves-cell">動く</td></tr>
       <tr><td>走りの良し悪しをモデルごとに比べる</td><td><a href="#/manual?s=tool-deploy_pull_runs">走行記録の取り込み</a> → <a href="#/manual?s=cc-runs">走行記録</a> 画面</td><td>—</td></tr>
+      <tr><td>Pi の接続先、API キー、フォルダなど、この PC だけの値を決める</td><td><a href="#/manual?s=cc-settings">設定</a> 画面</td><td>—</td></tr>
       <tr><td>部品の役割、安全機能の分け方と今の状態、Pi と PC の版を見る</td><td><a href="#/manual?s=cc-components">構成</a> 画面</td><td>—</td></tr>
       <tr><td>どのモデルがどのデータから作られたか見る</td><td><a href="#/manual?s=cc-lineage">トレーサビリティ</a> 画面、モデル詳細の「トレーサビリティ」タブ</td><td>—</td></tr>
       <tr><td>車体の安全機能が働くか確かめる</td><td><a href="#/manual?s=tool-m1_check">安全チェック</a></td><td>一部動く</td></tr>
@@ -143,6 +144,16 @@
   </ul>
   <p>部品の一覧は <code>python/src/gui/components.py</code> にあります。部品を足したり役割を変えたりしたら、ここも直します。</p>
 
+  <h3 id="cc-settings">設定</h3>
+  <p>Pi の ssh 接続先、Pi の API の URL とトークン、Gemini などの API キー、NeuraCPU のフォルダ、バックアップ先など、<em>PC ごとに違う値</em>を決める画面です。別の PC や別の人の環境で使う時は、最初にここを埋めます。値はリポジトリに入りません。</p>
+  <ul>
+    <li><b>保存先</b>: ふつうの値は <code>python/.env</code>（Git に入らない）に、API キーとトークンは Windows 資格情報マネージャーに暗号化して保存します。秘密の値は、保存した後はこの画面にも出ません。変える時だけ入力し、「消す」で消せます。</li>
+    <li><b>平文の秘密の値</b>: <code>python/.env</code> に API キーが平文で入っていると注意が出ます。「資格情報マネージャーへ移す」を押すと、保管庫へ移してファイルから消します。</li>
+    <li><b>環境変数</b>: OS の環境変数で決まっている値は、そちらが優先され、この画面では変えられません。</li>
+    <li><b>反映</b>: 保存した値は、これから起動するツールと、この画面の Pi への接続に使われます。もう動いている画面やツールは、起動し直すと反映されます。</li>
+    <li><b>Pi の API のトークン</b>: Pi の走行サーバーの <code>PICARX_API_TOKEN</code>（実行ファイルと同じフォルダの <code>.env</code>）と同じ値にします。</li>
+  </ul>
+
   <h3 id="cc-deploy"><span class="ph-icon" data-phase="deploy" style="--ph: #2f9e5b"></span> デプロイ</h3>
   <p>Pi で使用中の版、最後の走行で使った版、最新の有効なモデル、今の車体を並べます。「デプロイするモデル」の表は有効なモデルが上に並び、「Pi へデプロイ…」でそのモデルを入れた状態の起動の画面を開きます。学習データの車体が今の車体と違うモデルには「今と違う」の印が付きます。下にはデプロイの履歴（<code>data/deployments.jsonl</code>）が出ます。</p>
   <p>デプロイの記録がないのに Pi の走行記録がある時（Control Center の外で手作業でデプロイした時など）は、「記録なし」の注意を出します。開発の流れの図では、走行記録の版を Pi で使っていたモデルとみなし、ほかの区間と同じように流れを描きます。</p>
@@ -202,7 +213,7 @@
     <li><b>フレーム</b>タブ: 「表示」と「条件」で絞り込みます。表の色は、緑=学習に使う、灰=使わない（止まっている等）、黄=注意あり、赤=手作業で除外、です。見出しの右クリックで、表示する列を選べます。</li>
     <li>表の下の帯は、セッション全体の流れ（状態の色と舵角の線）です。ドラッグした範囲のフレームを選べます。</li>
     <li>右側の「ラベル」で、選んだすべてのフレームに、タグ、学習からの除外、意図・前方の上書き、メモを付けます。</li>
-    <li><a href="#/manual?s=tool-gate">門番の試験</a>の場面は、タグの候補にある <code>門番:左へ避ける</code>、<code>門番:右へ避ける</code>、<code>門番:まっすぐ</code> を付けて選びます。ぶつかった、詰まった、避け損ねた場面には避けるべき向きを、普通にまっすぐ走れた場面には「まっすぐ」を付けます。学習から除外したフレームにも付けられます（試験は学習と別に使います）。</li>
+    <li><a href="#/manual?s=tool-gate">門番の試験</a>の場面は、タグの候補にある <code>gate:left</code>、<code>gate:right</code>、<code>gate:straight</code> を付けて選びます。ぶつかった、詰まった、避け損ねた場面には避けるべき向きを、普通にまっすぐ走れた場面には「まっすぐ」を付けます。学習から除外したフレームにも付けられます（試験は学習と別に使います）。</li>
     <li><b>統計</b>タブ: 列ごとの数と割合、2つの列の組み合わせです。表の行をダブルクリックすると、その値で絞り込んでフレームへ戻ります。</li>
   </ul>
   <table>
@@ -420,7 +431,7 @@
   </div>
 
   <h3 id="tools-deploy"><span class="ph-icon" data-phase="deploy" style="--ph: #2f9e5b"></span> デプロイ — モデルを Pi へ送って使用中にする</h3>
-  <div class="note warn"><b>Pi へ接続するツールの準備</b>: 接続先を、Control Center を起動する前に環境変数 <code>PICARX_SSH_HOST</code>（例: <code>pi@rspi</code>）で決めておくか、引数の先頭に <code>--host pi@rspi</code> を付けます。Control Center のジョブはパスワードを入力できないので、<em>SSH の鍵で、パスワードなしで接続できるようにしておきます</em>。</div>
+  <div class="note warn"><b>Pi へ接続するツールの準備</b>: 接続先を <a href="#/manual?s=cc-settings">設定</a> 画面の「Pi の ssh 接続先」で決めておくか、引数の先頭に <code>--host pi@raspberrypi.local</code> を付けます。Control Center のジョブはパスワードを入力できないので、<em>SSH の鍵で、パスワードなしで接続できるようにしておきます</em>。</div>
 
   <div class="tool" id="tool-bundle">
     <h4>バンドル作成 <code>src.e2e.deploy.bundle</code></h4>
@@ -443,7 +454,7 @@
       <tr><td><code>--host</code>（<code>push</code> の前）</td><td>接続先。なければ <code>PICARX_SSH_HOST</code></td><td>環境変数</td></tr>
       <tr><td><code>--pi_bin</code>（<code>push</code> の前）</td><td>Pi の実行ファイル</td><td><code>~/picar-x-rust</code></td></tr>
     </tbody></table>
-    <p class="example">例: <code>push --model_dir models/v006</code> / 接続先を指定 <code>--host pi@rspi push --model_dir models/v006</code></p>
+    <p class="example">例: <code>push --model_dir models/v006</code> / 接続先を指定 <code>--host pi@raspberrypi.local push --model_dir models/v006</code></p>
   </div>
 
   <div class="tool" id="tool-deploy_rollback">
@@ -491,11 +502,11 @@
   </div>
 
   <h3 id="tools-common"><span class="ph-icon" data-phase="common" style="--ph: #898781"></span> 共通 — Pi の走行サーバー</h3>
-  <div class="note warn"><b>準備</b>: ツールは ssh で Pi へ入ります。ジョブはパスワードを入力できないので、<em>鍵でパスワードなしに入れるようにしておきます</em>（PowerShell で <code>ssh -o BatchMode=yes rspi true</code> がエラーなく終われば準備済み）。接続先は <code>python/.env</code> に <code>PICARX_SSH_HOST=rspi</code> と書いておくと、毎回 <code>--host</code> を付けずに済みます。どれも車は動きません。</div>
+  <div class="note warn"><b>準備</b>: ツールは ssh で Pi へ入ります。ジョブはパスワードを入力できないので、<em>鍵でパスワードなしに入れるようにしておきます</em>（PowerShell で <code>ssh -o BatchMode=yes &lt;接続先&gt; true</code> がエラーなく終われば準備済み）。接続先は <a href="#/manual?s=cc-settings">設定</a> 画面で決めておくと、毎回 <code>--host</code> を付けずに済みます。どれも車は動きません。</div>
 
   <div class="tool" id="tool-pi_server_start">
     <h4>Pi の走行サーバーを起動 <code>src.e2e.deploy.pi_server start</code></h4>
-    <p class="when"><b>使う場面</b>: Pi の電源を入れた後、会話・手動操作・収集・自律走行の前に。<code>ssh rspi</code> して <code>./picar-x-rust</code> を実行していた操作と同じで、ssh を切っても動き続けます。もう動いていれば何もしません。出力は Pi の <code>~/picarx/server.log</code> に残り、前の記録は <code>server.log.1</code> になります。起動すると、画面の右上が「Pi 接続中」になります。</p>
+    <p class="when"><b>使う場面</b>: Pi の電源を入れた後、会話・手動操作・収集・自律走行の前に。<code>ssh &lt;接続先&gt;</code> して <code>./picar-x-rust</code> を実行していた操作と同じで、ssh を切っても動き続けます。もう動いていれば何もしません。出力は Pi の <code>~/picarx/server.log</code> に残り、前の記録は <code>server.log.1</code> になります。起動すると、画面の右上が「Pi 接続中」になります。</p>
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>--no_cliff_guard</code></td><td>段差の検知を切る（床で走らせる時だけ。下の「床用」と同じ）</td><td>なし</td></tr>
       <tr><td><code>--host</code>（<code>start</code> の前）</td><td>接続先。なければ <code>PICARX_SSH_HOST</code>（環境変数か <code>python/.env</code>）</td><td>—</td></tr>

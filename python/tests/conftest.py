@@ -1,9 +1,16 @@
-import pytest
+import os
 
-import src.memory.store as memory_store
-from src.e2e.registry.stages import DEPLOYMENTS_ENV
-from src.memory.store import MEMORY_DB_ENV
-from src.metrics.turn_timing import TIMINGS_ENV
+# 利用者の資格情報の保管庫（Windows 資格情報マネージャー）を、テストで読み書きしない。
+# src.config が読み込まれる前に決める
+os.environ["PICARX_SECRET_STORE"] = "off"
+
+import pytest  # noqa: E402
+
+import src.local_settings as local_settings  # noqa: E402
+import src.memory.store as memory_store  # noqa: E402
+from src.e2e.registry.stages import DEPLOYMENTS_ENV  # noqa: E402
+from src.memory.store import MEMORY_DB_ENV  # noqa: E402
+from src.metrics.turn_timing import TIMINGS_ENV  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -14,3 +21,21 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     monkeypatch.setenv(DEPLOYMENTS_ENV, str(tmp_path / "deployments.jsonl"))
     # アプリ全体で共有する記憶は最初に開いた DB を使い続けるので、テストごとに開き直す
     monkeypatch.setattr(memory_store, "_default_store", None)
+
+
+@pytest.fixture(autouse=True)
+def keep_tests_off_the_local_settings(tmp_path, monkeypatch):
+    """設定の画面のテストが、利用者の python/.env を書き換えないように。
+
+    利用者の接続先などにも頼らない。設定の画面で読み直した `settings` は、テストの後に戻す
+    """
+    from src.config import settings
+
+    monkeypatch.setattr(local_settings, "DOTENV_PATH", tmp_path / "settings.env")
+    monkeypatch.setattr(local_settings, "_STARTUP_ENV", {})
+    for key in [*local_settings.SPECS_BY_KEY, local_settings.LOADED_ENV]:
+        monkeypatch.delenv(key, raising=False)
+    saved = {name: getattr(settings, name) for name in type(settings).model_fields}
+    yield
+    for name, value in saved.items():
+        setattr(settings, name, value)

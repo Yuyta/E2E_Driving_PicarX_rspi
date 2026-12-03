@@ -252,7 +252,7 @@ button.danger { background: var(--bad); border-color: var(--bad); }
 button.icon-only { padding: 4px 9px; font-size: 16px; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .estop { background: var(--bad); border-color: var(--bad); font-weight: 700; letter-spacing: .03em; padding: 7px 16px; }
-input[type=text], input[type=search], select, textarea { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--hair); border-radius: 7px; padding: 7px 10px; min-width: 0; }
+input[type=text], input[type=search], input[type=password], select, textarea { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--surface); border: 1px solid var(--hair); border-radius: 7px; padding: 7px 10px; min-width: 0; }
 textarea { width: 100%; resize: vertical; }
 input.mono, textarea.mono { font-family: var(--mono); font-size: 12.5px; }
 label.check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
@@ -500,3 +500,13 @@ ul.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px
 .picker-icon { width: 18px; text-align: center; flex-shrink: 0; }
 .picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 12.5px; }
 .picker footer .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+
+/* 設定 */
+.settings-grid { display: grid; gap: 16px; }
+.field.setting > span { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+.setting-input { flex-wrap: nowrap; }
+.setting-input input { flex: 1; font-family: var(--mono); }
+.setting-input input:disabled { opacity: .7; }
+.badge.changed-warn { border-color: var(--warn); background: var(--warn-wash); color: var(--warn-ink); }
+.settings-actions { margin-top: 16px; }
+.setting-input input::placeholder { color: var(--muted); opacity: .75; font-family: var(--font); }

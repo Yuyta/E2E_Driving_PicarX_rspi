@@ -102,7 +102,9 @@ def best_passages(tokens_of, query: str, text: str, max_chars: int, keep_lead: b
 
     表や箇条書きは「見出しの行 → 答えの行」と続くことが多いので、当たった行の次の行も残す。
     """
-    paragraphs = [p.strip() for p in re.split(r"\n+|(?<=。)", text) if len(p.strip()) >= 2]
+    paragraphs = join_headings(
+        [p.strip() for p in re.split(r"\n+|(?<=。)", text) if len(p.strip()) >= 2]
+    )
     if sum(len(p) for p in paragraphs) <= max_chars:
         return "\n".join(paragraphs)
     query_tokens = set(tokens_of(query))
@@ -136,6 +138,26 @@ def best_passages(tokens_of, query: str, text: str, max_chars: int, keep_lead: b
     return "\n".join(paragraphs[index] for index in sorted(chosen))
 
 
+HEADING = re.compile(r"^#{1,6}\s*")
+
+
+def join_headings(paragraphs: List[str]) -> List[str]:
+    """Markdown の見出しの行を、続く本文と1つにする。本文のない最後の見出しは捨てる。
+
+    見出しだけが根拠に残ると、LLM は「資料に記載されています」としか答えられなかった
+    （「## 統合GUI（ランチャー）でできること」だけが残り、本文は次の箇所に切れていた）
+    """
+    joined: List[str] = []
+    pending = ""
+    for paragraph in paragraphs:
+        if HEADING.match(paragraph):
+            pending = HEADING.sub("", paragraph)
+            continue
+        joined.append(f"{pending}: {paragraph}" if pending else paragraph)
+        pending = ""
+    return joined
+
+
 def line_range(result: Dict) -> str:
     """NeuraCPU の位置 "manual.html:181-204" を "181-204行" にする（出典の名前と重ねない）"""
     locator = str(result.get("locator", ""))
@@ -154,11 +176,18 @@ def is_relevant(result: Dict) -> bool:
 def select_evidence(tokens_of, query: str, texts: List[str], max_chars: int) -> List[tuple]:
     """検索の上位から順に、残りの量を等分して要点を抜き出す。(順位, 抜き出した文) を返す。"""
     picked, remaining = [], max_chars
+    seen = set()
     for rank, text in enumerate(texts):
-        share = remaining // (len(texts) - rank)
+        # 一番よく合う箇所には半分を渡す（等分だと答えの行が入りきらないことがあった）
+        share = remaining // 2 if rank == 0 and len(texts) > 2 else remaining // (len(texts) - rank)
         if share < 60:
             break
-        part = best_passages(tokens_of, query, text, share, keep_lead=False)
+        # 索引の箇所は前後が重なるので、前の箇所で渡した行は渡さない（同じ文が2回入っていた）
+        lines = [line for line in text.splitlines() if line.strip() not in seen]
+        part = best_passages(tokens_of, query, "\n".join(lines), share, keep_lead=False)
+        seen.update(
+            line.strip() for line in lines if line.strip() and HEADING.sub("", line.strip()) in part
+        )
         if len(part) < 20:
             continue
         picked.append((rank, part))
@@ -293,10 +322,42 @@ class Brave:
         return results
 
 
+CELL_SEPARATOR = " ｜ "
+
+
+def keep_table_cells(document_sources) -> None:
+    """NeuraCPU の HTML の読み取りで、表のセルと見出しの区切りを残す。
+
+    区切りがないと、マニュアルの表の「Control Center を開く」と「cd python の後に…」が
+    1行につながり、LLM が答えの行を読み違えた（2026-11-25）。NeuraCPU 本体は変えない。
+    """
+    parser = document_sources._TextHTMLParser
+    if getattr(parser, "_picarx_cells", False):
+        return
+    original = parser.handle_starttag
+
+    def handle_starttag(self, tag, attrs):
+        name = tag.lower()
+        if not self.skip_depth:
+            if name in ("td", "th"):
+                self.parts.append(CELL_SEPARATOR)
+            elif name in ("h4", "h5", "h6", "dt", "dd", "table", "dl"):
+                self.parts.append("\n")
+        original(self, tag, attrs)
+
+    parser.handle_starttag = handle_starttag
+    parser._picarx_cells = True
+
+
 class Service:
     def __init__(self, root: Path, sources: List[Path], cache_file: Path, threads: int):
         sys.path.insert(0, str(root))
+        import document_sources
         from rag_engine import LocalRAGEngine, _tokens
+
+        # 表のセルの区切りを残すと、根拠に答えを含む割合が 24/26 → 23/26 に下がったので既定では使わない
+        if os.environ.get("NEURACPU_TABLE_CELLS", "0") == "1":
+            keep_table_cells(document_sources)
 
         self.tokens = _tokens
         self.sources = [path for path in sources if path.exists()]

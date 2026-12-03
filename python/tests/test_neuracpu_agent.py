@@ -7,15 +7,25 @@ from langchain_core.messages import AIMessage, HumanMessage
 from src.agents.graph import create_agent_graph
 from src.agents.local_agent import Motion
 from src.agents.neuracpu_agent import (
+    ANSWER_PROMPT,
+    CHAT_PROMPT,
+    NEURACPU_PROMPT,
+    NO_SURE_ANSWER,
     NOT_FOUND,
     SEARCH_FAILED,
     NeuraCPUAgent,
     best_sentence,
     correct_route,
     fast_motion,
+    greeting_reply,
+    is_broken_answer,
     is_direct_question,
+    is_follow_up,
+    naming,
+    profile_section,
     spoken,
     ungrounded_numbers,
+    warm_up_models,
 )
 from src.config import ModelPreset
 from src.llm_factory import LLMFactory
@@ -98,11 +108,11 @@ async def test_answer_in_context_reuses_the_routing_prompt():
     agent._answer_in_context = True
     await say(agent, "▲を押すと何秒進む？")
 
-    first, second = [call.args[0] for call in agent._llm.ainvoke.await_args_list]
-    # 判断と同じプロンプトの続きで答えを作る（先頭を読み直さない）
-    assert second[: len(first)] == first
-    assert "<資料>" in second[-1].content and "0.4 秒" in second[-1].content
-    agent._answer_llm.ainvoke.assert_not_awaited()
+    routing = agent._llm.ainvoke.await_args.args[0]
+    answer = agent._answer_llm.ainvoke.await_args.args[0]
+    # 判断と同じプロンプトの続きで、普通の文の答えを作る（先頭を読み直さない）
+    assert answer[: len(routing)] == routing
+    assert "<資料>" in answer[-1].content and "0.4 秒" in answer[-1].content
 
 
 async def test_web_search_cites_wikipedia_title():
@@ -176,8 +186,8 @@ async def test_unclear_motion_still_goes_through_the_llm_and_code_validation():
 
 
 async def test_prompt_offers_search_actions():
-    agent = make_agent({"action": "reply", "text": "こんにちは"})
-    await say(agent, "こんにちは")
+    agent = make_agent({"action": "reply", "text": "元気です"})
+    await say(agent, "元気？")
 
     prompt = agent._llm.ainvoke.await_args.args[0]
     assert "search_local" in prompt[0].content and "search_web" in prompt[0].content
@@ -252,7 +262,8 @@ async def test_memory_question_is_answered_from_memory_not_documents():
         ("前へお願い", Motion(drive="forward")),
         # 迷う発言や、動く指示でない発言は LLM に任せる
         ("前に進みながら曲がって", None),
-        ("うしろに行って", None),
+        ("うしろに行って", Motion(drive="backward")),  # 後ろの語が向きを決める
+        ("前に行ったり後ろに下がったりして", None),
         ("右の部屋は寒いね", None),
         ("左利きなんだ", None),
         ("前に食べたカレーがおいしかった", None),
@@ -282,6 +293,16 @@ async def test_ungrounded_answer_is_replaced_by_the_source_sentence():
     reply = await say(agent, "▲を押すと何秒進む？")
 
     assert reply.additional_kwargs["speech"] == "資料には「▲▼ で 0.4 秒だけ前進・後退」とあります。"
+
+
+async def test_ungrounded_number_without_a_quotable_sentence_is_not_spoken():
+    source = Source("manual.html", "Control Center はブラウザで開きます", "manual.html", "行 7-16")
+    search = FakeSearch({"local": SearchResult(True, "local", "local", [source])})
+    agent = make_agent({"action": "search_local"}, answer="8080 番を開きます。", search=search)
+    reply = await say(agent, "Control Center はどのアドレス？")
+
+    assert "8080" not in reply.additional_kwargs["speech"]
+    assert reply.additional_kwargs["speech"] == NO_SURE_ANSWER
 
 
 def test_best_sentence_prefers_overlap():
@@ -406,3 +427,170 @@ async def test_memory_miss_falls_back_to_general_knowledge():
     agent._knowledge_llm = agent._answer_llm
     reply = await say(agent, "地球の衛星の名前は？")
     assert reply.content == "月です。"
+
+
+async def test_follow_up_question_keeps_the_previous_topic():
+    agent = make_agent({"action": "search_local"}, direct=True, answer="画面の右上にあります。")
+    history = []
+    for text in ("緊急停止ボタンはどこにありますか？", "どこにあるんですか？"):
+        result = await agent.ainvoke({"messages": history + [HumanMessage(content=text)]})
+        history = result["messages"]
+    assert agent.last_action == "follow_up:local"
+    kind, query = agent._search.calls[-1]
+    assert kind == "local" and "緊急停止ボタン" in query and "どこにあるんですか" in query
+    assert agent._llm.ainvoke.await_count == 1  # 続きの質問は判断の LLM を待たない
+
+
+async def test_where_question_without_a_topic_is_not_a_camera_request():
+    agent = make_agent({"action": "look"}, answer="何のことでしょうか。")
+    vision = AsyncMock()
+    agent._vision = vision
+    await say(agent, "どこにあるんですか？")
+    vision.describe.assert_not_awaited()
+    assert agent.last_action == "knowledge"
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("どこにあるんですか？", True),
+        ("それはどこ？", True),
+        ("もっと詳しく教えて", True),
+        ("なんで？", True),
+        ("押すとどうなるの？", True),
+        ("富士山の高さは？", False),
+        ("少し前に進んで", False),
+        ("止まって", False),
+        ("前回は何の話をしたっけ？", False),
+        ("ありがとう", False),
+    ],
+)
+def test_is_follow_up(text, expected):
+    assert is_follow_up(text) is expected
+
+
+@pytest.mark.parametrize(
+    "text, section",
+    [
+        ("あなたの名前を教えて", "名前と正体"),
+        ("あなたは誰？", "名前と正体"),
+        ("あなたは何ができるの？", "会話でできること"),
+    ],
+)
+def test_profile_section_picks_the_matching_part(text, section):
+    found = profile_section(text)
+    assert found is not None and found.locator == section
+
+
+async def test_self_question_is_answered_from_the_profile():
+    agent = make_agent(direct=True, answer="わたしは PiCar-X です。")
+    reply = await say(agent, "あなたの名前を教えて。")
+    assert agent.last_action == "direct:self"
+    evidence = agent._answer_llm.ainvoke.await_args.args[0][-1].content
+    assert "PiCar-X" in evidence
+    agent._llm.ainvoke.assert_not_awaited()
+    assert reply.additional_kwargs["speech"] == "わたしは PiCar-X です。"
+
+
+@pytest.mark.parametrize(
+    "answer, broken",
+    [
+        ("出典：[1]", True),
+        ("[1]", True),
+        ("。", True),
+        ("50", False),
+        ("R", False),
+        ("右上です。", False),
+    ],
+)
+def test_is_broken_answer(answer, broken):
+    assert is_broken_answer(answer) is broken
+
+
+async def test_llm_forward_on_a_backward_request_drives_backward():
+    tools = make_tools()
+    agent = make_agent({"action": "forward"}, tools=tools)
+    agent._direct_search_enabled = False
+    # 「後ろへ行ってくれる？」は質問の形なので規則では動かさず、LLM の判断を検証する
+    await say(agent, "後ろへ行ってくれる？")
+    assert tools["drive_forward"].calls == []
+    assert len(tools["drive_backward"].calls) == 1
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("あなたの名前はタイカーペンです", ("PiCar-Xの名前", "タイカーペン")),
+        ("あなたの名前を変更してハイカー君にします", ("PiCar-Xの名前", "ハイカー君")),
+        ("名前をタロウにして", ("PiCar-Xの名前", "タロウ")),
+        ("これからポチって呼ぶね", ("PiCar-Xの名前", "ポチ")),
+        ("私の名前はたろうです。覚えておいて", ("ユーザーの名前", "たろう")),
+        ("あなたの名前は何ですか？", None),
+        ("あなたの名前はPiCar-Xですか", None),
+        ("あなたの名前は？", None),
+        ("飼い猫の名前はミケだよ", None),
+    ],
+)
+def test_naming(text, expected):
+    assert naming(text) == expected
+
+
+async def test_name_given_in_chat_is_remembered_and_beats_the_profile():
+    memory = MemoryStore(":memory:")
+    agent = make_agent(memory=memory, direct=True)
+    reply = await say(agent, "あなたの名前はタイカーペンです")
+
+    assert memory.facts()["PiCar-Xの名前"] == "タイカーペン"
+    assert "タイカーペン" in reply.content
+    reply = await say(agent, "あなたの名前を教えてください")
+    assert reply.content == "わたしの名前はタイカーペンです。"
+    agent._llm.ainvoke.assert_not_awaited()  # 判断の LLM を待たない
+
+
+async def test_robot_name_saved_by_gemini_is_used():
+    memory = MemoryStore(":memory:")
+    memory.remember_fact("私の名前", "ハイカー君")
+    agent = make_agent(memory=memory, direct=True)
+
+    reply = await say(agent, "あなたの名前は何ですか？")
+    assert reply.content == "わたしの名前はハイカー君です。"
+
+
+async def test_self_introduction_mentions_the_given_name():
+    memory = MemoryStore(":memory:")
+    memory.remember_fact("PiCar-Xの名前", "ポチ")
+    answer = "ポチです。PiCar-X というロボットカーです。"
+    agent = make_agent(memory=memory, direct=True, answer=answer)
+    await say(agent, "あなたは誰？")
+
+    evidence = agent._answer_llm.ainvoke.await_args.args[0][-1].content
+    assert "ポチ" in evidence and "PiCar-X" in evidence
+
+
+async def test_greeting_is_answered_without_the_llm_and_uses_the_user_name():
+    memory = MemoryStore(":memory:")
+    memory.remember_fact("ユーザーの名前", "たろう")
+    agent = make_agent(memory=memory)
+
+    assert (await say(agent, "こんにちは")).content == "こんにちは、たろうさん！何をしましょうか？"
+    agent._llm.ainvoke.assert_not_awaited()
+    assert greeting_reply("こんにちは！元気？") is None  # あいさつだけでない発言は LLM が答える
+
+
+def test_warm_up_uses_the_same_prompts_as_the_agent(monkeypatch):
+    calls = []
+
+    class FakeLLM:
+        def __init__(self, **kw):
+            self.kw = kw
+
+        def invoke(self, messages):
+            calls.append((self.kw, messages))
+
+    monkeypatch.setattr(LLMFactory, "create_local", staticmethod(lambda **kw: FakeLLM(**kw)))
+    warm_up_models()
+
+    router, answer, knowledge = calls
+    assert router[1][0].content == NEURACPU_PROMPT and "format" in router[0]
+    assert answer[1][0].content == ANSWER_PROMPT
+    assert knowledge[1][0].content == CHAT_PROMPT

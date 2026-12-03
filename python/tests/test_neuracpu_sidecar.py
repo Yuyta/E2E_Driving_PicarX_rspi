@@ -6,9 +6,11 @@ from src.neuracpu.sidecar import (
     Wikipedia,
     best_passages,
     is_relevant,
+    join_headings,
     keywords,
     line_range,
     search_terms,
+    select_evidence,
     title_candidates,
 )
 
@@ -127,3 +129,47 @@ def test_wikipedia_backs_off_after_429():
     with pytest.raises(urllib.error.HTTPError):
         wiki.search("エベレストの標高は？")
     assert len(calls) == 2
+
+
+def test_table_cells_stay_separated():
+    from html.parser import HTMLParser
+    from types import SimpleNamespace
+
+    from src.neuracpu.sidecar import keep_table_cells
+
+    class TextHTMLParser(HTMLParser):  # NeuraCPU の読み取り器と同じ形
+        def __init__(self):
+            super().__init__()
+            self.parts = []
+            self.skip_depth = 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "tr":
+                self.parts.append("\n")
+
+        def handle_data(self, data):
+            self.parts.append(data)
+
+    module = SimpleNamespace(_TextHTMLParser=TextHTMLParser)
+    keep_table_cells(module)
+    keep_table_cells(module)  # 2回呼んでも区切りは1つ
+    parser = TextHTMLParser()
+    parser.feed(
+        "<table><tr><td>Control Center を開く</td><td>uv run python -m src.gui.web</td></tr>"
+    )
+    text = "".join(parser.parts)
+    assert "Control Center を開く ｜ uv run python -m src.gui.web" in text
+
+
+def test_heading_is_kept_with_its_body_and_a_trailing_heading_is_dropped():
+    paragraphs = ["## 統合GUIの機能", "ツールを起動します。", "## 画面の呼び方"]
+    assert join_headings(paragraphs) == ["統合GUIの機能: ツールを起動します。"]
+
+
+def test_overlapping_chunks_are_not_repeated_in_the_evidence():
+    first = "起動のコマンドは launcher です。\n右上で Control Center を開きます。"
+    second = "右上で Control Center を開きます。\nブラウザのアドレスは 127.0.0.1:8765 です。"
+    picked = select_evidence(tokens, "Control Center を開く", [first, second], 400)
+    text = "\n".join(part for _, part in picked)
+    assert text.count("右上で Control Center を開きます。") == 1
+    assert "8765" in text

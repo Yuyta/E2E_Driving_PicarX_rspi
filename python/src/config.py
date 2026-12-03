@@ -2,10 +2,13 @@ import os
 from enum import Enum
 from pathlib import Path
 
-from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-load_dotenv()
+from src import local_settings
+
+# python/.env と資格情報の保管庫（API キー）を環境変数へ読み込む。
+# 値は Control Center の「設定」で変える
+local_settings.load()
 
 
 class ModelPreset(str, Enum):
@@ -25,6 +28,8 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 NEURACPU_DEFAULT_ROOT = Path.home() / ".gemini" / "antigravity" / "scratch" / "neuracpu_engine"
 # 会話で調べる手元の資料。操作マニュアルと、利用者が資料を置くフォルダ（Git には入らない）
 NEURACPU_DEFAULT_SOURCES = (
+    # 自己紹介と会話の画面の説明（「あなたは誰？」「緊急停止ボタンはどこ？」）
+    PROJECT_ROOT / "python" / "src" / "neuracpu" / "knowledge",
     PROJECT_ROOT / "python" / "src" / "gui" / "web" / "static" / "manual.html",
     PROJECT_ROOT / "python" / "data" / "knowledge",
 )
@@ -60,9 +65,11 @@ class Settings(BaseModel):
     neuracpu_model: str = Field(
         default_factory=lambda: os.getenv("NEURACPU_MODEL", "neuracpu-qwen2.5-3b")
     )
-    # 一般知識と会話の答えに使うモデル（従来のローカル LLM と同じ）
+    # 一般知識と会話の答えに使うモデル。カメラの画像認識と同じ qwen3.5:4b にする。
+    # 文字専用の qwen3.5:4b-text は同じ重みを使うため、Ollama は画像認識と交互に使うたびに
+    # 読み込み直していた（約6秒、2026-11-25 のログで確認）。1つにするとメモリも約2.7GB減る
     neuracpu_knowledge_model: str = Field(
-        default_factory=lambda: os.getenv("NEURACPU_KNOWLEDGE_MODEL", "qwen3.5:4b-text")
+        default_factory=lambda: os.getenv("NEURACPU_KNOWLEDGE_MODEL", "qwen3.5:4b")
     )
     neuracpu_gguf: str = Field(
         default_factory=lambda: os.getenv("NEURACPU_GGUF", "models/qwen2.5-3b-instruct-q4_k_m.gguf")
@@ -88,3 +95,11 @@ class Settings(BaseModel):
 
 
 settings = Settings()
+
+
+def reload_settings() -> Settings:
+    """設定の画面で値を変えた後に、環境変数から読み直す（`settings` を使う所はそのまま）"""
+    fresh = Settings()
+    for name in Settings.model_fields:
+        setattr(settings, name, getattr(fresh, name))
+    return settings

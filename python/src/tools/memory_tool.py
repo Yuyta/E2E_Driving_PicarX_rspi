@@ -8,7 +8,9 @@ from src.memory.store import get_memory_store
 @tool
 def remember_fact(key: str, value: str) -> str:
     """ユーザーや周囲の人の事実を長期記憶に保存します。ユーザーが名前や好みなどを教えた時に使います。
-    keyは「ユーザーの名前」のような短い見出し、valueは内容です。同じkeyは上書きされます。"""
+    keyは「ユーザーの名前」のような短い見出し、valueは内容です。同じkeyは上書きされます。
+    利用者の名前は key「ユーザーの名前」、あなた（PiCar-X）に付けられた名前は
+    key「PiCar-Xの名前」にします。"""
     try:
         get_memory_store().remember_fact(key, value)
         return f"記憶しました: {key} = {value}"

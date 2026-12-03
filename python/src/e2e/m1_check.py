@@ -300,6 +300,9 @@ def report_netcut(cutter: Optional[subprocess.Popen]) -> None:
 
 
 def main() -> int:
+    from src import local_settings
+
+    local_settings.load()  # PICARX_SSH_HOST と PICARX_SSH_KEY（Control Center の「設定」）
     parser = argparse.ArgumentParser(description="M1 の完了条件を実機で計測する")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="状態を表示する")

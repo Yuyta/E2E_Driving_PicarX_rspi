@@ -18,11 +18,14 @@ import httpx
 from src.config import PROJECT_ROOT, settings
 
 SIDECAR = Path(__file__).resolve().parent / "sidecar.py"
-INDEX_CACHE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "index.npz"
+# 資料の読み取り方を変えたら名前を変えて作り直す（同じ資料は前の読み取り結果を使い回すため）
+INDEX_CACHE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "index_v3.npz"
 LOG_FILE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "sidecar.log"
 # 初回は埋め込みモデルの読み込みと資料の索引作りがあるので長めに待つ
 START_TIMEOUT_SEC = 120.0
 SEARCH_TIMEOUT_SEC = 15.0
+# 会話の間にモデルを手放さない。10分で手放すと、次の発話で読み込み直しと全部の読み直しになった
+NEURACPU_KEEP_ALIVE = "30m"
 
 
 @dataclass
@@ -78,25 +81,14 @@ def ensure_ollama_model(
 
 
 def preload_models() -> None:
-    """判断と知識の2つのモデルを、会話の前にメモリへ読み込んでおく（初回の数秒の待ちを避ける）。
+    """判断と知識のモデルを、会話の前にメモリへ読み込んでおく（初回の数秒の待ちを避ける）。
 
-    Agent と同じ設定で読み込む。スレッド数などが違うと、Ollama は読み込み直してしまう。
+    Agent と同じ設定の LLM で、Agent と同じ固定の指示を付けて呼ぶ。読み込みだけの API で呼ぶと、
+    後の会話の呼び出しと設定が食い違い、Ollama が読み込み直すことがあった（2026-11-25 のログで確認）。
     """
-    from src.llm_factory import OLLAMA_KEEP_ALIVE, OLLAMA_NUM_CTX, OLLAMA_NUM_THREAD
+    from src.agents.neuracpu_agent import warm_up_models
 
-    for model in dict.fromkeys((settings.neuracpu_model, settings.neuracpu_knowledge_model)):
-        try:
-            httpx.post(
-                f"{settings.ollama_base_url}/api/generate",
-                json={
-                    "model": model,
-                    "keep_alive": OLLAMA_KEEP_ALIVE,
-                    "options": {"num_ctx": OLLAMA_NUM_CTX, "num_thread": OLLAMA_NUM_THREAD},
-                },
-                timeout=120,
-            )
-        except httpx.HTTPError:
-            pass
+    warm_up_models()
 
 
 class NeuraCPUClient:
