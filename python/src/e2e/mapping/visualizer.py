@@ -98,6 +98,13 @@ class MapVisualizer:
 
         return canvas
 
+    def render_map(self) -> np.ndarray:
+        """地図の部分だけ（走行の情報の欄なし）。保存した地図や走行の描き直しを画面で見る時に使う"""
+        map_img = self._render_grid_layer()
+        self._draw_trajectory(map_img)
+        self._draw_robot(map_img)
+        return map_img
+
     def _render_grid_layer(self) -> np.ndarray:
         """確率マップ（0.0〜1.0）をカラー画像化しアップスケール"""
         # 0.5(未探索)=暗いグレー(45), 0.0(Free)=白(240), 1.0(Occupied)=赤/オレンジ(220)

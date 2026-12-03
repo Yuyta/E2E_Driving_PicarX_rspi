@@ -1249,18 +1249,104 @@ function runsTable(runs) {
     { key: "safety", label: "安全の介入", num: true },
     { key: "rate", label: "人/10分", num: true, render: (r) => (r.autonomous_s > 0 ? fmt((r.human * 600) / r.autonomous_s, 1) : "—"), sort: (r) => (r.autonomous_s > 0 ? r.human / r.autonomous_s : null) },
     { key: "end_reason", label: "終わった理由", render: (r) => r.end_reason || (r.ended ? "—" : "途中") },
-  ], runs, { empty: "走行の記録はありません（実走行の「走行記録の取り込み」で Pi から持ってくる）" });
+  ], runs, { onRow: (r) => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`), empty: "走行の記録はありません（実走行の「走行記録の取り込み」で Pi から持ってくる）" });
+}
+
+/* 地図（src/e2e/mapping/replay.py と同じ描き直し）。格子は 1 m ごと */
+const MAP_DRIFT_DPS = 14; // 2026-11 の床の走行で、舵 0 のまま毎秒約 14° 左へ曲がっていた
+function mapLegend() {
+  const item = (color, text, box = true) => h("span", {}, h("i", { class: box ? "box" : "", style: { background: color } }), text);
+  return h("div", { class: "legend" },
+    item("rgb(216,240,216)", "通れた"), item("rgb(255,102,51)", "物がある"), item("rgb(40,45,50)", "まだ分からない"),
+    item("rgb(50,200,240)", "通った道", false), item("rgb(0,120,255)", "最後の位置（赤い矢印が向き）"), h("span", {}, "格子は 1 m"));
+}
+function mapImage(src, alt) {
+  return h("img", { class: "map-img", src, alt });
+}
+function segButtons(options, current, onPick) {
+  const wrap = h("div", { class: "seg", role: "group" });
+  const draw = (value) => wrap.replaceChildren(...options.map(([v, label]) => h("button", {
+    type: "button", class: v === value ? "on" : "", "aria-pressed": String(v === value), onclick: () => { draw(v); onPick(v); },
+  }, label)));
+  draw(current);
+  return wrap;
+}
+
+async function viewRun(root, [runId], query) {
+  setTitle(`走行 ${runId}`);
+  const c = state.catalog || (await loadCatalog());
+  const run = c.runs.find((r) => r.run_id === runId);
+  let drift = Number(query.get("drift") || 0);
+  let corrections = query.get("corrections") !== "0";
+  const body = h("div", { class: "grid map-grid" });
+  const load = async () => {
+    const q = new URLSearchParams({ drift: String(drift), corrections: corrections ? "1" : "0" });
+    history.replaceState(null, "", `#/runs/${encodeURIComponent(runId)}?${q}`);
+    body.replaceChildren(h("div", { class: "loading" }, h("span", { class: "spinner" }), "地図を描いています…"));
+    try {
+      const m = await api(`/runs/${encodeURIComponent(runId)}/map?${q}`);
+      const s = m.summary;
+      body.replaceChildren(
+        card("地図", "指令から推定した道（実際の動きではない）", mapLegend(), mapImage(m.image, `走行 ${runId} の地図`)),
+        h("div", { class: "stack" },
+          card("要点", "", h("dl", { class: "kv" },
+            h("dt", {}, "推定の道のり"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
+            h("dt", {}, "動いた時間"), h("dd", {}, `自律 ${fmt(s.auto_s, 1)} 秒、人の操作 ${fmt(s.human_s, 1)} 秒`),
+            h("dt", {}, "向きの変化の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
+            h("dt", {}, "舵を切っていた時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
+            h("dt", {}, "記録"), h("dd", {}, `${fmtInt(s.steps)} 件`),
+            s.skipped_takeovers.length ? [h("dt", {}, "飛ばした引き継ぎ"), h("dd", {}, `${s.skipped_takeovers.join(", ")}（開始の時刻が分からない）`)] : null,
+            h("dt", {}, "校正（configs/motion.toml）"), h("dd", {}, `速度 1 あたり ${fmt(m.calibration.cm_s_per_unit, 3)} cm/s、ホイールベース ${fmt(m.calibration.wheelbase_cm, 1)} cm`))),
+          run ? card("走行", "", h("dl", { class: "kv" },
+            h("dt", {}, "モデル"), h("dd", {}, run.model_version ? h("a", { class: "mono", href: `#/models/${run.model_version}` }, run.model_version) : "—"),
+            h("dt", {}, "開始"), h("dd", {}, fmtDate(run.started_at)),
+            h("dt", {}, "介入"), h("dd", {}, `人 ${run.human} 回、安全機能 ${run.safety} 回`),
+            h("dt", {}, "終わった理由"), h("dd", {}, run.end_reason || "—"))) : null));
+    } catch (err) {
+      body.replaceChildren(h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `地図を描けません: ${err.message}`)));
+    }
+  };
+  root.append(h("div", { class: "stack" },
+    h("p", { class: "lead" }, "Pi が記録した指令（速度と舵角）から推測航法をやり直し、前方の距離を地図に書いたものです。人がパッドで引き継いだ区間は、PC が記録した修正操作で埋めます。車輪の空転や舵の中心のずれの分だけ、実際の道とずれます。"),
+    h("div", { class: "row" },
+      h("a", { class: "small", href: "#/runs" }, "← 走行記録"),
+      h("span", { class: "muted small" }, "舵の中心のずれ"),
+      segButtons([[0, "補正しない"], [MAP_DRIFT_DPS, `左へ ${MAP_DRIFT_DPS}°/秒`]], drift === MAP_DRIFT_DPS ? MAP_DRIFT_DPS : drift ? drift : 0, (v) => { drift = v; load(); }),
+      h("span", { class: "muted small" }, "人の操作"),
+      segButtons([[true, "含める"], [false, "含めない"]], corrections, (v) => { corrections = v; load(); })),
+    body));
+  await load();
+}
+
+function savedMapsCard(maps) {
+  if (!maps.length) return null;
+  const open = async (row) => {
+    try {
+      const m = await api(`/maps/${encodeURIComponent(row.name)}`);
+      modal({
+        title: `地図 ${m.name}`,
+        body: [h("div", { class: "muted small" }, `${fmt(m.size_m, 1)} m 四方、探索済み ${fmt(m.explored * 100, 1)}%`), mapLegend(), mapImage(m.image, `地図 ${m.name}`)],
+        actions: (close) => [h("button", { type: "button", onclick: close }, "閉じる")],
+      });
+    } catch (err) { toast(err.message, "error"); }
+  };
+  return card("保存した地図", "data/maps/*.npz", table([
+    { key: "name", label: "名前", render: (r) => h("span", { class: "mono" }, r.name) },
+    { key: "modified", label: "更新" },
+    { key: "bytes", label: "大きさ", num: true, render: (r) => `${fmt(r.bytes / 1024, 0)} KB` },
+  ], maps, { onRow: open, sortKey: "modified", desc: true }));
 }
 
 async function viewRuns(root) {
-  const c = await loadCatalog();
+  const [c, maps] = await Promise.all([loadCatalog(), api("/maps").catch(() => [])]);
   const per = c.models.filter((m) => m.field.runs);
   root.append(h("div", { class: "stack" },
     h("p", { class: "lead" }, "Pi の自律走行の記録（data/runs/*/run.json）です。モデルごとに、人と安全機能が介入した回数を比べられます。"),
     card("モデル別", "人の介入が少ないほどよい", per.length
       ? hbars(per.map((m) => ({ name: m.version, value: m.field.human_per_10min || 0, text: `${fmt(m.field.human_per_10min, 1)} 回/10分`, extra: [[null, "走行", `${m.field.runs} 回`], [null, "自律", `${fmt(m.field.autonomous_min, 1)} 分`]] })), { title: "人の介入（10分あたり）" })
       : h("div", { class: "empty" }, "走行の記録はありません")),
-    card("走行", `${c.runs.length} 件`, runsTable([...c.runs].reverse()))));
+    card("走行", `${c.runs.length} 件。行を押すと、その走行の地図を開きます`, runsTable([...c.runs].reverse())),
+    savedMapsCard(maps)));
 }
 
 /* ------------------------------------------------------------------ views: tools */
@@ -1726,7 +1812,7 @@ const ROUTES = {
   models: ["モデル", viewModels, viewModel],
   compare: ["比較・評価", viewCompare],
   deploy: ["デプロイ", viewDeploy],
-  runs: ["走行記録", viewRuns],
+  runs: ["走行記録", viewRuns, viewRun],
   lineage: ["トレーサビリティ", viewLineage],
   components: ["構成", viewComponents],
   tools: ["ツール", viewTools],

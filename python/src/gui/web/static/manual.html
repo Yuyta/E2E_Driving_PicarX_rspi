@@ -160,6 +160,7 @@
 
   <h3 id="cc-runs">走行記録</h3>
   <p>Pi の自律走行の記録です。モデルごとに、10分あたりの人の介入の回数を比べます（少ないほどよい）。記録は「走行記録の取り込み」で Pi から持ってきます。</p>
+  <p><b>地図</b>: 走行の行を押すと、その走行の地図が開きます。Pi が記録した指令（速度と舵角）から推測航法をやり直し、前方の距離を書いたものです（<a href="#/manual?s=tool-map_replay">地図の描き直し</a> と同じ）。人がパッドで引き継いだ区間は、PC が記録した修正操作で埋めます。白っぽい所は通れた所、赤い所は物がある所、水色の線は通った道で、格子は 1 m です。指令からの推定なので、車輪の空転や舵の中心のずれの分だけ実際の道とずれます。「舵の中心のずれ」を「左へ 14°/秒」にすると、2026-11 の床の走行で見られた左へのずれを足して描きます。「人の操作」を「含めない」にすると、Pi の自律走行の部分だけで描きます。速度の係数とホイールベースは <code>configs/motion.toml</code> の実測です。保存した地図（<code>data/maps/*.npz</code>）があれば、下の「保存した地図」に並び、押すと開きます。</p>
 
   <h3 id="cc-tools">ツール・ジョブ</h3>
   <p>「ツール」には、全部のツールがフェーズの順に並びます。上のフェーズの名前を押すと、そこへ移ります。ツールを起動すると、「ジョブ」に出力と結果が残ります（<code>data/jobs</code>）。ジョブの画面では、出力がそのまま流れ、「同じ引数でもう一度…」で再実行できます。学習のジョブは、作ったモデルの「トレーサビリティ」タブからたどれます。</p>
@@ -498,6 +499,20 @@
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>--runs_dir</code></td><td>走行の記録のフォルダ</td><td><code>data/runs</code></td></tr>
       <tr><td><code>--json</code></td><td>表ではなく JSON で出す</td><td>なし</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-map_replay">
+    <h4>地図の描き直し <code>src.e2e.mapping.replay</code></h4>
+    <p class="when"><b>使う場面</b>: 車を走らせずに、走行の記録から地図を描き直して画像（<code>data/maps/replay_&lt;走行ID&gt;.png</code>）にする。保存した地図（<code>.npz</code>）を開いて見る。画面で見るだけなら <a href="#/manual?s=cc-runs">走行記録</a> 画面で走行の行を押す方が早いです。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--run</code></td><td>走行の記録のフォルダ（<code>data/runs/&lt;走行ID&gt;</code>）。<code>--map</code> とどちらか</td><td>—</td></tr>
+      <tr><td><code>--map</code></td><td>開く地図（<code>.npz</code>）</td><td>—</td></tr>
+      <tr><td><code>--drift_dps</code></td><td>動いている間に足す左へのずれ（度/秒）。2026-11 の床の走行では 14</td><td><code>0</code></td></tr>
+      <tr><td><code>--no_corrections</code></td><td>人の修正操作を使わず、Pi の記録だけで描く</td><td>なし</td></tr>
+      <tr><td><code>--out</code></td><td>画像の保存先</td><td><code>data/maps/replay_&lt;名前&gt;.png</code></td></tr>
+      <tr><td><code>--save_map</code></td><td>地図の状態（<code>.npz</code>）も画像の隣に保存する</td><td>なし</td></tr>
+      <tr><td><code>--show</code></td><td>窓を開いて見る（何かキーを押すと閉じる）</td><td>なし</td></tr>
     </tbody></table>
   </div>
 

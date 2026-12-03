@@ -224,6 +224,43 @@ def render(grid_map: OccupancyGridMap, title: str, scale: int = 3):
     return visualizer, canvas
 
 
+def map_png(grid_map: OccupancyGridMap, scale: int = 3) -> bytes:
+    """地図の部分だけを PNG にする（Control Center の画面に出す）"""
+    import cv2
+
+    try:
+        from .visualizer import MapVisualizer
+    except ImportError:
+        from src.e2e.mapping.visualizer import MapVisualizer
+
+    ok, encoded = cv2.imencode(".png", MapVisualizer(grid_map, display_scale=scale).render_map())
+    if not ok:
+        raise RuntimeError("地図を PNG にできませんでした")
+    return encoded.tobytes()
+
+
+def replay_run(
+    run_dir: Path,
+    drift_dps: float = 0.0,
+    corrections: bool = True,
+    grid_size: int = 200,
+    cell_size: float = 0.05,
+) -> Tuple[OccupancyGridMap, ReplaySummary]:
+    """走行の記録のフォルダから地図を描き直す（実測の校正を使う）"""
+    run_dir = Path(run_dir)
+    steps, ttl_ms, skipped = load_steps(run_dir)
+    if not corrections:
+        steps = [s for s in steps if s.source == "auto"]
+    grid_map = OccupancyGridMap(
+        grid_width=grid_size,
+        grid_height=grid_size,
+        cell_size_m=cell_size,
+        **odometry_calibration(),
+    )
+    summary = replay(steps, grid_map, ttl_ms, drift_dps, run_dir.name, skipped)
+    return grid_map, summary
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Redraw the map from a run, or view a saved map")
     source = parser.add_mutually_exclusive_group(required=True)

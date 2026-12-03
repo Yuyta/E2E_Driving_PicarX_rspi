@@ -332,6 +332,19 @@ WORKFLOWS = (
         arguments="--runs_dir data/runs",
         id="interventions",
     ),
+    Workflow(
+        "地図の描き直し",
+        "走行の記録から地図を描き直して画像にする。保存した地図（.npz）も開ける",
+        "src.e2e.mapping.replay",
+        "operate",
+        arguments="--run data/runs",
+        examples=(
+            ("走行を選んで画像と地図を保存", "--run data/runs --save_map"),
+            ("舵の中心のずれを補正して窓で見る", "--run data/runs --drift_dps 14 --show"),
+            ("保存した地図を窓で見る", "--map data/maps --show"),
+        ),
+        id="map_replay",
+    ),
     # ---------------------------------------------------------------- 共通
     Workflow(
         "会話・手動操作",
@@ -401,6 +414,9 @@ PATH_ARGS = {
     "--model_dir": PathArg("モデルのフォルダ", "dir"),
     "--models_dir": PathArg("モデル置き場", "dir"),
     "--runs_dir": PathArg("走行記録のフォルダ", "dir"),
+    "--run": PathArg("走行の記録のフォルダ（data/runs/<走行ID>）", "dir"),
+    "--map": PathArg("保存した地図", "file", (".npz",)),
+    "--out": PathArg("画像の保存先", "new"),
     "--model": PathArg("モデル", "file", (".onnx", ".pth")),
     "--model_path": PathArg("モデルの重み", "file", (".pth",)),
     "--current": PathArg("今の交差検証の結果", "file", (".json",)),
