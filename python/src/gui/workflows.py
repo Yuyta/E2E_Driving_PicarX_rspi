@@ -132,7 +132,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "車体の版の一覧",
-        "登録した車体の版（装備と校正）と、今使っている版を表示",
+        "登録した車体の版と今の版を表示",
         "src.e2e.registry.body",
         "prepare",
         arguments="show",
@@ -140,7 +140,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "車体の版を登録",
-        "装備や校正を変えた時に、新しい車体の版を configs/body.toml に足す",
+        "装備や校正を変えた時に、新しい版を登録",
         "src.e2e.registry.body",
         "prepare",
         arguments='add --id b4 --title "M6 の後" --equipment "ジャイロ（I2C）" '
@@ -153,8 +153,7 @@ WORKFLOWS = (
                 '--equipment "ジャイロ（I2C）" --set dir_servo_offset=6 --set motor_balance=0',
             ),
         ),
-        confirm="configs/body.toml に新しい車体の版を足します。"
-        "これ以降に集めたデータは、この版の車体のデータとして扱われます。",
+        confirm="新しい車体の版を登録します。これ以降のデータは、この版のものになります。",
         id="body_add",
     ),
     # ---------------------------------------------------------------- 1 データ収集
@@ -187,7 +186,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "マニフェスト作成・検証",
-        "セッションのファイルのハッシュを記録し、変わっていないか確かめる",
+        "ファイルのハッシュを記録し、変更がないか確かめる",
         "src.e2e.dataset.manifest",
         "curate",
         arguments="--data_dir data/raw --verify",
@@ -199,7 +198,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "セッションの報告",
-        "セッションごとの記録の質（介入・食い違い・停止）を集計",
+        "セッションごとの介入・食い違い・停止を集計",
         "src.e2e.dataset.session_report",
         "curate",
         arguments="--data_dir data/raw",
@@ -255,8 +254,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "門番の試験",
-        "門番のタグを付けた場面でモデルを1フレームずつ採点し、gate.json に残す"
-        "（合格しないモデルは Pi へ送らない）",
+        "門番のタグの場面でモデルを採点。不合格なら Pi へ送らない",
         "src.e2e.evaluation.gate",
         "evaluate",
         arguments="--model_dir models/v006",
@@ -273,7 +271,7 @@ WORKFLOWS = (
     # ---------------------------------------------------------------- 5 デプロイ
     Workflow(
         "バンドル作成",
-        "Pi へ送るモデルのフォルダを作り、ハッシュと入力の大きさを確かめる",
+        "Pi へ送るモデルをまとめて確かめる",
         "src.e2e.deploy.bundle",
         "deploy",
         arguments="--model_dir models/v006 --output dist/models",
@@ -281,11 +279,11 @@ WORKFLOWS = (
     ),
     Workflow(
         "Pi へデプロイ",
-        "門番の試験に合格したモデルを Pi へ送り、確かめてから使用中にする",
+        "合格したモデルを Pi へ送り、使用中にする",
         "src.e2e.deploy.pi",
         "deploy",
         arguments="push --model_dir models/v006",
-        confirm="Pi で使うモデルが変わります。次の自律走行の開始から使われます。",
+        confirm="Pi のモデルが変わります。次の自律走行から使われます。",
         id="deploy_push",
     ),
     Workflow(
@@ -318,7 +316,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "走行記録の取り込み",
-        "Pi の走行の記録を data/runs へ持ってくる",
+        "Pi の走行記録を取り込む",
         "src.e2e.deploy.pi",
         "operate",
         arguments="pull-runs",
@@ -326,7 +324,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "介入率の集計",
-        "走行の記録から、モデル別の介入の回数を集計",
+        "モデル別の介入の回数を集計",
         "src.e2e.evaluation.interventions",
         "operate",
         arguments="--runs_dir data/runs",
@@ -334,7 +332,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "地図の描き直し",
-        "走行の記録から地図を描き直して画像にする。保存した地図（.npz）も開ける",
+        "走行記録から地図を描き直す。保存した地図も開ける",
         "src.e2e.mapping.replay",
         "operate",
         arguments="--run data/runs",
@@ -357,7 +355,7 @@ WORKFLOWS = (
     # Pi の走行サーバー（ssh で起動・停止。車は動かない）
     Workflow(
         "Pi の走行サーバーを起動",
-        "ssh で Pi へ入り、走行サーバー（picar-x-rust）を起動する。動いていれば何もしない",
+        "ssh で Pi の走行サーバーを起動",
         "src.e2e.deploy.pi_server",
         "common",
         arguments="start",
@@ -365,7 +363,7 @@ WORKFLOWS = (
     ),
     Workflow(
         "Pi の走行サーバーを起動（床用）",
-        "段差の検知を切って走行サーバーを起動する。黒いマットで止まらないよう、床で走らせる時だけ使う",
+        "段差の検知を切って起動。床で走らせる時だけ使う",
         "src.e2e.deploy.pi_server",
         "common",
         arguments="start --no_cliff_guard",
@@ -374,16 +372,16 @@ WORKFLOWS = (
     ),
     Workflow(
         "Pi の走行サーバーを停止",
-        "走行サーバーを止める。自律走行中なら止めてから終わる",
+        "走行サーバーを止める",
         "src.e2e.deploy.pi_server",
         "common",
         arguments="stop",
-        confirm="Pi の走行サーバーを止めます。止めている間は、会話や手動操作で車を動かせません。",
+        confirm="Pi の走行サーバーを止めます。止めている間は車を動かせません。",
         id="pi_server_stop",
     ),
     Workflow(
         "Pi の走行サーバーの状態",
-        "動いているか、段差の検知が有効か、出力の最後の行",
+        "動作と段差の検知の状態を表示",
         "src.e2e.deploy.pi_server",
         "common",
         arguments="status",
@@ -414,7 +412,7 @@ PATH_ARGS = {
     "--model_dir": PathArg("モデルのフォルダ", "dir"),
     "--models_dir": PathArg("モデル置き場", "dir"),
     "--runs_dir": PathArg("走行記録のフォルダ", "dir"),
-    "--run": PathArg("走行の記録のフォルダ（data/runs/<走行ID>）", "dir"),
+    "--run": PathArg("走行のフォルダ", "dir"),
     "--map": PathArg("保存した地図", "file", (".npz",)),
     "--out": PathArg("画像の保存先", "new"),
     "--model": PathArg("モデル", "file", (".onnx", ".pth")),

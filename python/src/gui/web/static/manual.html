@@ -14,7 +14,7 @@
     <thead><tr><th>やること</th><th>方法</th></tr></thead>
     <tbody>
       <tr><td>Control Center を開く</td><td><code>cd python</code> の後に <code>uv run python -m src.gui.web</code>。ブラウザが自動で開きます（<code>http://127.0.0.1:8765/</code>）</td></tr>
-      <tr><td>ランチャー（Qt）から開く</td><td><code>uv run python -m src.gui.launcher</code> を起動し、右上の「Control Center を開く（ブラウザ）」</td></tr>
+      <tr><td>ランチャー（Qt）から開く</td><td><code>uv run python -m src.gui.launcher</code> を起動し、右上の「Control Center を開く」</td></tr>
       <tr><td>終了する</td><td>起動したターミナルで <kbd>Ctrl</kbd>+<kbd>C</kbd>。ランチャーから開いた場合は、ランチャーを閉じると終わります</td></tr>
     </tbody>
   </table>
@@ -87,7 +87,7 @@
   <table>
     <thead><tr><th>項目</th><th>意味</th></tr></thead>
     <tbody>
-      <tr><td>Pi で使用中（デプロイの記録）</td><td>Control Center か <code>src.e2e.deploy.pi</code> で最後に使用中にした版。記録の外で Pi を操作すると合わなくなります</td></tr>
+      <tr><td>Pi で使用中</td><td>Control Center か <code>src.e2e.deploy.pi</code> で最後に使用中にした版。記録の外で Pi を操作すると合わなくなります</td></tr>
       <tr><td>Pi の最後の走行で使った版</td><td>取り込んだ走行の記録（<code>data/runs</code>）のうち、最後の走行の版。上と違う時は「Pi のモデル一覧」で確かめます</td></tr>
       <tr><td>最新のモデル</td><td>作った時刻が一番新しい版</td></tr>
       <tr><td>最新の有効なモデル</td><td>「有効」にしてあり、トレーサビリティの確認に誤りがない版のうち、一番新しいもの。<em>走らせるならこれ</em>です</td></tr>
@@ -139,7 +139,7 @@
   <h3 id="cc-components">構成</h3>
   <p>PiCar-X を役割ごとの部品に分けて、Pi（体）と PC（脳）のどちらで動くか、安全にどう関わるか、どの版かを並べた画面です。上の欄は、Pi の走行サーバーの版（最後の走行の記録から）、Pi で使用中のモデル、今の車体、PC のコードのコミット（<code>*</code> は未コミットの変更あり）です。</p>
   <ul>
-    <li><b>Pi の安全機能（今の状態）</b>: 緊急停止、段差の検知が有効か、反射ループの速さ、前進・後退を拒否している理由、カメラ。Pi につながっている時だけ出ます。床で走らせるために段差の検知を切っている時は注意の印が出るので、机の上では走らせないでください。</li>
+    <li><b>Pi の安全機能</b>: 緊急停止、段差の検知が有効か、反射ループの速さ、前進・後退を拒否している理由、カメラ。Pi につながっている時だけ出ます。床で走らせるために段差の検知を切っている時は注意の印が出るので、机の上では走らせないでください。</li>
     <li><b>安全との関わり</b>: <span class="badge tag">安全の要</span> は Pi の中だけで、どの指示よりも先に止める部品です。<span class="badge outline">安全に関わる</span> は、指令が安全の要の許可を通るか、読み込む物を確かめる部品です。<span class="badge stage-archived">安全から切り離す</span> は、モーターを直接動かせず、Pi の API へ意図や指令を渡すだけの部品です。</li>
   </ul>
   <p>部品の一覧は <code>python/src/gui/components.py</code> にあります。部品を足したり役割を変えたりしたら、ここも直します。</p>

@@ -11,8 +11,8 @@ const STAGES = {
 const STAGE_HELP = {
   candidate: "まだ判断していない",
   approved: "走行に使ってよい",
-  rejected: "使わない（性能やトレーサビリティに問題）",
-  archived: "以前は使っていたが今は使わない",
+  rejected: "問題があり使わない",
+  archived: "前は使っていた",
 };
 const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
 const state = { catalog: null, workflows: null, phases: [], jobs: [], timers: [], robot: null };
@@ -227,7 +227,7 @@ async function api(path, { method = "GET", body } = {}) {
     res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch {
     // ブラウザの「Failed to fetch」はサーバーに届かなかった時に出る
-    throw new Error("Control Center のサーバーに接続できません。サーバーが止まっています（ランチャーを閉じた、ターミナルで Ctrl+C を押したなど）。`uv run python -m src.gui.web` で起動し直してから、このページを開き直してください");
+    throw new Error("Control Center のサーバーが止まっています。`uv run python -m src.gui.web` で起動し直し、ページを開き直してください");
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
@@ -506,12 +506,12 @@ function pickPath(spec, current) {
         ...files.map((f) => row("📄", f.name, () => { if (isNew) { name.value = f.name; showHere(); } else finish(join(dir, f.name)); },
           h("span", { class: "muted small" }, f.size >= 1048576 ? `${fmt(f.size / 1048576, 1)} MB` : `${fmt(f.size / 1024, 1)} KB`))),
         !res.dirs.length && !files.length ? h("div", { class: "empty small" }, spec.kind === "file" ? `${spec.exts.join(" / ")} のファイルがありません` : "フォルダがありません") : "",
-        res.truncated ? h("div", { class: "muted small" }, "多いので先頭だけを出しています") : "");
+        res.truncated ? h("div", { class: "muted small" }, "先頭だけを表示しています") : "");
     }
     if (name) name.addEventListener("input", showHere);
     const hint = spec.kind === "dir" ? "フォルダを開いて「このフォルダを選ぶ」か、行の「選ぶ」を押します"
       : spec.kind === "file" ? `${spec.exts.join(" / ")} のファイルを押して選びます`
-      : "置き場所のフォルダを開き、名前を決めて「ここに作る」を押します（まだないフォルダやファイルは、ツールが作ります）";
+      : "置き場所のフォルダを開き、名前を決めて「ここに作る」を押します";
     back = h("div", { class: "modal-back picker-back", onclick: (e) => { if (e.target === back) finish(null); } },
       h("div", { class: "modal picker", role: "dialog", "aria-modal": "true", "aria-label": `${spec.label}を選ぶ` },
         h("header", {}, h("h2", {}, `${spec.label}を選ぶ`)),
@@ -541,7 +541,7 @@ async function launch(workflowId, presetArgs) {
   const rest = h("input", { type: "text", class: "mono", spellcheck: false, style: { width: "100%" }, placeholder: "なし" });
   const formBox = h("div", { class: "stack", style: { gap: "10px" } });
   const preview = h("code", { class: "cmd-preview" });
-  const warnBox = h("div", { class: "warn-box small", hidden: true }, "このモデルは「有効」になっていません。モデルの画面で採否を判断してからデプロイすることを勧めます。");
+  const warnBox = h("div", { class: "warn-box small", hidden: true }, "このモデルはまだ「有効」ではありません。先に採否を決めることを勧めます。");
   const current = () => composeArgs(rest.value, fields);
   const refresh = () => {
     preview.textContent = `python -m ${wf.module} ${current()}`;
@@ -594,7 +594,7 @@ async function launch(workflowId, presetArgs) {
       formBox,
       h("div", { class: "field" }, h("span", {}, "実行するコマンド"), preview),
       warnBox,
-      wf.kind === "window" ? h("div", { class: "muted small" }, "別の画面（ウィンドウ）が開きます。") : null,
+      wf.kind === "window" ? h("div", { class: "muted small" }, "別のウィンドウが開きます。") : null,
       confirmCheck ? h("label", { class: "check warn-box" }, confirmCheck, h("span", {}, wf.confirm)) : null,
       carCheck ? h("label", { class: "check danger-box" }, carCheck, h("span", {}, h("b", {}, "車体が動きます。"), " 周囲に人・物・段差がなく、すぐ緊急停止できることを確認しました。")) : null,
     ],
@@ -635,17 +635,17 @@ function collectAlerts(c) {
   const alerts = [];
   for (const m of c.models) {
     for (const ch of m.checks) if (ch.level !== "ok") alerts.push({ level: ch.level, text: `${m.version}: ${ch.message}`, href: `#/models/${m.version}` });
-    if (m.stage === "candidate") alerts.push({ level: "info", text: `${m.version} は採否が未判断です（候補）`, href: `#/models/${m.version}` });
-    if (m.field.body_mismatch) alerts.push({ level: "warn", text: `${m.version}: 学習データと違う車体の版で走った走行が ${m.field.body_mismatch} 件`, href: `#/models/${m.version}?tab=走行・デプロイ` });
-    if (m.field.fingerprint_mismatch) alerts.push({ level: "error", text: `${m.version}: 走行の記録と学習データのハッシュが違う走行が ${m.field.fingerprint_mismatch} 件`, href: `#/models/${m.version}` });
+    if (m.stage === "candidate") alerts.push({ level: "info", text: `${m.version} の採否が未判断です`, href: `#/models/${m.version}` });
+    if (m.field.body_mismatch) alerts.push({ level: "warn", text: `${m.version}: 学習時と違う車体での走行が ${m.field.body_mismatch} 件`, href: `#/models/${m.version}?tab=走行・デプロイ` });
+    if (m.field.fingerprint_mismatch) alerts.push({ level: "error", text: `${m.version}: 学習データのハッシュが合わない走行が ${m.field.fingerprint_mismatch} 件`, href: `#/models/${m.version}` });
   }
   const inc = c.summary.incomplete_sessions || [];
-  if (inc.length) alerts.push({ level: "warn", text: `ラベルのないセッション（記録が途中で止まった）が ${inc.length} 件: ${inc.map((x) => x.session_id).join(", ")}`, href: "#/data" });
+  if (inc.length) alerts.push({ level: "warn", text: `ラベルのないセッションが ${inc.length} 件: ${inc.map((x) => x.session_id).join(", ")}`, href: "#/data" });
   if (c.summary.unused_sessions.length) alerts.push({ level: "info", text: `どのモデルの学習にも使っていないセッションが ${c.summary.unused_sessions.length} 件`, href: "#/data" });
   const dep = c.summary.deployed, run = c.summary.last_pi_run;
-  if (c.summary.body_error) alerts.push({ level: "error", text: `車体の版（configs/body.toml）を読めません: ${c.summary.body_error}`, href: "#/body" });
-  else if (!(c.bodies || []).length) alerts.push({ level: "info", text: "車体の版がまだ登録されていません。どの車体で集めたデータかを残すため、車体の画面から登録してください", href: "#/body" });
-  if (dep.version && run && run.model_version !== dep.version) alerts.push({ level: "warn", text: `デプロイの記録（${dep.version}）と Pi の最後の走行の版（${run.model_version}）が違います。Pi のモデル一覧で確かめてください`, href: "#/deploy" });
+  if (c.summary.body_error) alerts.push({ level: "error", text: `configs/body.toml を読めません: ${c.summary.body_error}`, href: "#/body" });
+  else if (!(c.bodies || []).length) alerts.push({ level: "info", text: "車体の版が未登録です。車体の画面で登録してください", href: "#/body" });
+  if (dep.version && run && run.model_version !== dep.version) alerts.push({ level: "warn", text: `デプロイの記録 ${dep.version} と Pi の最後の走行の版 ${run.model_version} が違います`, href: "#/deploy" });
   if (dep.version && !c.models.find((m) => m.version === dep.version)?.usable) alerts.push({ level: "warn", text: `Pi で使用中の ${dep.version} は「有効」ではありません`, href: `#/models/${dep.version}` });
   return alerts;
 }
@@ -667,7 +667,7 @@ function pipeline(c) {
   };
   if (!state.phases.length) return null;
   return h("section", { class: "card flow-card" },
-    h("div", { class: "card-head" }, h("h2", {}, "開発の流れ"), h("span", { class: "sub" }, "光の流れている区間に記録があります。実走行の記録は下の輪からデータ収集へ戻ります")),
+    h("div", { class: "card-head" }, h("h2", {}, "開発の流れ"), h("span", { class: "sub" }, "光っている区間に記録があります")),
     flowDiagram({ counts: phaseCounts(c), details: values }));
 }
 
@@ -676,16 +676,16 @@ async function viewOverview(root) {
   const sm = c.summary;
   const latest = c.models.find((m) => m.version === sm.latest);
   const facts = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "モデルの状態"), h("span", { class: "sub" }, "どれが最新か・有効か・Pi で使われているか")),
+    h("div", { class: "card-head" }, h("h2", {}, "モデルの状態")),
     h("div", { class: "facts" },
-      fact("Pi で使用中（デプロイの記録）", sm.deployed.version, sm.deployed.at ? `${fmtDate(sm.deployed.at)} にデプロイ` : "Control Center からのデプロイの記録なし"),
+      fact("Pi で使用中", sm.deployed.version, sm.deployed.at ? `${fmtDate(sm.deployed.at)} にデプロイ` : "デプロイの記録なし"),
       fact("Pi の最後の走行で使った版", sm.last_pi_run?.model_version, sm.last_pi_run ? `${fmtDate(sm.last_pi_run.started_at)} の走行` : "走行の記録なし"),
       fact("最新のモデル", sm.latest, latest ? `${fmtDate(latest.created_at)} 作成・${STAGES[latest.stage]}` : ""),
-      fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "「有効」にしたモデルがまだない")));
+      fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "まだない")));
   const alerts = collectAlerts(c);
   const jobs = await api("/jobs");
   root.append(
-    h("p", { class: "lead" }, "走行データからモデルを作り、評価し、Pi へデプロイして走らせるまでを一つの画面で管理します。各モデルがどのデータとコードから作られたかを記録からたどれます。"),
+    h("p", { class: "lead" }, "データ収集から学習、評価、デプロイ、実走行までを管理します。"),
     h("div", { class: "stack" },
       pipeline(c),
       facts,
@@ -699,7 +699,7 @@ async function viewOverview(root) {
           { key: "started_at", label: "開始", render: (j) => fmtDate(j.started_at) },
           { key: "dur", label: "時間", render: (j) => duration(j.started_at, j.ended_at), nosort: true },
         ], jobs.slice(0, 6), { onRow: (j) => (location.hash = `#/jobs/${j.id}`), empty: "まだジョブはありません。「ツール」から起動できます" }))),
-      card("最近の走行", "Pi の自律走行の記録（data/runs）", runsTable(c.runs.slice(-6).reverse()))));
+      card("最近の走行", null, runsTable(c.runs.slice(-6).reverse()))));
 }
 function fact(label, value, foot) {
   return h("div", { class: "fact" }, h("div", { class: "label" }, label),
@@ -722,9 +722,9 @@ async function viewModels(root, _params, query) {
       { key: "created_at", label: "作成", render: (m) => fmtDate(m.created_at, true) },
       { key: "sessions", label: "学習データ", render: (m) => `${m.train_sessions.length + m.val_sessions.length} セッション / ${fmtInt(m.total_samples)}`, sort: (m) => m.total_samples },
       { key: "body", label: "車体", title: "学習データを集めた車体の版", render: (m) => (m.body_versions?.length ? h("span", { class: "row", style: { gap: "4px" } }, m.body_versions.map((b) => bodyBadge(b, m.body_source === "date" ? "date" : "recorded"))) : "—"), sort: (m) => (m.body_versions || []).join(",") },
-      { key: "mae", label: "検証 MAE", num: true, title: "学習時の検証セッションでの舵角の誤差（度）", render: (m) => m.validation.steering_mae_deg !== undefined ? `±${fmt(m.validation.steering_mae_deg, 2)}°` : "—", sort: (m) => m.validation.steering_mae_deg },
+      { key: "mae", label: "検証 MAE", num: true, title: "検証セッションでの舵角の誤差（度）", render: (m) => m.validation.steering_mae_deg !== undefined ? `±${fmt(m.validation.steering_mae_deg, 2)}°` : "—", sort: (m) => m.validation.steering_mae_deg },
       { key: "cv", label: "交差検証", num: true, render: (m) => m.cv.length || "—", sort: (m) => m.cv.length },
-      { key: "field", label: "人の介入/10分", num: true, title: "Pi の自律走行での人の介入の回数（10分あたり）", render: (m) => fmt(m.field.human_per_10min, 1), sort: (m) => m.field.human_per_10min },
+      { key: "field", label: "人の介入/10分", num: true, title: "自律走行10分あたりの人の介入の回数", render: (m) => fmt(m.field.human_per_10min, 1), sort: (m) => m.field.human_per_10min },
       { key: "commit", label: "コード", render: (m) => h("span", { class: "hash" }, short(m.code.commit, 7) + (m.code.dirty ? "*" : "")), sort: (m) => m.code.commit },
     ], rows, { onRow: (m) => (location.hash = `#/models/${m.version}`), sortKey: "version", desc: true, empty: "このステージのモデルはありません" }));
   };
@@ -734,7 +734,7 @@ async function viewModels(root, _params, query) {
   }));
   draw();
   root.append(
-    h("p", { class: "lead" }, "学習したモデルの一覧です。採否（候補・有効・却下・廃止）は models/registry.json に履歴付きで残ります。「有効」は、採用と判断していてトレーサビリティに誤りがないモデルです。"),
+    h("p", { class: "lead" }, "学習したモデルの一覧です。「有効」は採用済みで、トレーサビリティに誤りがないモデルです。"),
     h("section", { class: "card" },
       h("div", { class: "card-head" }, seg, h("span", { class: "spacer" }),
         h("button", { type: "button", class: "ghost small", onclick: () => (location.hash = "#/compare") }, "比較する")),
@@ -752,7 +752,7 @@ async function viewModel(root, [version]) {
         h("div", { class: "row", style: { gap: "8px" } }, h("h2", { class: "mono", style: { fontSize: "22px" } }, m.version), stageBadge(m.stage), healthBadge(m.health),
           m.version === c.summary.latest ? h("span", { class: "badge tag" }, "最新") : null,
           m.deployed ? h("span", { class: "badge outline" }, "Pi で使用中") : null),
-        h("div", { class: "muted small", style: { marginTop: "4px" } }, `${fmtDate(m.created_at, true)} 作成${m.created_at_source === "file_time" ? "（ファイルの時刻から推定）" : ""}・${m.note ? `メモ: ${m.note}` : "採否のメモなし"}`)),
+        h("div", { class: "muted small", style: { marginTop: "4px" } }, `${fmtDate(m.created_at, true)} 作成${m.created_at_source === "file_time" ? "（推定）" : ""}・${m.note ? `メモ: ${m.note}` : "採否のメモなし"}`)),
       h("div", { class: "row" },
         h("button", { type: "button", class: "ghost", onclick: () => stageDialog(m) }, "採否を変える"),
         h("button", { type: "button", class: "ghost", onclick: () => verifyDialog(m) }, "データを検証"),
@@ -797,7 +797,7 @@ function modelSummary(m, c) {
       h("dt", {}, "学習データ"), h("dd", {}, `学習 ${m.train_sessions.length} / 検証 ${m.val_sessions.length} セッション、${fmtInt(m.train_samples)} / ${fmtInt(m.val_samples)} サンプル`),
       h("dt", {}, "エポック"), h("dd", {}, `${hist.length || m.params.epochs || "—"}`),
       h("dt", {}, "推論時間（PC）"), h("dd", {}, m.inference_ms_pc ? `${fmt(m.inference_ms_pc, 2)} ms` : "—"),
-      h("dt", {}, "前方が塞がっているかの出力"), h("dd", {}, m.blocked_trained ? "学習済み" : "学習していない（使わない）"),
+      h("dt", {}, "塞がりの出力"), h("dd", {}, m.blocked_trained ? "学習済み" : "なし"),
       h("dt", {}, "交差検証"), h("dd", {}, m.cv.length ? m.cv.join(", ") : "同じデータの交差検証なし"),
       h("dt", {}, "Pi での走行"), h("dd", {}, m.field.runs ? `${m.field.runs} 回・自律 ${fmt(m.field.autonomous_min, 1)} 分・人の介入 ${fmt(m.field.human_per_10min, 1)} 回/10分` : "まだ走っていない"))),
     card("採否の履歴", "models/registry.json", stageTimeline(m)));
@@ -830,10 +830,10 @@ function modelLineage(m, c) {
   return h("div", { class: "stack" },
     h("div", { class: "grid cols-2" },
       card("どのように作られたか", "", h("dl", { class: "kv" },
-        h("dt", {}, "コマンド"), h("dd", {}, job ? h("code", {}, job.command) : h("span", { class: "muted" }, "Control Center の外で学習（コマンドの記録なし）。パラメーターは下の通り")),
+        h("dt", {}, "コマンド"), h("dd", {}, job ? h("code", {}, job.command) : h("span", { class: "muted" }, "記録なし（Control Center の外で学習）")),
         job ? [h("dt", {}, "ジョブ"), h("dd", {}, h("a", { href: `#/jobs/${job.id}` }, job.id), " ", statusDot(job.status))] : null,
         h("dt", {}, "コード"), h("dd", {}, m.code.commit ? h("span", { class: "hash" }, m.code.commit) : "—", m.code.dirty ? h("span", { class: "badge confirm-badge", style: { marginLeft: "6px" } }, "未コミットの変更あり") : null),
-        h("dt", {}, "学習データのハッシュ"), h("dd", {}, h("span", { class: "hash", title: "学習に使ったサンプル（画像の中身・舵角・セッション）のハッシュ" }, m.data_fingerprint || "—")),
+        h("dt", {}, "学習データのハッシュ"), h("dd", {}, h("span", { class: "hash", title: "学習サンプル（画像・舵角・セッション）のハッシュ" }, m.data_fingerprint || "—")),
         h("dt", {}, "車体の版"), h("dd", {}, m.body_versions?.length ? m.body_versions.map((b) => bodyBadge(b, m.body_source === "date" ? "date" : "recorded")) : "—",
           h("span", { class: "muted small", style: { marginLeft: "6px" } }, m.body_source === "metadata" ? "学習の時に記録" : "セッションの日時から決めた")),
         h("dt", {}, "ONNX の SHA256"), h("dd", {}, h("span", { class: "hash" }, m.onnx_sha256 || "—")),
@@ -849,7 +849,7 @@ function modelLineage(m, c) {
       { key: "level", label: "今のデータ", render: (r) => healthBadge(r.level, r.text) },
       { key: "ann", label: "ラベル", render: (r) => (m.annotations[r.id] ? h("span", { class: "badge tag" }, short(m.annotations[r.id])) : "—"), nosort: true },
     ], rows)),
-    filters.length ? card("学習データの絞り込み", "学習の時に外した・付け直したフレームの数", hbars(filters.map(([k, v]) => ({ name: FILTER_LABEL[k] || k, value: v, text: fmtInt(v) })), { title: "フレーム数" })) : null,
+    filters.length ? card("学習データの絞り込み", "学習で外した・付け直したフレーム", hbars(filters.map(([k, v]) => ({ name: FILTER_LABEL[k] || k, value: v, text: fmtInt(v) })), { title: "フレーム数" })) : null,
     h("div", {}, h("a", { href: `#/lineage?focus=${encodeURIComponent(`model:${m.version}`)}` }, "トレーサビリティの図でこのモデルを見る →")));
 }
 
@@ -858,7 +858,7 @@ function modelTraining(m) {
   if (!hist.length) return h("div", { class: "empty" }, "学習の履歴がありません");
   const best = hist.reduce((a, b) => (b.val_loss < a.val_loss ? b : a), hist[0]);
   return h("div", { class: "stack" },
-    card("損失の推移", `最良の検証損失 ${fmt(best.val_loss, 4)}（エポック ${best.epoch}、この時点の重みを保存）`, lineChart({
+    card("損失の推移", `最良の検証損失 ${fmt(best.val_loss, 4)}（エポック ${best.epoch}）`, lineChart({
       series: [
         { name: "学習", color: SERIES[0], points: hist.map((e) => [e.epoch, e.train_loss]) },
         { name: "検証", color: SERIES[1], points: hist.map((e) => [e.epoch, e.val_loss]) },
@@ -879,30 +879,30 @@ function modelEval(m, c) {
   const cvs = c.cv.filter((x) => m.cv.includes(x.name));
   return h("div", { class: "stack" },
     h("div", { class: "grid cols-2" },
-      card("向き別の誤差（検証）", "舵角の MAE（-1〜1）。小さいほどよい", v.steering_mae_by_direction
+      card("向き別の誤差（検証）", "舵角の MAE。小さいほどよい", v.steering_mae_by_direction
         ? hbars(dirs.map(([k, label]) => ({ name: label, value: v.steering_mae_by_direction[k], extra: [[null, "サンプル", fmtInt(v.samples_by_direction?.[k])]] })), { title: "向き別の MAE" })
         : h("div", { class: "empty" }, "記録なし")),
       card("行きたい向き（意図）別の誤差", "", v.steering_mae_by_intent
         ? hbars(intents.map(([k, label]) => ({ name: label, value: v.steering_mae_by_intent[k], extra: [[null, "サンプル", fmtInt(v.samples_by_intent?.[k])]] })), { title: "意図別の MAE" })
         : h("div", { class: "empty" }, "記録なし"))),
-    card("交差検証（同じ学習データ）", "セッションを1つずつ抜いて評価。偏りのない比較に使う", cvs.length
+    card("交差検証（同じ学習データ）", "1セッションずつ抜いて評価", cvs.length
       ? h("div", { class: "stack" }, cvs.map((x) => h("div", {},
         h("div", { class: "row", style: { marginBottom: "6px" } }, h("b", { class: "mono" }, x.name), h("span", { class: "muted small" }, `${x.method}・${fmtDate(x.modified_at, true)}`)),
         hbars([
           { name: "モデル", value: x.overall.steering_mae, color: SERIES[0] },
           { name: "意図の平均", value: x.baselines.intent_mean?.steering_mae, color: "var(--div-mid)" },
           { name: "常に直進", value: x.baselines.zero?.steering_mae, color: "var(--div-mid)" },
-        ].filter((r) => r.value !== undefined), { title: "交差検証の MAE（基準と比べる）" }))))
+        ].filter((r) => r.value !== undefined), { title: "交差検証の MAE" }))))
       : h("div", { class: "empty" }, "このモデルと同じ学習データの交差検証はありません")),
     gateCard(m),
-    m.evaluation ? card("オフライン評価（eval_metrics.json）", "", h("dl", { class: "kv" }, Object.entries(m.evaluation).flatMap(([k, val]) => [h("dt", { class: "mono" }, k), h("dd", {}, typeof val === "number" ? fmt(val, 4) : JSON.stringify(val))]))) : null);
+    m.evaluation ? card("オフライン評価", "", h("dl", { class: "kv" }, Object.entries(m.evaluation).flatMap(([k, val]) => [h("dt", { class: "mono" }, k), h("dd", {}, typeof val === "number" ? fmt(val, 4) : JSON.stringify(val))]))) : null);
 }
 
 // 門番の試験（gate.json）。合格しないモデルは deploy.pi が Pi へ送らない
 function gateCard(m) {
   const g = m.gate;
-  const sub = "src.e2e.evaluation.gate の結果。門番のタグを付けた場面で1フレームずつ採点";
-  if (!g) return card("門番の試験", sub, h("div", { class: "empty" }, "まだ試していません（Pi へ送る時に試します）"));
+  const sub = "門番のタグの場面を1フレームずつ採点";
+  if (!g) return card("門番の試験", sub, h("div", { class: "empty" }, "未実施。Pi へ送る時に試します"));
   const kinds = [["left", "左へ避ける"], ["right", "右へ避ける"], ["straight", "まっすぐ"]];
   const rows = kinds.filter(([k]) => g.by_kind[k]?.cases).map(([k, label]) => {
     const kind = g.by_kind[k];
@@ -929,14 +929,14 @@ function modelField(m, c) {
       stat("安全の介入", m.field.safety, "回", "障害物・段差・引っかかり")),
     card("デプロイの履歴", "data/deployments.jsonl", m.deployments.length
       ? h("ul", { class: "timeline" }, [...m.deployments].reverse().map((d) => h("li", {}, h("div", {}, `${{ push: "デプロイして使用中に", install: "デプロイのみ", rollback: "戻した" }[d.action] || d.action} `, healthBadge(d.ok ? "ok" : "error", d.ok ? "成功" : "失敗")), h("div", { class: "when" }, fmtDate(d.at, true)))))
-      : h("div", { class: "empty" }, "Control Center からのデプロイの記録はありません")),
+      : h("div", { class: "empty" }, "デプロイの記録はありません")),
     card("このモデルの走行", "", runsTable(runs.reverse())));
 }
 
 function modelEnv(m) {
   return h("div", { class: "grid cols-2" },
     card("ソフトウェア", "", h("dl", { class: "kv" }, Object.entries(m.environment).flatMap(([k, v]) => [h("dt", { class: "mono" }, k), h("dd", { class: "mono" }, v ?? "—")]))),
-    card("前処理（Pi と同じにする値）", "", h("dl", { class: "kv" }, Object.entries(m.preprocessing).flatMap(([k, v]) => [h("dt", { class: "mono" }, k), h("dd", { class: "mono" }, JSON.stringify(v))]))));
+    card("前処理", "", h("dl", { class: "kv" }, Object.entries(m.preprocessing).flatMap(([k, v]) => [h("dt", { class: "mono" }, k), h("dd", { class: "mono" }, JSON.stringify(v))]))));
 }
 
 function stageDialog(m) {
@@ -945,15 +945,15 @@ function stageDialog(m) {
     const input = h("input", { type: "radio", name: "stage", value: k, checked: k === chosen, onchange: () => (chosen = k) });
     return h("label", { class: "check" }, input, h("span", {}, stageBadge(k), " ", h("span", { class: "ink-2 small" }, STAGE_HELP[k])));
   }));
-  const note = h("textarea", { rows: 3, placeholder: "判断の理由（例: 交差検証で v005 より MAE が 0.02 小さい、走行で介入が減った）" });
+  const note = h("textarea", { rows: 3, placeholder: "例: 交差検証で v005 より MAE が 0.02 小さい" });
   const errors = m.checks.filter((x) => x.level === "error");
   modal({
     title: `${m.version} の採否`,
     body: [
       h("div", {}, "今: ", stageBadge(m.stage)),
       options,
-      h("label", { class: "field" }, h("span", {}, "理由（履歴に残ります）"), note),
-      errors.length ? h("div", { class: "warn-box small" }, "トレーサビリティの確認に誤りがあります。「有効」にしても、直すまでは有効なモデルとして扱いません: ", errors.map((e) => e.message).join(" / ")) : null,
+      h("label", { class: "field" }, h("span", {}, "理由"), note),
+      errors.length ? h("div", { class: "warn-box small" }, "トレーサビリティに誤りがあり、直すまでは「有効」として扱いません: ", errors.map((e) => e.message).join(" / ")) : null,
     ],
     actions: (close) => [
       h("button", { class: "ghost", type: "button", onclick: close }, "キャンセル"),
@@ -972,12 +972,12 @@ function stageDialog(m) {
 }
 
 function verifyDialog(m) {
-  const body = h("div", { class: "loading" }, h("span", { class: "spinner" }), "学習データの全ファイルのハッシュを確かめています…");
+  const body = h("div", { class: "loading" }, h("span", { class: "spinner" }), "ハッシュを確かめています…");
   modal({ title: `${m.version} の学習データを検証`, body, actions: (close) => [h("button", { type: "button", onclick: close }, "閉じる")] });
   api(`/models/${encodeURIComponent(m.version)}/verify`, { method: "POST", body: {} }).then((res) => {
     const bad = res.sessions.filter((x) => x.ok !== true);
     body.replaceWith(h("div", { class: "stack", style: { gap: "10px" } },
-      bad.length ? h("div", { class: "alert error" }, healthBadge("error"), `${bad.length} セッションがマニフェストと合いません`) : h("div", { class: "alert info" }, healthBadge("ok"), "すべてのセッションがマニフェストと一致しました（学習時のデータのまま）"),
+      bad.length ? h("div", { class: "alert error" }, healthBadge("error"), `${bad.length} セッションがマニフェストと合いません`) : h("div", { class: "alert info" }, healthBadge("ok"), "すべてのセッションがマニフェストと一致しました"),
       table([
         { key: "session_id", label: "セッション", render: (x) => h("span", { class: "mono" }, x.session_id) },
         { key: "ok", label: "結果", render: (x) => healthBadge(x.ok === true ? "ok" : x.ok === false ? "error" : "warn", x.ok === true ? "一致" : x.ok === false ? "不一致" : "なし") },
@@ -1024,19 +1024,19 @@ async function viewCompare(root, _p, query) {
       }))));
     const curves = ms.length <= 3 && ms.some((m) => (m.history || []).length)
       ? card("検証の損失の推移", "", lineChart({ series: ms.map((m, i) => ({ name: m.version, color: SERIES[i], points: (m.history || []).map((e) => [e.epoch, e.val_loss]) })), xLabel: "エポック", yLabel: "検証の損失" }))
-      : ms.length > 3 ? card("検証の損失の推移", "", h("div", { class: "empty" }, "色で見分けられるよう、損失の図は3つまでのモデルで表示します")) : null;
-    holder.replaceChildren(card("モデルの比較", "太字 ◀ は最も小さい（よい）値。違うパラメーターに印", grid), curves);
+      : ms.length > 3 ? card("検証の損失の推移", "", h("div", { class: "empty" }, "損失の図は3モデルまで表示します")) : null;
+    holder.replaceChildren(card("モデルの比較", "◀ は最良の値。違うパラメーターに印", grid), curves);
   };
   draw();
   const cvRows = c.cv.filter((x) => x.kind === "cross_validation");
   const cmpRows = c.cv.filter((x) => x.kind === "comparison");
   // compare_cv の判定（ADOPT / KEEP / NOT_COMPARABLE と同じ値）
-  const VERDICT = { adopt: ["ok", "採用してよい"], keep_current: ["error", "今の設定のまま（採用しない）"], not_comparable: ["warn", "比べられない"] };
+  const VERDICT = { adopt: ["ok", "採用してよい"], keep_current: ["error", "採用しない"], not_comparable: ["warn", "比べられない"] };
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "モデルの値とパラメーターを並べて比べます。偏りのない比較には、同じデータの交差検証の結果を使ってください。"),
+    h("p", { class: "lead" }, "モデルの値とパラメーターを並べて比べます。公平に比べるには交差検証の結果を使います。"),
     card("比べるモデル", "", chooser),
     holder,
-    card("交差検証の結果", "data/cv（同じ学習データのハッシュのモデルにつながる）", table([
+    card("交差検証の結果", "data/cv", table([
       { key: "name", label: "名前", render: (x) => h("b", { class: "mono" }, x.name) },
       { key: "modified_at", label: "日時", render: (x) => fmtDate(x.modified_at, true) },
       { key: "mae", label: "MAE（度）", num: true, render: (x) => `±${fmt(x.overall.steering_mae_deg, 2)}°`, sort: (x) => x.overall.steering_mae_deg },
@@ -1044,7 +1044,7 @@ async function viewCompare(root, _p, query) {
       { key: "folds", label: "抜いたセッション", num: true, render: (x) => x.folds.length },
       { key: "params", label: "主な設定", nosort: true, render: (x) => ["turn_intent", "flip_augment", "blocked_loss_weight", "blocked_stuck"].filter((k) => k in x.params).map((k) => `${k}=${JSON.stringify(x.params[k])}`).join(" ") },
       { key: "models", label: "モデル", nosort: true, render: (x) => c.models.filter((m) => m.data_fingerprint && m.data_fingerprint === x.data_fingerprint).map((m) => h("a", { class: "badge tag", href: `#/models/${m.version}`, style: { marginRight: "4px" } }, m.version)) },
-    ], cvRows, { sortKey: "modified_at", desc: true, empty: "交差検証の結果はありません（ツール → 交差検証）" })),
+    ], cvRows, { sortKey: "modified_at", desc: true, empty: "交差検証の結果はありません" })),
     card("採用の判定（交差検証の比較）", "src.e2e.evaluation.compare_cv の結果", table([
       { key: "name", label: "名前", render: (x) => h("b", { class: "mono" }, x.name) },
       { key: "verdict", label: "判定", render: (x) => { const [lv, t] = VERDICT[x.verdict] || ["unknown", x.verdict || "—"]; return healthBadge(lv, t); } },
@@ -1061,20 +1061,20 @@ async function viewData(root) {
   const total = c.sessions.reduce((a, x) => a + x.frames, 0);
   const avg = (k) => c.sessions.reduce((a, x) => a + (x.distribution[k] || 0) * x.frames, 0) / (total || 1);
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "走行データのセッションです。マニフェスト（全ファイルの SHA256）で、学習の後にデータが変わっていないかを確かめられます。"),
+    h("p", { class: "lead" }, "走行データのセッションです。マニフェストで、学習後にデータが変わっていないかを確かめられます。"),
     h("div", { class: "grid cols-4" },
       stat("セッション", c.sessions.length, "件", inc.length ? `ほかにラベルのないもの ${inc.length} 件` : ""),
       stat("フレーム", fmtInt(total), "", `${fmt(c.summary.hours * 60, 1)} 分`),
-      stat("マニフェストあり", c.sessions.filter((x) => x.manifest_hash).length, `/ ${c.sessions.length}`, "ないものは上の「マニフェスト作成・検証」で作る"),
+      stat("マニフェストあり", c.sessions.filter((x) => x.manifest_hash).length, `/ ${c.sessions.length}`, "「マニフェスト作成・検証」で作る"),
       h("div", { class: "card stat" }, h("span", { class: "label" }, "全体の舵角の分布"), h("div", { style: { margin: "10px 0 4px" } }, distBar({ left_ratio: avg("left_ratio"), straight_ratio: avg("straight_ratio"), right_ratio: avg("right_ratio") })), distLegend())),
-    inc.length ? h("div", { class: "alert warn" }, healthBadge("warn"), h("span", {}, `ラベル（labels.jsonl）のないセッションは学習に使われません: ${inc.map((x) => `${x.session_id}（画像 ${x.images}）`).join("、")}`)) : null,
+    inc.length ? h("div", { class: "alert warn" }, healthBadge("warn"), h("span", {}, `ラベルのないセッションは学習に使われません: ${inc.map((x) => `${x.session_id}（画像 ${x.images}）`).join("、")}`)) : null,
     card("セッション", "行を押すと画像と詳細", table([
       { key: "session_id", label: "セッション", render: (x) => h("b", { class: "mono" }, x.session_id) },
       { key: "collector", label: "収集", render: (x) => x.collector || "—" },
       { key: "body_version", label: "車体", title: "このデータを集めた車体の版", render: (x) => bodyBadge(x.body_version, x.body_source, x.body_changed) },
       { key: "frames", label: "フレーム", num: true, render: (x) => fmtInt(x.frames) },
       { key: "duration_sec", label: "時間", num: true, render: (x) => `${fmt(x.duration_sec, 0)} 秒` },
-      { key: "dist", label: "舵角の分布（左・直進・右）", nosort: true, render: (x) => distBar(x.distribution) },
+      { key: "dist", label: "舵角の分布", nosort: true, render: (x) => distBar(x.distribution) },
       { key: "manifest_hash", label: "マニフェスト", render: (x) => (x.manifest_hash ? h("span", { class: "hash" }, short(x.manifest_hash)) : healthBadge("warn", "なし")) },
       { key: "annotation_hash", label: "ラベル", render: (x) => (x.annotation_hash ? h("span", { class: "badge tag" }, "あり") : "—") },
       { key: "used_by", label: "使ったモデル", render: (x) => (x.used_by.length ? x.used_by.map((v) => h("span", { class: "badge outline", style: { marginRight: "4px" } }, v)) : h("span", { class: "muted" }, "未使用")), sort: (x) => x.used_by.length },
@@ -1102,7 +1102,7 @@ async function viewSession(root, [sid]) {
       card("このデータで学習したモデル", "", x.used_by.length
         ? h("div", { class: "stack", style: { gap: "8px" } }, x.used_by.map((v) => { const m = c.models.find((mm) => mm.version === v); return h("a", { href: `#/models/${v}`, class: "row", style: { color: "var(--ink)" } }, h("b", { class: "mono" }, v), stageBadge(m.stage), h("span", { class: "muted small" }, m.val_sessions.includes(sid) ? "検証に使用" : "学習に使用")); }))
         : h("div", { class: "empty" }, "まだどのモデルの学習にも使っていません"))),
-    card("画像（等間隔に抜き出し）", `${idx.length} 枚 / ${fmtInt(x.frames)}`, h("div", { class: "frames" }, idx.map((i) => h("figure", {},
+    card("画像", `${idx.length} 枚 / ${fmtInt(x.frames)}`, h("div", { class: "frames" }, idx.map((i) => h("figure", {},
       h("img", { src: frameUrl(sid, i), loading: "lazy", alt: `frame ${i}`, onerror: (e) => e.target.closest("figure").remove() }),
       h("figcaption", {}, `#${i}`)))))));
 }
@@ -1216,11 +1216,11 @@ async function viewLineage(root, _p, query) {
     svg.classList.remove("dim");
     Object.values(nodeEls).forEach((el) => el.classList.remove("hi"));
     edgeEls.forEach((el) => el.classList.remove("hi"));
-    panel.replaceChildren(h("div", { class: "muted small" }, "線はつながっているところだけに引き、光の粒が元から作られたものへ流れます。節を押すと、その節につながる流れだけを強調します。どこにもつながっていない節は薄く表示します。"));
+    panel.replaceChildren(h("div", { class: "muted small" }, "節を押すと、つながる流れだけを強調します。"));
   }
   clear();
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "どのモデルがどのデータから作られ、どう評価され、どこで走ったかをたどれます（走行データ → 手作業のラベル → モデル → 交差検証・Pi での走行）。記録（metadata.json のセッション、データのハッシュ、run.json の版）だけから作っています。"),
+    h("p", { class: "lead" }, "どのデータからどのモデルが作られ、どう評価され、どこで走ったかをたどれます。"),
     h("div", { class: "legend" },
       h("span", {}, s("svg", { width: 34, height: 8 }, s("line", { class: "legend-flow", x1: 2, x2: 32, y1: 4, y2: 4 })), "流れの向き（元 → 作られたもの）"),
       // つながりの種類は、図と同じ流れる印の形（丸い粒・長い棒・棒と粒）で見せる。下地の線はどれも同じ実線
@@ -1249,7 +1249,7 @@ function runsTable(runs) {
     { key: "safety", label: "安全の介入", num: true },
     { key: "rate", label: "人/10分", num: true, render: (r) => (r.autonomous_s > 0 ? fmt((r.human * 600) / r.autonomous_s, 1) : "—"), sort: (r) => (r.autonomous_s > 0 ? r.human / r.autonomous_s : null) },
     { key: "end_reason", label: "終わった理由", render: (r) => r.end_reason || (r.ended ? "—" : "途中") },
-  ], runs, { onRow: (r) => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`), empty: "走行の記録はありません（実走行の「走行記録の取り込み」で Pi から持ってくる）" });
+  ], runs, { onRow: (r) => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`), empty: "走行の記録はありません。「走行記録の取り込み」で Pi から取り込みます" });
 }
 
 /* 地図（src/e2e/mapping/replay.py と同じ描き直し）。格子は 1 m ごと */
@@ -1258,7 +1258,7 @@ function mapLegend() {
   const item = (color, text, box = true) => h("span", {}, h("i", { class: box ? "box" : "", style: { background: color } }), text);
   return h("div", { class: "legend" },
     item("rgb(216,240,216)", "通れた"), item("rgb(255,102,51)", "物がある"), item("rgb(40,45,50)", "まだ分からない"),
-    item("rgb(50,200,240)", "通った道", false), item("rgb(0,120,255)", "最後の位置（赤い矢印が向き）"), h("span", {}, "格子は 1 m"));
+    item("rgb(50,200,240)", "通った道", false), item("rgb(0,120,255)", "最後の位置と向き"), h("span", {}, "格子は 1 m"));
 }
 function mapImage(src, alt) {
   return h("img", { class: "map-img", src, alt });
@@ -1287,7 +1287,7 @@ async function viewRun(root, [runId], query) {
       const m = await api(`/runs/${encodeURIComponent(runId)}/map?${q}`);
       const s = m.summary;
       body.replaceChildren(
-        card("地図", "指令から推定した道（実際の動きではない）", mapLegend(), mapImage(m.image, `走行 ${runId} の地図`)),
+        card("地図", "指令からの推定", mapLegend(), mapImage(m.image, `走行 ${runId} の地図`)),
         h("div", { class: "stack" },
           card("要点", "", h("dl", { class: "kv" },
             h("dt", {}, "推定の道のり"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
@@ -1295,8 +1295,8 @@ async function viewRun(root, [runId], query) {
             h("dt", {}, "向きの変化の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
             h("dt", {}, "舵を切っていた時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
             h("dt", {}, "記録"), h("dd", {}, `${fmtInt(s.steps)} 件`),
-            s.skipped_takeovers.length ? [h("dt", {}, "飛ばした引き継ぎ"), h("dd", {}, `${s.skipped_takeovers.join(", ")}（開始の時刻が分からない）`)] : null,
-            h("dt", {}, "校正（configs/motion.toml）"), h("dd", {}, `速度 1 あたり ${fmt(m.calibration.cm_s_per_unit, 3)} cm/s、ホイールベース ${fmt(m.calibration.wheelbase_cm, 1)} cm`))),
+            s.skipped_takeovers.length ? [h("dt", {}, "飛ばした引き継ぎ"), h("dd", {}, `${s.skipped_takeovers.join(", ")}（開始時刻が不明）`)] : null,
+            h("dt", {}, "校正"), h("dd", {}, `速度 1 あたり ${fmt(m.calibration.cm_s_per_unit, 3)} cm/s、ホイールベース ${fmt(m.calibration.wheelbase_cm, 1)} cm`))),
           run ? card("走行", "", h("dl", { class: "kv" },
             h("dt", {}, "モデル"), h("dd", {}, run.model_version ? h("a", { class: "mono", href: `#/models/${run.model_version}` }, run.model_version) : "—"),
             h("dt", {}, "開始"), h("dd", {}, fmtDate(run.started_at)),
@@ -1307,7 +1307,7 @@ async function viewRun(root, [runId], query) {
     }
   };
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "Pi が記録した指令（速度と舵角）から推測航法をやり直し、前方の距離を地図に書いたものです。人がパッドで引き継いだ区間は、PC が記録した修正操作で埋めます。車輪の空転や舵の中心のずれの分だけ、実際の道とずれます。"),
+    h("p", { class: "lead" }, "記録した速度と舵角から道を推定し、前方の距離を書いた地図です。空転や舵のずれの分、実際の道とずれます。"),
     h("div", { class: "row" },
       h("a", { class: "small", href: "#/runs" }, "← 走行記録"),
       h("span", { class: "muted small" }, "舵の中心のずれ"),
@@ -1341,11 +1341,11 @@ async function viewRuns(root) {
   const [c, maps] = await Promise.all([loadCatalog(), api("/maps").catch(() => [])]);
   const per = c.models.filter((m) => m.field.runs);
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "Pi の自律走行の記録（data/runs/*/run.json）です。モデルごとに、人と安全機能が介入した回数を比べられます。"),
+    h("p", { class: "lead" }, "Pi の自律走行の記録です。モデルごとに介入の回数を比べられます。"),
     card("モデル別", "人の介入が少ないほどよい", per.length
       ? hbars(per.map((m) => ({ name: m.version, value: m.field.human_per_10min || 0, text: `${fmt(m.field.human_per_10min, 1)} 回/10分`, extra: [[null, "走行", `${m.field.runs} 回`], [null, "自律", `${fmt(m.field.autonomous_min, 1)} 分`]] })), { title: "人の介入（10分あたり）" })
       : h("div", { class: "empty" }, "走行の記録はありません")),
-    card("走行", `${c.runs.length} 件。行を押すと、その走行の地図を開きます`, runsTable([...c.runs].reverse())),
+    card("走行", `${c.runs.length} 件・行を押すと地図`, runsTable([...c.runs].reverse())),
     savedMapsCard(maps)));
 }
 
@@ -1358,7 +1358,7 @@ async function viewTools(root, _p, query) {
   const inPhase = (p) => workflows.filter((w) => (p.id ? w.phase === p.id : true));
   const used = phases.filter((p) => inPhase(p).length);
   root.append(
-    h("p", { class: "lead" }, "既存のツールを、使う段階（フェーズ）の順に並べています。どれも別のプロセスで起動し、出力は「ジョブ」に残ります。車体が動くツールは安全の確認が必要です。"),
+    h("p", { class: "lead" }, "ツールを作業の順に並べています。出力は「ジョブ」に残ります。"),
     // フェーズへ飛ぶ目次。並びの順が作業の順
     h("nav", { class: "phase-jump", "aria-label": "フェーズへ移動" }, used.map((p) => h("a", {
       href: `#/tools?phase=${p.id}`, style: { "--ph": p.color },
@@ -1391,7 +1391,7 @@ async function viewBody(root) {
   const warnings = c.models.flatMap((m) => m.checks.filter((ch) => ch.key === "body" && ch.level !== "ok").map((ch) => ({ m, ch })));
   const calib = (b) => Object.entries(b.calibration || {});
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "車体の版は、走行データを集めた時の装備と校正の記録です。装備や校正を変えたら新しい版を登録します。セッション・モデル・走行は、どの版の車体のものかでつながり、違う車体のデータを混ぜた時や、学習した時と車体が変わった時に印が付きます（configs/body.toml）。"),
+    h("p", { class: "lead" }, "車体の版は、データを集めた時の装備と校正の記録です。装備や校正を変えたら新しい版を登録します。"),
     err ? h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `configs/body.toml を読めません: ${err}`)) : null,
     h("div", { class: "grid cols-2" },
       card("今の車体", cur ? `${fmtDate(cur.since, true)} から使用` : "", cur
@@ -1402,8 +1402,8 @@ async function viewBody(root) {
             h("dt", {}, "校正"), h("dd", {}, calib(cur).length ? h("div", { class: "row", style: { gap: "4px" } }, calib(cur).map(([k, v]) => h("span", { class: "hash" }, `${k} = ${v}`))) : "—"),
             cur.notes ? [h("dt", {}, "メモ"), h("dd", {}, cur.notes)] : null,
             h("dt", {}, "この版のデータ"), h("dd", {}, `${cur.sessions.length} セッション・${fmtInt(cur.frames)} フレーム・走行 ${cur.runs} 回`)))
-        : h("div", { class: "empty" }, "車体の版がまだありません。上の「車体の版を登録」で登録してください")),
-      card("車体の違いの確認", "モデルのトレーサビリティの確認のうち、車体に関するもの", warnings.length
+        : h("div", { class: "empty" }, "車体の版がまだありません。「車体の版を登録」で登録します")),
+      card("車体の違いの確認", null, warnings.length
         ? h("div", { class: "stack", style: { gap: "8px" } }, warnings.map(({ m, ch }) => h("a", { class: "alert warn", href: `#/models/${m.version}`, style: { color: "var(--ink)", textDecoration: "none" } }, healthBadge("warn"), h("span", {}, h("b", { class: "mono" }, m.version), ` ${ch.message}`))))
         : h("div", { class: "empty" }, bodies.length ? "車体の違いによる問題はありません" : "車体の版を登録すると確認できます"))),
     card("車体の版の履歴", `${bodies.length} 版・新しい順`, table([
@@ -1449,13 +1449,13 @@ async function viewComponents(root) {
   ];
   const part = (place) => cv.components.filter((c) => c.place === place);
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "PiCar-X を役割ごとの部品に分けて、どこで動き、安全にどう関わり、どの版かを並べています。安全機能は Pi（体）だけが持ち、PC（脳）や LLM はモーターを直接動かせません。Pi は PC が止まっても安全に止まります。"),
+    h("p", { class: "lead" }, "PiCar-X の部品ごとの役割、安全との関わり、版です。安全機能は Pi だけが持ち、PC や LLM はモーターを直接動かせません。"),
     h("section", { class: "card" }, h("div", { class: "facts" },
       fact2("Pi の走行サーバー", v.pi_server),
       fact2("Pi で使用中のモデル", v.model, v.model.value ? `#/models/${v.model.value}` : null),
       fact2("今の車体", v.body, v.body.value ? "#/body" : null),
       fact2("PC のコード", v.pc_code))),
-    card("Pi の安全機能（今の状態）", "Pi の走行サーバーの /api/status から", robotSafety(robot)),
+    card("Pi の安全機能", null, robotSafety(robot)),
     card("Pi（体）— Rust の走行サーバー", "安全の要はここだけに置く", table(cols, part("pi"))),
     card("PC（脳）— Python", "Pi の API を通してだけ車に指示する", table(cols, part("pc")))));
 }
@@ -1469,7 +1469,7 @@ const REFUSAL = {
 
 function robotSafety(r) {
   if (!r.online) return h("div", { class: "stack", style: { gap: "10px" } },
-    h("div", { class: "empty" }, `Pi につながっていません（${r.error || "不明"}）。Pi の電源を入れて走行サーバーを起動すると、今の状態が出ます`),
+    h("div", { class: "empty" }, `Pi につながっていません（${r.error || "不明"}）。走行サーバーを起動すると状態が出ます`),
     h("div", { class: "row" },
       h("button", { type: "button", class: "small", onclick: () => launch("pi_server_start") }, "走行サーバーを起動…"),
       h("button", { type: "button", class: "small ghost", onclick: () => launch("pi_server_start_floor") }, "床用で起動…"),
@@ -1477,15 +1477,15 @@ function robotSafety(r) {
   const st = r.status;
   const blocked = (x) => (x ? healthBadge("warn", REFUSAL[x] || x) : healthBadge("ok", "なし"));
   return h("dl", { class: "kv" },
-    h("dt", {}, "緊急停止"), h("dd", {}, st.emergency_stop ? healthBadge("error", "緊急停止中（解除するまで走行を拒否）") : healthBadge("ok", "なし")),
-    h("dt", {}, "段差の検知"), h("dd", {}, st.cliff?.guard_enabled ? healthBadge("ok", "有効") : healthBadge("warn", "無効（PICARX_DISABLE_CLIFF_GUARD=1）。机の上では走らせない")),
+    h("dt", {}, "緊急停止"), h("dd", {}, st.emergency_stop ? healthBadge("error", "緊急停止中") : healthBadge("ok", "なし")),
+    h("dt", {}, "段差の検知"), h("dd", {}, st.cliff?.guard_enabled ? healthBadge("ok", "有効") : healthBadge("warn", "無効。机の上では走らせない")),
     h("dt", {}, "反射ループ"), h("dd", {}, st.reflex ? `${fmt(st.reflex.hz, 1)} Hz・最大の間隔 ${fmt(st.reflex.max_interval_ms, 1)} ms` : "—"),
     h("dt", {}, "前進の拒否"), h("dd", {}, blocked(st.blocked?.forward)),
     h("dt", {}, "後退の拒否"), h("dd", {}, blocked(st.blocked?.backward)),
     // カメラは画像を使う間だけ動く（rpi_camera/stream.rs の wants_frames）。止まっていても誤りがなければ待機
     h("dt", {}, "カメラ"), h("dd", {}, st.camera?.running ? `${fmt(st.camera.fps, 1)} fps`
       : st.camera?.error ? healthBadge("warn", `止まっている（${st.camera.error}）`)
-        : h("span", { class: "muted" }, "待機中（画像を使う時に動く）")),
+        : h("span", { class: "muted" }, "待機中")),
     h("dt", {}, "モード"), h("dd", { class: "mono" }, st.mode),
     h("dt", {}, "走行サーバー"), h("dd", {}, h("button", { type: "button", class: "small ghost", onclick: () => launch("pi_server_stop") }, "停止…")));
 }
@@ -1500,19 +1500,19 @@ async function viewDeploy(root) {
   const alerts = collectAlerts(c).filter((a) => a.href === "#/deploy" || /Pi で使用中/.test(a.text));
   const models = [...c.models].sort((a, b) => Number(b.usable) - Number(a.usable) || String(b.version).localeCompare(String(a.version)));
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "使うと決めた（有効な）モデルを Pi へ送り、使用中にします。Pi は送られたモデルのハッシュを確かめてから切り替え、問題があれば1つ前の版へ戻せます。"),
+    h("p", { class: "lead" }, "有効なモデルを Pi へ送り、使用中にします。問題があれば1つ前の版へ戻せます。"),
     h("section", { class: "card" }, h("div", { class: "facts" },
-      fact("Pi で使用中（デプロイの記録）", sm.deployed.version, sm.deployed.at ? `${fmtDate(sm.deployed.at)} にデプロイ` : "Control Center からのデプロイの記録なし"),
+      fact("Pi で使用中", sm.deployed.version, sm.deployed.at ? `${fmtDate(sm.deployed.at)} にデプロイ` : "デプロイの記録なし"),
       fact("Pi の最後の走行で使った版", sm.last_pi_run?.model_version, sm.last_pi_run ? `${fmtDate(sm.last_pi_run.started_at)} の走行` : "走行の記録なし"),
-      fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "「有効」にしたモデルがまだない"),
-      h("div", { class: "fact" }, h("div", { class: "label" }, "今の車体"), h("div", { class: "value" }, sm.body_current ? h("a", { href: "#/body" }, sm.body_current) : h("span", { class: "muted" }, "—")), h("div", { class: "foot" }, "学習データの車体と同じかを下の表で確かめる")))),
+      fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "まだない"),
+      h("div", { class: "fact" }, h("div", { class: "label" }, "今の車体"), h("div", { class: "value" }, sm.body_current ? h("a", { href: "#/body" }, sm.body_current) : h("span", { class: "muted" }, "—"))))),
     // 記録の外（手作業など）でデプロイしたモデルで走っている時は、記録がないことをはっきり出す
     !deps.length && sm.last_pi_run?.model_version
       ? h("div", { class: "alert warn" }, healthBadge("warn", "記録なし"),
         h("span", {}, `デプロイの記録がありません。Pi は ${sm.last_pi_run.model_version} で走っています（${fmtDate(sm.last_pi_run.started_at)} の走行記録から）。Control Center の外でデプロイしたと考えられます。次から上の「Pi へデプロイ」を使うと、いつ・どの版を入れたかが記録に残ります。`))
       : null,
     alerts.length ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.map((a) => h("div", { class: `alert ${a.level}` }, healthBadge(a.level), h("span", {}, a.text)))) : null,
-    card("デプロイするモデル", "有効なモデルを上に並べています", table([
+    card("デプロイするモデル", "有効なモデルが上", table([
       { key: "version", label: "版", render: (m) => h("span", { class: "row", style: { gap: "6px" } }, h("b", { class: "mono" }, m.version), m.deployed ? h("span", { class: "badge outline" }, "Pi で使用中") : null), sort: (m) => m.version },
       { key: "stage", label: "採否", render: (m) => stageBadge(m.stage) },
       { key: "health", label: "トレーサビリティ", render: (m) => healthBadge(m.health), sort: (m) => ({ error: 0, warn: 1, ok: 2 })[m.health] },
@@ -1520,9 +1520,9 @@ async function viewDeploy(root) {
       { key: "mae", label: "検証 MAE", num: true, render: (m) => (m.validation.steering_mae_deg !== undefined ? `±${fmt(m.validation.steering_mae_deg, 2)}°` : "—"), sort: (m) => m.validation.steering_mae_deg },
       { key: "go", label: "", nosort: true, render: (m) => h("button", { type: "button", class: m.usable ? "small" : "small ghost", onclick: (e) => { e.stopPropagation(); launch("deploy_push", `push --model_dir models/${m.version}`); } }, "Pi へデプロイ…") },
     ], models, { onRow: (m) => (location.hash = `#/models/${m.version}`), empty: "モデルがありません" })),
-    card("デプロイの履歴", "data/deployments.jsonl・新しい順", deps.length
+    card("デプロイの履歴", "新しい順", deps.length
       ? h("ul", { class: "timeline" }, deps.map((d) => h("li", {}, h("div", {}, h("b", { class: "mono" }, d.version || "—"), ` ${ACTION[d.action] || d.action} `, healthBadge(d.ok ? "ok" : "error", d.ok ? "成功" : "失敗")), h("div", { class: "when" }, fmtDate(d.at, true)))))
-      : h("div", { class: "empty" }, "Control Center からのデプロイの記録はありません"))));
+      : h("div", { class: "empty" }, "デプロイの記録はありません"))));
 }
 
 /* ------------------------------------------------------------------ views: jobs */
@@ -1530,7 +1530,7 @@ async function viewDeploy(root) {
 async function viewJobs(root) {
   const jobs = await api("/jobs");
   state.jobs = jobs;
-  root.append(h("p", { class: "lead" }, "起動したツールの記録です（data/jobs）。何をどの引数で動かし、どう終わったかが残ります。"),
+  root.append(h("p", { class: "lead" }, "起動したツールの引数と結果の記録です。"),
     card("ジョブ", `${jobs.length} 件`, table([
       { key: "status", label: "状態", render: (j) => statusDot(j.status) },
       { key: "title", label: "ツール", render: (j) => h("b", {}, j.title) },
@@ -1561,7 +1561,7 @@ async function viewJob(root, [id]) {
   const showEmpty = (status) => {
     if (!log.classList.contains("is-empty")) return;
     emptyNote.textContent = status === "running"
-      ? (job.kind === "window" ? "この画面のツールは、ここに出力を書き出しません。操作は開いたウィンドウで行います。" : "出力を待っています…")
+      ? (job.kind === "window" ? "操作は開いたウィンドウで行います。" : "出力を待っています…")
       : "出力はありませんでした。";
   };
   const hideEmpty = () => { if (log.classList.contains("is-empty")) { log.classList.remove("is-empty"); emptyNote.remove(); } };
@@ -1596,7 +1596,7 @@ async function viewJob(root, [id]) {
           job.stop_note ? [h("dt", {}, "停止"), h("dd", {}, job.stop_note)] : null),
         h("div", { class: "row" }, stopBtn, h("button", { type: "button", class: "ghost", onclick: () => launch(job.workflow, job.args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(" ")) }, "同じ引数でもう一度…")))),
     job.kind === "window" ? h("div", { class: "alert info" }, healthBadge("unknown", "画面"),
-      job.status === "running" ? "別のウィンドウで開いています。閉じるとこのジョブも終わります。" : "別のウィンドウで開く画面のツールです。ウィンドウを閉じた時にこのジョブも終わりました。") : null,
+      job.status === "running" ? "別のウィンドウで開いています。閉じるとこのジョブも終わります。" : "ウィンドウを閉じたので終わりました。") : null,
     log));
   poll();
 }
@@ -1610,7 +1610,7 @@ const manualHref = (id) => `#/manual?s=${MANUAL_GUI[id] || `tool-${id}`}`;
 async function viewManual(root, _p, query) {
   if (!state.manual) {
     const res = await fetch("manual.html", { cache: "no-store" }).catch(() => null);
-    if (!res || !res.ok) throw new Error("マニュアルを読み込めません（サーバーが止まっていないか確かめてください）");
+    if (!res || !res.ok) throw new Error("マニュアルを読み込めません");
     state.manual = await res.text();
   }
   // 同じサーバーの静的なファイル（src/gui/web/static/manual.html）なので、そのまま入れる
@@ -1719,10 +1719,10 @@ async function viewSettings(root) {
   const data = await api("/settings");
   const store = data.secret_store;
   const SOURCE = {
-    env: "OS の環境変数で決まっています（ここでは変えられません）",
+    env: "OS の環境変数で決まっています",
     dotenv: "python/.env",
     keyring: store.name,
-    default: "未設定（既定値を使います）",
+    default: "未設定（既定値）",
   };
   const inputs = new Map();
   const groups = [...new Set(data.items.map((i) => i.group))];
@@ -1739,7 +1739,7 @@ async function viewSettings(root) {
     const input = h("input", {
       type: item.secret ? "password" : "text",
       value: item.secret ? "" : item.value || "",
-      placeholder: item.secret ? (item.set ? "変える時だけ入力（今の値は表示しません）" : "入力して保存") : item.placeholder || "",
+      placeholder: item.secret ? (item.set ? "変える時だけ入力" : "入力して保存") : item.placeholder || "",
       autocomplete: item.secret ? "new-password" : "off",
       spellcheck: false,
       disabled: locked,
@@ -1760,7 +1760,7 @@ async function viewSettings(root) {
   async function save(values, message) {
     try {
       const r = await api("/settings", { method: "POST", body: { values } });
-      toast(message || `保存しました（${r.changed.length} 件）。動いている画面やツールは、起動し直すと反映されます`);
+      toast(message || `保存しました（${r.changed.length} 件）。動いているツールには、起動し直すと反映されます`);
       render();
     } catch (err) { toast(err.message, "error"); }
   }
@@ -1790,7 +1790,7 @@ async function viewSettings(root) {
   }
 
   root.append(
-    h("p", { class: "lead" }, withCode(`この PC だけの設定です。リポジトリには入りません。ふつうの値は \`${data.dotenv_path}\` に、API キーとトークンは${store.available ? store.name : "（保管庫が使えないので）python/.env"}に保存します。秘密の値は、この画面にも表示しません。`)),
+    h("p", { class: "lead" }, withCode(`この PC だけの設定で、リポジトリには入りません。API キーとトークンは${store.available ? store.name : "python/.env"}に保存し、画面には表示しません。`)),
     h("div", { class: "stack" }, ...alerts,
       ...groups.map((g) => card(g, null, h("div", { class: "settings-grid" }, data.items.filter((i) => i.group === g).map(field))))),
     h("div", { class: "row settings-actions" },
@@ -1800,7 +1800,7 @@ async function viewSettings(root) {
         save(values);
       } }, "保存"),
       h("button", { type: "button", class: "ghost", onclick: () => render() }, "元に戻す"),
-      h("span", { class: "muted small" }, "保存すると、これから起動するツールと、この画面の Pi への接続に使われます。")));
+      h("span", { class: "muted small" }, "保存した値は、この画面とこれから起動するツールで使われます。")));
 }
 
 /* ------------------------------------------------------------------ router */
@@ -1864,7 +1864,7 @@ const isDark = () => document.documentElement.dataset.theme === "dark" || (!docu
 function syncThemeButton() {
   const next = isDark() ? "明るい表示" : "暗い表示";
   themeButton.textContent = `${isDark() ? "☀" : "☾"} ${next}にする`;
-  themeButton.title = `画面を${next}に切り替えます（今は${isDark() ? "暗い" : "明るい"}表示）`;
+  themeButton.title = `${next}に切り替え`;
 }
 themeButton.addEventListener("click", () => {
   document.documentElement.dataset.theme = isDark() ? "light" : "dark";
