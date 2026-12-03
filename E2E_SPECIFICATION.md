@@ -417,6 +417,7 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
    - **制限**: エンコーダーと IMU がなく、スリップによるズレが蓄積する。続きから使う時は、前回の終わりの位置と向きに車を置く。
 6. **Phase 3.6: スタック検知 (`safety/stuck_detector.py`)**: 画像の変化が小さい状態が続くと、後退、ウィグル、迂回前進を実行する。既定では指令と実際の動きの食い違いの検出（§4.7）に置き換え、`--disable_motion_check` の時だけ使う。
    - **制限**: 検知までの時間は周期に比例する（10fps で約2秒の計算。実機未確認）。
+7. **場所グラフ (`places/graph.py`)**: 家の中の場所（名前、別名、立ち入らない印、階）と、つながりを持つ。つながりは向きごとに、出る時に走行モデルへ渡す意図と、通れた回数・失敗の回数を持つ。道筋は通る場所が一番少ないものを選び、立ち入らない場所は通らない。保存先は `data/places/graph.json`（Git に入らない）。会話で教えられるようになるまでは `python -m src.e2e.places.graph` で足す。
 
 ---
 
@@ -471,6 +472,7 @@ PiCarX/
 │   │   │                          # annotations.py, frame_table.py, session_report.py
 │   │   ├── evaluation/            # evaluate.py, metrics.py, compare_cv.py, interventions.py, gate.py
 │   │   ├── mapping/               # occupancy_grid.py, visualizer.py
+│   │   ├── places/                # graph.py（場所グラフ。保存先は data/places/graph.json）
 │   │   ├── motion/                # estimator.py, checker.py, monitor.py, analyze.py
 │   │   ├── registry/              # compare.py, dataset.py, models.py, lineage.py, stages.py, body.py
 │   │   ├── cycle_profiler.py      # 走行ループの周期の内訳
