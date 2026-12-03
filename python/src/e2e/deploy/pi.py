@@ -9,8 +9,9 @@
 - `pull-runs`: Pi の走行の記録（`~/picarx/runs`）を `data/runs` へ持ってくる。PC の
   `src.e2e.evaluation.interventions` でモデル別の介入率を集計できる
 
-ssh の接続先は `--host`（例: rspi）か、環境変数 `PICARX_SSH_HOST`（`python/.env` に
-書いてもよい）。パスワードを聞かれたら入力する。
+ssh の接続先は `--host`（例: pi@raspberrypi.local）か、環境変数 `PICARX_SSH_HOST`。ふだんは
+Control Center の「設定」で決める（`python/.env` に入る）。パスワードを聞かれたら入力する。
+Pi の実行ファイルの場所も `--pi_bin` か `PICARX_PI_BIN`（設定の画面）で変えられる。
 
 使い方:
     uv run python -m src.e2e.deploy.pi push --model_dir models/v006
@@ -38,6 +39,7 @@ except ImportError:
     from src.e2e.registry.stages import record_deployment
 
 HOST_ENV = "PICARX_SSH_HOST"
+PI_BIN_ENV = "PICARX_PI_BIN"
 # Pi の実行ファイル（rust/build の make deploy の既定の置き場所）
 DEFAULT_PI_BIN = "~/picar-x-rust"
 DEFAULT_PI_RUNS = "~/picarx/runs"
@@ -121,28 +123,38 @@ def check_gate(model_dir, skip_reason: Optional[str], data_dirs, baseline) -> Tu
 DOTENV_PATH = Path(__file__).resolve().parents[3] / ".env"
 
 
-def _dotenv_host() -> Optional[str]:
+def _dotenv_value(key: str) -> Optional[str]:
     if not DOTENV_PATH.is_file():
         return None
     from dotenv import dotenv_values
 
-    return dotenv_values(DOTENV_PATH).get(HOST_ENV) or None
+    return dotenv_values(DOTENV_PATH).get(key) or None
 
 
 def resolve_host(host: Optional[str]) -> str:
     """接続先: --host、環境変数 PICARX_SSH_HOST、python/.env の PICARX_SSH_HOST の順"""
-    host = host or os.environ.get(HOST_ENV) or _dotenv_host()
+    host = host or os.environ.get(HOST_ENV) or _dotenv_value(HOST_ENV)
     if not host:
         raise SystemExit(
-            f"Give --host (for example rspi) or set {HOST_ENV} (environment or python/.env)"
+            f"Pi の ssh の接続先が決まっていません。Control Center の「設定」で {HOST_ENV} を"
+            "入れるか、--host（例: pi@raspberrypi.local）を付けてください"
         )
+    if host.startswith("-"):
+        raise SystemExit(f"ssh の接続先が正しくありません: {host!r}")
     return host
+
+
+def resolve_pi_bin(pi_bin: Optional[str]) -> str:
+    """Pi の実行ファイル: --pi_bin、環境変数 PICARX_PI_BIN、python/.env、既定値の順"""
+    return pi_bin or os.environ.get(PI_BIN_ENV) or _dotenv_value(PI_BIN_ENV) or DEFAULT_PI_BIN
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Deploy driving models to the Pi")
     parser.add_argument("--host", help=f"ssh destination (default: ${HOST_ENV})")
-    parser.add_argument("--pi_bin", default=DEFAULT_PI_BIN, help="picar-x-rust on the Pi")
+    parser.add_argument(
+        "--pi_bin", help=f"picar-x-rust on the Pi (default: ${PI_BIN_ENV} or {DEFAULT_PI_BIN})"
+    )
     sub = parser.add_subparsers(dest="command", required=True)
     p_push = sub.add_parser("push", help="Send a model and make it the one in use")
     p_push.add_argument("--model_dir", required=True, help="models/<version>")
@@ -169,6 +181,7 @@ def main(argv=None) -> int:
     p_pull.add_argument("--pi_runs", default=DEFAULT_PI_RUNS)
     p_pull.add_argument("--runs_dir", default="data/runs")
     args = parser.parse_args(argv)
+    args.pi_bin = resolve_pi_bin(args.pi_bin)
 
     host = resolve_host(args.host)
     if args.command == "push":

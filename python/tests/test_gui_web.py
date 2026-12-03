@@ -198,7 +198,12 @@ def test_job_runs_and_is_saved(tmp_path):
     assert wait_until(lambda: jobs.get(job.id).status != "running")
     assert jobs.get(job.id).status == "succeeded"
     assert jobs.lines(job.id)["lines"] == ["こんにちは", "done"]
-    saved = json.loads((tmp_path / "jobs" / f"{job.id}.json").read_text(encoding="utf-8"))
+    saved_path = tmp_path / "jobs" / f"{job.id}.json"
+    # 終わった状態は、状態を変えた少し後にファイルへ書かれる
+    assert wait_until(
+        lambda: json.loads(saved_path.read_text(encoding="utf-8"))["exit_code"] is not None
+    )
+    saved = json.loads(saved_path.read_text(encoding="utf-8"))
     assert saved["exit_code"] == 0 and saved["command"] == "python -m hello_mod"
     # 開き直しても履歴とログが読める
     again = JobManager(tmp_path, tmp_path / "jobs", python=sys.executable)
@@ -356,3 +361,33 @@ def test_only_the_pi_holds_the_safety_core():
     assert len({c.id for c in COMPONENTS}) == len(COMPONENTS)
     with pytest.raises(ValueError):
         Component("x", "x", "cloud", "", "core", "", "", "", "pi_server")
+
+
+# ----------------------------------------------------------------------------- settings
+
+
+def test_settings_api_saves_values_and_never_returns_secrets(running):
+    app, port, _ = running
+    status, body = request(
+        port,
+        "POST",
+        "/api/settings",
+        {"values": {"PICARX_SSH_HOST": "pi@picar.lan", "ROBOT_API_TOKEN": "tok-secret"}},
+    )
+    assert status == 200, body
+    assert b"tok-secret" not in body
+    status, body = request(port, "GET", "/api/settings")
+    assert status == 200 and b"tok-secret" not in body
+    items = {i["key"]: i for i in json.loads(body)["items"]}
+    assert items["PICARX_SSH_HOST"]["value"] == "pi@picar.lan"
+    # 保管庫が使えない（テストでは切っている）ので、.env に入り、平文の印が付く
+    assert items["ROBOT_API_TOKEN"]["set"] and items["ROBOT_API_TOKEN"]["source"] == "dotenv"
+
+
+def test_settings_api_refuses_bad_values_and_needs_the_token(running):
+    _, port, _ = running
+    bad = {"values": {"PICARX_SSH_HOST": "-oProxyCommand=calc"}}
+    assert request(port, "POST", "/api/settings", bad)[0] == 400
+    assert request(port, "GET", "/api/settings", token=None)[0] == 401
+    ok = {"values": {"PICARX_SSH_HOST": "rpi"}}
+    assert request(port, "POST", "/api/settings", ok, host=f"evil.example:{port}")[0] == 403

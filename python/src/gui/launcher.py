@@ -464,6 +464,10 @@ class LauncherWindow(QMainWindow):
 
 def main():
     os.chdir(PYTHON_DIR)
+    from src import local_settings
+
+    # 起動するツールへ、設定（python/.env と資格情報の保管庫）を環境変数で渡す
+    local_settings.load()
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setFont(QFont("Segoe UI", 10))

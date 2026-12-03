@@ -10,14 +10,31 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\backup.ps1
     powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -RestoreTo D:\picarx-restore-test
+
+    複製先は -Destination、環境変数 PICARX_BACKUP_DIR、python\.env の PICARX_BACKUP_DIR
+    （Control Center の「設定」で決める）、D:\PiCarX-backup の順に決める。
 #>
 param(
-    [string]$Destination = $(if ($env:PICARX_BACKUP_DIR) { $env:PICARX_BACKUP_DIR } else { 'D:\PiCarX-backup' }),
+    [string]$Destination,
     [string]$RestoreTo
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+
+function Get-DotenvValue([string]$path, [string]$name) {
+    if (-not (Test-Path -LiteralPath $path)) { return $null }
+    foreach ($line in Get-Content -LiteralPath $path -Encoding UTF8) {
+        if ($line -match "^\s*$name\s*=\s*(.*)$") {
+            return $Matches[1].Trim().Trim("'").Trim('"')
+        }
+    }
+    return $null
+}
+
+if (-not $Destination) { $Destination = $env:PICARX_BACKUP_DIR }
+if (-not $Destination) { $Destination = Get-DotenvValue (Join-Path $repo 'python\.env') 'PICARX_BACKUP_DIR' }
+if (-not $Destination) { $Destination = 'D:\PiCarX-backup' }
 
 # 複製する対象（リポジトリからの相対パス）。いずれも git の管理外か、個人データを含む
 $targets = @('python\data', 'python\models', 'data')

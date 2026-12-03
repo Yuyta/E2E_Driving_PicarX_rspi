@@ -1,6 +1,7 @@
 """Pi の走行サーバー（picar-x-rust）を PC から起動、停止、確認する（ssh）
 
-ターミナルで `ssh rspi` してから `./picar-x-rust` を実行していた操作を、1つのコマンドにする。
+ターミナルで `ssh <Pi の接続先>` してから `./picar-x-rust` を実行していた操作を、
+1つのコマンドにする。
 Control Center とランチャーのツールからも使う。
 
 - `start`: 走行サーバーを Pi の上で後ろで動かす（ssh を切っても動き続ける）。出力は
@@ -11,14 +12,14 @@ Control Center とランチャーのツールからも使う。
 - `log`: 出力の最後の行
 
 ssh はパスワードを聞かない（BatchMode）。Control Center のジョブはパスワードを入力できないので、
-鍵でパスワードなしに入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か
-`python/.env`）の順。
+鍵でパスワードなしに入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か、
+Control Center の「設定」で入れた `python/.env`）の順。
 
 使い方:
     uv run python -m src.e2e.deploy.pi_server start
     uv run python -m src.e2e.deploy.pi_server start --no_cliff_guard
     uv run python -m src.e2e.deploy.pi_server stop
-    uv run python -m src.e2e.deploy.pi_server --host rspi status
+    uv run python -m src.e2e.deploy.pi_server --host pi@raspberrypi.local status
 """
 
 import argparse
@@ -29,9 +30,9 @@ import sys
 from typing import List, Optional
 
 try:
-    from .pi import DEFAULT_PI_BIN, resolve_host
+    from .pi import PI_BIN_ENV, resolve_host, resolve_pi_bin
 except ImportError:
-    from src.e2e.deploy.pi import DEFAULT_PI_BIN, resolve_host
+    from src.e2e.deploy.pi import PI_BIN_ENV, resolve_host, resolve_pi_bin
 
 CLIFF_ENV = "PICARX_DISABLE_CLIFF_GUARD"
 LOG_DIR = "~/picarx"
@@ -134,7 +135,7 @@ def run_remote(host: str, script: str, run=None) -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Start, stop and check the Pi driving server")
     parser.add_argument("--host", help="ssh destination (default: PICARX_SSH_HOST)")
-    parser.add_argument("--pi_bin", default=DEFAULT_PI_BIN, help="picar-x-rust on the Pi")
+    parser.add_argument("--pi_bin", help=f"picar-x-rust on the Pi (default: ${PI_BIN_ENV})")
     sub = parser.add_subparsers(dest="command", required=True)
     p_start = sub.add_parser("start", help="Start the server in the background")
     p_start.add_argument(
@@ -148,6 +149,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_log = sub.add_parser("log", help="Last lines of the server output")
     p_log.add_argument("--lines", type=int, default=50)
     args = parser.parse_args(argv)
+    args.pi_bin = resolve_pi_bin(args.pi_bin)
 
     host = resolve_host(args.host)
     if args.command == "start":

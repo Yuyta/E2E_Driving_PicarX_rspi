@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
+from src import local_settings
 from src.e2e.registry import lineage, stages
 from src.e2e.training.provenance import git_state
 from src.gui import components
@@ -85,8 +86,10 @@ class App:
         token: Optional[str] = None,
         jobs: Optional[JobManager] = None,
         robot: Callable[[], Any] = _robot_client,
+        local: Optional[local_settings.LocalSettings] = None,
     ):
         self.base = Path(base)
+        self.local = local or local_settings.LocalSettings()
         self.token = token or secrets.token_urlsafe(24)
         self.jobs = jobs or JobManager(self.base, self.base / "data" / "jobs", stop_car=stop_car)
         self._robot_factory = robot
@@ -233,6 +236,32 @@ class App:
         except Exception as exc:
             return {"ok": False, "error": type(exc).__name__}
 
+    # ---------------------------------------------------------------- settings
+
+    def settings(self) -> Dict[str, Any]:
+        """PC ごとの設定。秘密の値は返さない（設定済みか、どこにあるかだけ）"""
+        return self.local.describe()
+
+    def update_settings(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        changed = self.local.update(body.get("values"))
+        self._after_settings_change()
+        return {"changed": changed, **self.local.describe()}
+
+    def migrate_secrets(self) -> Dict[str, Any]:
+        moved = self.local.migrate_plain_secrets()
+        return {"moved": moved, **self.local.describe()}
+
+    def _after_settings_change(self) -> None:
+        """接続先やトークンが変わったので、Pi のクライアントを作り直す"""
+        try:
+            from src.config import reload_settings
+
+            reload_settings()
+        except Exception:  # 読み直せなくても、次に起動するツールには環境変数で渡る
+            pass
+        with self._robot_lock:
+            self._robot = None
+
     # ---------------------------------------------------------------- frames
 
     def frame_path(self, session_id: str, index: int) -> Optional[Path]:
@@ -341,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(HTTPStatus.NOT_FOUND, f"見つかりません: {exc}")
         except PermissionError as exc:
             self._error(HTTPStatus.CONFLICT, str(exc))
-        except (ValueError, stages.StageError) as exc:  # JSON の誤りも含む
+        except (ValueError, stages.StageError) as exc:  # JSON の誤りと設定の値の誤りも含む
             self._error(HTTPStatus.BAD_REQUEST, str(exc))
         except Exception as exc:  # 画面に理由を出し、サーバーは止めない
             self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
@@ -369,6 +398,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.jobs.lines(parts[1], since))
             if parts == ["robot", "status"]:
                 return self._json(200, app.robot_status())
+            if parts == ["settings"]:
+                return self._json(200, app.settings())
             if len(parts) == 4 and parts[0] == "sessions" and parts[2] == "frames":
                 frame = app.frame_path(parts[1], int(parts[3].removesuffix(".jpg")))
                 if frame is None:
@@ -394,6 +425,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.emergency_stop())
             if parts == ["robot", "emergency_stop", "reset"]:
                 return self._json(200, app.reset_emergency_stop())
+            if parts == ["settings"]:
+                return self._json(200, app.update_settings(body))
+            if parts == ["settings", "migrate_secrets"]:
+                return self._json(200, app.migrate_secrets())
         raise KeyError(path)
 
     @staticmethod
@@ -436,6 +471,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     os.chdir(PYTHON_DIR)
+    # PC ごとの設定（python/.env と資格情報の保管庫）を読み、ジョブへ環境変数で渡す
+    local_settings.load()
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")

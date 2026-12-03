@@ -66,6 +66,7 @@ const ICONS = {
   road: '<path d="M6 21L10 3M18 21L14 3M12 7v2M12 13v2M12 19v1"/>',
   play: '<path d="M7 4l13 8-13 8z"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
 };
 document.querySelectorAll("i[data-icon]").forEach((i) => {
@@ -1623,6 +1624,99 @@ document.getElementById("estop").addEventListener("click", async () => {
   } catch (err) { toast(err.message, "error"); }
 });
 
+/* ------------------------------------------------------------------ views: settings */
+
+// 説明の中の `...` をコードの表示にする
+const withCode = (text) => text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? h("code", {}, part) : part));
+
+async function viewSettings(root) {
+  const data = await api("/settings");
+  const store = data.secret_store;
+  const SOURCE = {
+    env: "OS の環境変数で決まっています（ここでは変えられません）",
+    dotenv: "python/.env",
+    keyring: store.name,
+    default: "未設定（既定値を使います）",
+  };
+  const inputs = new Map();
+  const groups = [...new Set(data.items.map((i) => i.group))];
+
+  const secretStatus = (item) => {
+    if (!item.set) return h("span", { class: "badge outline" }, "未設定");
+    if (item.source === "keyring") return h("span", { class: "badge stage-approved", title: SOURCE.keyring }, `設定済み・${store.name}`);
+    if (item.source === "env") return h("span", { class: "badge outline", title: SOURCE.env }, "設定済み・環境変数");
+    return h("span", { class: "badge changed-warn", title: "暗号化されていないファイルに入っています" }, "設定済み・.env（平文）");
+  };
+
+  const field = (item) => {
+    const locked = item.source === "env";
+    const input = h("input", {
+      type: item.secret ? "password" : "text",
+      value: item.secret ? "" : item.value || "",
+      placeholder: item.secret ? (item.set ? "変える時だけ入力（今の値は表示しません）" : "入力して保存") : item.placeholder || "",
+      autocomplete: item.secret ? "new-password" : "off",
+      spellcheck: false,
+      disabled: locked,
+      "aria-label": item.label,
+    });
+    inputs.set(item.key, { item, input });
+    return h("div", { class: "field setting" },
+      h("span", {}, item.label, h("code", { class: "flag" }, item.key),
+        item.secret ? h("span", { class: "flag" }, secretStatus(item)) : (item.source === "default" ? null : h("span", { class: "flag" }, SOURCE[item.source]))),
+      h("div", { class: "row setting-input" }, input,
+        item.secret && item.set && !locked
+          ? h("button", { type: "button", class: "ghost small", onclick: () => save({ [item.key]: "" }, `${item.label}を消しました`) }, "消す")
+          : null),
+      h("small", { class: "muted" }, withCode(item.help)),
+      locked ? h("small", { class: "muted" }, SOURCE.env) : null);
+  };
+
+  async function save(values, message) {
+    try {
+      const r = await api("/settings", { method: "POST", body: { values } });
+      toast(message || `保存しました（${r.changed.length} 件）。動いている画面やツールは、起動し直すと反映されます`);
+      render();
+    } catch (err) { toast(err.message, "error"); }
+  }
+
+  function collect() {
+    const values = {};
+    for (const [key, { item, input }] of inputs) {
+      if (input.disabled) continue;
+      const v = input.value.trim();
+      if (item.secret) { if (v) values[key] = v; }
+      else if (v !== (item.value || "")) values[key] = v;
+    }
+    return values;
+  }
+
+  const alerts = [];
+  if (!store.available) {
+    alerts.push(h("div", { class: "alert warn" }, healthBadge("warn"), h("span", {}, "この PC では資格情報の保管庫が使えません。API キーとトークンは python/.env に平文で保存されます。")));
+  } else if (data.plain_secrets.length) {
+    const labels = data.items.filter((i) => data.plain_secrets.includes(i.key)).map((i) => i.label).join("、");
+    alerts.push(h("div", { class: "alert warn" }, healthBadge("warn"),
+      h("span", {}, `${labels} が python/.env に平文で入っています。${store.name}へ移すと、ファイルからは消えます。`),
+      h("button", { type: "button", class: "small", onclick: async () => {
+        try { const r = await api("/settings/migrate_secrets", { method: "POST", body: {} }); toast(`${r.moved.length} 件を${store.name}へ移しました`); render(); }
+        catch (err) { toast(err.message, "error"); }
+      } }, `${store.name}へ移す`)));
+  }
+
+  root.append(
+    h("p", { class: "lead" }, withCode(`この PC だけの設定です。リポジトリには入りません。ふつうの値は \`${data.dotenv_path}\` に、API キーとトークンは${store.available ? store.name : "（保管庫が使えないので）python/.env"}に保存します。秘密の値は、この画面にも表示しません。`)),
+    h("div", { class: "stack" }, ...alerts,
+      ...groups.map((g) => card(g, null, h("div", { class: "settings-grid" }, data.items.filter((i) => i.group === g).map(field))))),
+    h("div", { class: "row settings-actions" },
+      h("button", { type: "button", onclick: () => {
+        const values = collect();
+        if (!Object.keys(values).length) { toast("変わった値はありません"); return; }
+        save(values);
+      } }, "保存"),
+      h("button", { type: "button", class: "ghost", onclick: () => render() }, "元に戻す"),
+      h("span", { class: "muted small" }, "保存すると、これから起動するツールと、この画面の Pi への接続に使われます。")));
+}
+
 /* ------------------------------------------------------------------ router */
 
 const ROUTES = {
@@ -1638,6 +1732,7 @@ const ROUTES = {
   tools: ["ツール", viewTools],
   jobs: ["ジョブ", viewJobs, viewJob],
   manual: ["操作マニュアル", viewManual],
+  settings: ["設定", viewSettings],
 };
 function setTitle(t) { document.getElementById("page-title").textContent = t; document.title = `${t} — PiCar-X Control Center`; }
 

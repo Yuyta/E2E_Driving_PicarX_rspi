@@ -2,10 +2,13 @@ import os
 from enum import Enum
 from pathlib import Path
 
-from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-load_dotenv()
+from src import local_settings
+
+# python/.env と資格情報の保管庫（API キー）を環境変数へ読み込む。
+# 値は Control Center の「設定」で変える
+local_settings.load()
 
 
 class ModelPreset(str, Enum):
@@ -92,3 +95,11 @@ class Settings(BaseModel):
 
 
 settings = Settings()
+
+
+def reload_settings() -> Settings:
+    """設定の画面で値を変えた後に、環境変数から読み直す（`settings` を使う所はそのまま）"""
+    fresh = Settings()
+    for name in Settings.model_fields:
+        setattr(settings, name, getattr(fresh, name))
+    return settings
