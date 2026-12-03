@@ -40,7 +40,7 @@ try:
     from .dataset.disengagement_manager import DisengagementBuffer
     from .gamepad import Gamepad, PadInput
     from .intervention import CorrectionRecorder, RunLog, Takeover
-    from .mapping.occupancy_grid import OccupancyGridMap
+    from .mapping.occupancy_grid import OccupancyGridMap, odometry_calibration
     from .mapping.visualizer import MapVisualizer
     from .motion.monitor import CommandState, MotionMonitor, describe, record_motion_event
     from .safety.body_status import BodyAction, cliff_sensors, decide_action
@@ -54,7 +54,7 @@ except ImportError:
     from src.e2e.dataset.disengagement_manager import DisengagementBuffer
     from src.e2e.gamepad import Gamepad, PadInput
     from src.e2e.intervention import CorrectionRecorder, RunLog, Takeover
-    from src.e2e.mapping.occupancy_grid import OccupancyGridMap
+    from src.e2e.mapping.occupancy_grid import OccupancyGridMap, odometry_calibration
     from src.e2e.mapping.visualizer import MapVisualizer
     from src.e2e.motion.monitor import (
         CommandState,
@@ -226,6 +226,7 @@ class RemoteAutonomousDriver:
                     grid_height=grid_size,
                     cell_size_m=cell_size_m,
                     decay_rate=decay_rate,
+                    **odometry_calibration(),  # 実測の速度とホイールベース（MAP-7）
                 )
             self.visualizer = MapVisualizer(self.grid_map, display_scale=3)
 

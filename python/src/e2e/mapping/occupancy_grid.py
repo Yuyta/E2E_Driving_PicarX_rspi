@@ -18,6 +18,30 @@ import numpy as np
 MAP_FORMAT_VERSION = 1
 
 
+# 実測の校正（configs/motion.toml）。src/e2e/mapping から python/configs への道のり
+MOTION_CONFIG = Path(__file__).resolve().parents[3] / "configs" / "motion.toml"
+
+
+def odometry_calibration(path: Union[str, Path, None] = None) -> dict:
+    """推測航法の校正値（`speed_scale`、`wheelbase_m`）。`configs/motion.toml` の実測から読み、
+    書かれていない値は含めない（OccupancyGridMap の既定値を使う）"""
+    import tomllib
+
+    path = Path(path) if path else MOTION_CONFIG
+    if not path.is_file():
+        return {}
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+    values = {}
+    per_unit = (data.get("checker") or {}).get("speed_cm_s_per_unit")
+    if per_unit:
+        values["speed_scale"] = float(per_unit) / 100.0
+    wheelbase = (data.get("map") or {}).get("wheelbase_cm")
+    if wheelbase:
+        values["wheelbase_m"] = float(wheelbase) / 100.0
+    return values
+
+
 class OccupancyGridMap:
     """動的確率オキュパンシーグリッド地図"""
 

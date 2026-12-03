@@ -1,0 +1,120 @@
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from src.e2e.mapping import replay as replay_mod
+from src.e2e.mapping.occupancy_grid import OccupancyGridMap, odometry_calibration
+from src.e2e.mapping.replay import Step, load_steps, replay
+
+
+def write_jsonl(path: Path, rows) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
+
+def make_run(root: Path, run_id="20261201_000000", cycles=None, events=None, labels=None):
+    run = root / "runs" / run_id
+    write_jsonl(run / "cycles.jsonl", cycles or [])
+    (run / "run.json").write_text(json.dumps({"settings": {"ttl_ms": 400}}), encoding="utf-8")
+    if events is not None:
+        write_jsonl(run / "interventions.jsonl", events)
+    if labels is not None:
+        write_jsonl(root / "interventions" / run_id / "labels.jsonl", labels)
+    return run
+
+
+def drive(t, speed=50, steer=0, cm=120.0):
+    return {"t": t, "phase": "driving", "speed": speed, "steer_deg": steer, "distance_cm": cm}
+
+
+def test_human_corrections_are_aligned_to_the_takeover_start(tmp_path):
+    # PC の時計は Pi と 1000 秒ずれている。引き継ぎの開始（Pi の elapsed_s = 1.0）にそろえる
+    run = make_run(
+        tmp_path,
+        cycles=[drive(0.0), drive(0.5), drive(3.0)],
+        events=[{"kind": "human", "takeover_id": 1, "elapsed_s": 1.0}],
+        labels=[
+            {"timestamp": 5000.0, "takeover_id": 1, "command": {"speed": -50, "steering_deg": 35}},
+            {
+                "timestamp": 5000.2,
+                "takeover_id": 1,
+                "command": {"speed": 50, "steering_deg": -10},
+                "distance_cm": 80.0,
+                "distance_far": True,
+            },
+        ],
+    )
+    steps, ttl_ms, skipped = load_steps(run)
+    assert ttl_ms == 400 and skipped == []
+    assert [(round(s.t, 3), s.source, s.speed) for s in steps] == [
+        (0.0, "auto", 50),
+        (0.5, "auto", 50),
+        (1.0, "human", -50),
+        (1.2, "human", 50),
+        (3.0, "auto", 50),
+    ]
+    assert steps[3].distance_cm is None  # 反射がない距離は書かない
+
+
+def test_takeovers_without_a_start_are_skipped(tmp_path):
+    run = make_run(
+        tmp_path,
+        cycles=[drive(0.0)],
+        events=[],
+        labels=[{"timestamp": 1.0, "takeover_id": 7, "command": {"speed": 50}}],
+    )
+    steps, _, skipped = load_steps(run)
+    assert skipped == [7] and [s.source for s in steps] == ["auto"]
+
+
+def test_stopped_cycles_do_not_move_and_gaps_are_capped_by_the_ttl(tmp_path):
+    grid = OccupancyGridMap(speed_scale=0.01, wheelbase_m=0.2)
+    steps = [
+        Step(0.0, 50, 0, None, "auto"),
+        Step(10.0, 0, 0, 30.0, "auto"),  # 10 秒空いても、動くのは TTL の 0.4 秒だけ
+        Step(10.1, 0, 0, 30.0, "auto"),
+    ]
+    summary = replay(steps, grid, ttl_ms=400)
+    assert grid.robot_x == pytest.approx(0.5 * 0.4)
+    assert summary.auto_s == pytest.approx(0.4)
+    assert summary.path_m == pytest.approx(0.2)
+
+
+def test_right_steering_turns_the_heading_clockwise_and_drift_adds_left():
+    steps = [Step(i * 0.1, 50, 30, None, "auto") for i in range(11)]
+    right = replay(steps, OccupancyGridMap(speed_scale=0.01, wheelbase_m=0.2), ttl_ms=400)
+    assert right.heading_change_deg < 0 and right.right_turn_s == pytest.approx(1.1)
+    straight = [Step(i * 0.1, 50, 0, None, "auto") for i in range(11)]
+    drifted = replay(straight, OccupancyGridMap(), ttl_ms=400, drift_dps=10.0)
+    assert drifted.heading_change_deg == pytest.approx(11.0, abs=0.01)
+
+
+def test_calibration_comes_from_the_motion_config(tmp_path):
+    config = tmp_path / "motion.toml"
+    config.write_text("[checker]\nspeed_cm_s_per_unit = 0.25\n[map]\nwheelbase_cm = 20.0\n")
+    assert odometry_calibration(config) == {"speed_scale": 0.0025, "wheelbase_m": 0.2}
+    assert odometry_calibration(tmp_path / "missing.toml") == {}
+    # リポジトリの設定には実測が入っている
+    real = odometry_calibration()
+    assert 0.001 < real["speed_scale"] < 0.005 and 0.1 < real["wheelbase_m"] < 0.4
+
+
+def test_command_writes_an_image_and_map_and_views_it(tmp_path, capsys):
+    run = make_run(tmp_path, cycles=[drive(i * 0.1, steer=20) for i in range(20)])
+    out = tmp_path / "out" / "replay.png"
+    assert replay_mod.main(["--run", str(run), "--out", str(out), "--save_map"]) == 0
+    assert out.is_file() and out.with_suffix(".npz").is_file()
+    text = capsys.readouterr().out
+    assert "自律" in text and "校正" in text
+    loaded = OccupancyGridMap.load(out.with_suffix(".npz"))
+    assert math.sin(loaded.robot_theta) < 0  # 右へ回っている
+    view = tmp_path / "view.png"
+    assert replay_mod.main(["--map", str(out.with_suffix(".npz")), "--out", str(view)]) == 0
+    assert view.is_file()
+
+
+def test_missing_run_folder_is_a_clear_error(tmp_path):
+    with pytest.raises(FileNotFoundError, match="cycles.jsonl"):
+        load_steps(tmp_path / "nothing")
