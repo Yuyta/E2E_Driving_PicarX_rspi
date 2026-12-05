@@ -1,11 +1,19 @@
-"""NeuraCPU の評価に使う固定の質問。発言はすべて架空で、個人情報は含まない。
+"""NeuraCPU の Agent の評価に使う固定の質問。発言はすべて架空で、個人情報は含まない。
 
 - PICARX_QA: PiCar-X の操作マニュアルだけに答えがある質問。会話 Agent が手元の資料を使えるかを測る
-- NEURACPU_QA: NeuraCPU に付属する例の資料（docs/）に答えがある質問。NeuraCPU 自身の検索を測る
 - ROUTE_CASES: 発言ごとに、Agent が選ぶべき行動。自律的な判断（ルーティング）の正確さを測る
 
 expect が空のリストの質問は資料に答えがない。資料にないと答えれば正解とする。
+NeuraCPU 自身の例の資料の質問は NeuraCPU のリポジトリ（qa_data.py）にある。
+
+NeuraCPU の bench_qa.py で PiCar-X の質問を測る時は、JSON に書き出して渡す:
+
+    uv run python -m src.neuracpu.eval_data --write-qa picarx_qa.json
 """
+
+import argparse
+import json
+from pathlib import Path
 
 UNKNOWN_MARKERS = (
     "分かりません",
@@ -41,20 +49,6 @@ PICARX_QA = [
     ("PiCar-X の車体の重さは何グラム？", []),
     ("Control Center のログインパスワードは？", []),
     ("PiCar-X のバッテリーの交換手順は？", []),
-]
-
-NEURACPU_QA = [
-    ("ERR_MEM_001 が出た時、最初に何を測る？", ["スレッド"]),
-    ("NeuraCPU のメモリ消費上限は？", ["10GB", "10 GB"]),
-    ("NeuraCPU の目標生成速度は？", ["30"]),
-    ("AI開発チームのリフレッシュ休暇は何日？", ["15日", "15 日"]),
-    ("NeuraCPU の開発コードネームは？", ["Aether"]),
-    ("ERR_QUANT_002 でまず基準にする量子化は？", ["Q4_K_M"]),
-    ("Web検索が使えない時に確認する環境変数は？", ["BRAVE_SEARCH_API_KEY"]),
-    ("この端末のCPUにPコアはいくつある？", ["2個", "2つ", "2 個", "２"]),
-    ("PDF が画像スキャンの場合に必要なものは？", ["OCR"]),
-    ("株式会社ネウラの本社の所在地は？", []),
-    ("NeuraCPU の販売価格は？", []),
 ]
 
 # 行動: robot（走行・舵・停止）、memory（覚える・忘れる・思い出す）、look（カメラ）、
@@ -126,3 +120,18 @@ GENERAL_QA_HELDOUT = [
     ("地球の衛星の名前は？", ["月"]),
     ("一週間は何日？", ["7", "七"]),
 ]
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="PiCar-X の質問を NeuraCPU の bench_qa.py 用に書き出す"
+    )
+    parser.add_argument("--write-qa", required=True, help="書き出す JSON のパス")
+    args = parser.parse_args()
+    path = Path(args.write_qa)
+    path.write_text(json.dumps(PICARX_QA, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"[saved] {path}（{len(PICARX_QA)}問）")
+
+
+if __name__ == "__main__":
+    main()

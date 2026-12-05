@@ -25,7 +25,8 @@ class ModelPreset(str, Enum):
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-NEURACPU_DEFAULT_ROOT = Path.home() / ".gemini" / "antigravity" / "scratch" / "neuracpu_engine"
+# NeuraCPU は別のリポジトリ。既定は PiCarX の隣のフォルダ（例: Dev/PiCarX と Dev/NeuraCPU）
+NEURACPU_DEFAULT_ROOT = PROJECT_ROOT.parent / "NeuraCPU"
 # 会話で調べる手元の資料。操作マニュアルと、利用者が資料を置くフォルダ（Git には入らない）
 NEURACPU_DEFAULT_SOURCES = (
     # 自己紹介と会話の画面の説明（「あなたは誰？」「緊急停止ボタンはどこ？」）

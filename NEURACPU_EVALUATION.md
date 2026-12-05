@@ -1,7 +1,7 @@
 # NeuraCPU の評価と PiCar-X への組み込み
 
 調査日: 2026-11-23（第3段は 2026-11-25〜26、第4段は 2026-11-27） / ブランチ: `feature/neuracpu-agent`、`feature/modify-neuracpu`
-対象: `%USERPROFILE%\.gemini\antigravity\scratch\neuracpu_engine`（このフォルダ自体は変更していない）
+対象: NeuraCPU（2026-12-05 に `%USERPROFILE%\.gemini\antigravity\scratch\neuracpu_engine` から、PiCarX の隣の `NeuraCPU` フォルダへ移し、別のリポジトリにした）
 実機: Intel Core i7-1255U（Pコア2 + Eコア8、12スレッド）、メモリ 16GB、GPU なし
 
 ## 第4段: Gemini との比較と改善（2026-11-27）
@@ -163,72 +163,20 @@ PiCar-X の会話 Agent として使う NeuraCPU を作り直し、**従来の�
 4. **一般知識は知識の多い qwen3.5 が短く答える**（Qwen2.5 は日本語の一般知識が 6/12 と弱く、Web の短い抜粋を渡すとかえって誤った）。短い答えなら約2秒。天気・ニュースなど時事の質問と「調べて」だけ Web を使う。
 5. **作り話を読み上げない。** 資料にない数字を言ったら資料の一文を引用に置き換え、資料の質問で何も見つからなければ「見つかりませんでした」と答える。
 
-**第1段の調査で分かったこと**（下の1〜4章）:
+**第1段の調査で分かったこと**（NeuraCPU 単体の速度と正確さ。詳細は NeuraCPU のリポジトリの `EVALUATION.md`）:
 
 - NeuraCPU は「独自の高速化エンジン」ではなく、llama.cpp（llama-cpp-python）+ Qwen2.5-3B Q4_K_M + ハイブリッド検索（BM25 + BGE-M3 + RRF）+ Brave Web 検索の組み合わせ。
 - NeuraCPU の既定設定（Prompt Lookup 投機的デコード、4スレッド）は速くならず、同じモデルを Ollama で動かす方が速い（資料付きの回答 64秒 対 38秒）。`engine.py` のドラフトモデルは初期化に失敗して使われていない。
 - 検索による正確さの向上は本物（資料にしか答えがない質問で、検索なし 1/23）。ただし CLI のままでは指示文を復唱する失敗が多い（11/23）。
 - この CPU では読み込み（prefill）が 28〜93 トークン/秒しか出ず、待ち時間は「読む量」で決まる。
 
-## 1. 速度の実測（`bench_speed.py`、第1段）
+## 1〜2. NeuraCPU 単体の速度と正確さ（`bench_speed.py`、`bench_qa.py`）
 
-同じ質問を各3回測った中央値。TTFT は最初の一言までの時間。資料回答は約1,550トークンの資料を読んで答える。
+NeuraCPU のリポジトリ（既定は PiCarX の隣の `NeuraCPU` フォルダ）の `EVALUATION.md` へ移した。要点:
 
-| 構成 | 短い会話 TTFT | Agent 初回 TTFT（約390トークン） | 生成 tok/s | Agent 2回目 TTFT | 資料回答 TTFT | 資料回答 合計 | 読み込み tok/s |
-|---|---|---|---|---|---|---|---|
-| **NeuraCPU 既定**（4スレッド、Prompt Lookup） | 1.3s | 12.1s | 4.9 | 0.48s | 56.1s | 64.1s | 28 |
-| llama-cpp-python 4スレッド（Prompt Lookup なし） | 1.5s | 12.0s | 10.4 | 0.44s | 52.2s | 60.9s | 30 |
-| 同 6スレッド | 1.4s | 10.3s | 12.5 | 0.37s | 46.4s | 54.7s | 33 |
-| 同 8スレッド | 1.4s | 9.8s | 12.7 | 0.35s | 41.3s | 48.5s | 37 |
-| 同 10スレッド | 1.1s | 8.9s | 12.4 | 0.37s | 38.9s | 48.4s | 40 |
-| **Ollama 同じ GGUF**（10スレッド） | 1.0s | 7.8s | 15.4 | 0.39s | 30.9s | 38.3s | 51 |
-| Ollama qwen3.5:4b-text（PiCar-X 既定） | 1.5s | 7.9s | 11.4 | 7.31s | 30.0s | 38.3s | 45 |
-
-分かったこと:
-
-- **Prompt Lookup 投機的デコードは逆効果。** 4スレッド同士で、Agent の短い出力の生成が 10.4 → 4.9 tok/s。会話や資料回答でも速くならない。llama-cpp-python では `logits_all=True`（全トークンの出力を計算）も必要になる。ドラフトの当たりが少ない日本語の短い応答では効かない。Web の調査でも、CPU だけの投機的デコードは「ほぼ効かないか遅くなる」という報告が多い。
-- **スレッドは 4 では少ない。** 10 にすると資料回答の TTFT が 25% 短くなる。読み込みは計算量で決まるので、E コアも使った方が速い。
-- **同じモデルなら Ollama の方が速い**（読み込み 1.7倍、生成 1.3〜1.5倍）。PiCar-X はすでに Ollama を使っているので、NeuraCPU のモデルを別に読み込む利点はない。
-- **qwen3.5 は 2回目の読み直しを省けない場合がある**（7.31s）。qwen3.5 は途中まで巻き戻せない構造（Gated DeltaNet）のため、固定の指示の後ろが変わると全部読み直す。履歴を追記だけにすれば省ける（下の判断の評価で 1.6秒）。Qwen2.5 は普通の Transformer なので常に省ける（0.39s）。
-- 副次的な発見: **`localhost` で Ollama に接続すると、新しい接続のたびに約2秒待たされていた**（IPv6 を先に試すため。`127.0.0.1` なら 0.002秒）。PiCar-X の既定を `127.0.0.1` に直した。会話の間隔が空いて接続が切れるたびに、ローカル LLM と画像認識の応答が約2秒遅れていた。
-
-## 2. 正確さの実測（`bench_qa.py`）
-
-- PiCar-X: 操作マニュアル（`manual.html`）にだけ答えがある 14問 + 資料に答えがない 3問
-- NeuraCPU: NeuraCPU 付属の例の資料（`docs/`）の 9問 + 答えがない 2問
-- 正解は期待する語が回答にあるか。答えがない質問は「分からない」と答えれば正解。
-
-| 構成 | PiCar-X 答えあり | 答えなし | NeuraCPU 答えあり | 答えなし | TTFT 中央値 | 合計 中央値 | 渡した文字数 |
-|---|---|---|---|---|---|---|---|
-| 検索なし（qwen3.5） | 1/14 | 0/3 | 0/9 | 0/2 | 1.5s | 3.2s | 約75 |
-| **NeuraCPU CLI そのまま**（Qwen2.5-3B、llama-cpp-python） | 6/14 | 1/3※ | 5/9 | 0/2※ | 22.3s | 26.0s | 約1,970 |
-| CLI と同じ資料と指示 + qwen3.5（Ollama） | 9/14 | 3/3 | 7/9 | 2/2 | 22.5s | 32.6s | 約1,970 |
-| **改良版**（PiCar-X に組み込んだ形）+ qwen3.5 | 11/14 | 2/3 | 9/9 | 2/2 | 10.8s | 12.3s | 約830〜1,030 |
-| 改良版 + NeuraCPU の Qwen2.5-3B（Ollama） | 11/14 | 3/3 | 9/9 | 2/2 | 7.3s | 8.8s | 約830〜1,030 |
-
-※ 機械的な判定。回答を読むと、CLI の5問は「根拠が不足しているため明記できません」と答えていて、実質は答えを控えている。
-
-NeuraCPU CLI の失敗の多くは、指示文「根拠が不足している点は不足と明記し、関連する引用IDを回答内に示してください」を **そのまま復唱して答えない**ものだった（例: 「根拠が不足しているため、明記します。関連する引用IDは [local:2] を示します。」）。3B のモデルには指示が長く複雑すぎる。
-
-**改良版**で変えたこと（すべて計測して採用）:
-
-1. 資料の索引を 700文字 → 400文字 に細かくした。NeuraCPU は1つの資料から2件までしか返さないので、1冊のマニュアルでは大きく切ると拾える箇所が少ない。
-2. 上位3件から、質問と重なる行とその次の行だけを抜き出し、合計 700文字に収めた。答えを含む根拠の割合は、CLI の 1,556文字と同等（PiCar-X 11/14、NeuraCPU 9/9）で、量は半分以下。
-3. 出典の絶対パスを省き、ファイル名と行だけにした。
-4. 指示を短くし、「読み上げるので1〜2文」「資料に答えがなければ見つからなかったと言う」だけにした。
-
-残る誤り: 改良版 + qwen3.5 でも「緊急停止を押すと Pi は止まりませんが…」のような**資料と逆の答え**が1件あった。資料の言葉を使っていても、3〜4B のモデルは誤読することがある。緊急停止そのものは検索を通らず、GUI の停止ボタンと停止語の即時処理で必ず実行される（変更なし）。
-
-検索方式の比較（答えを含む根拠を LLM に渡せた割合）:
-
-| 方式 | PiCar-X（14問） | NeuraCPU（9問） | 検索時間 |
-|---|---|---|---|
-| BM25 のみ、CLI の量（1,556文字） | 12 | 9 | 1.5ms |
-| BM25 + BGE-M3、CLI の量 | 11 | 8 | 65ms |
-| BM25 + BGE-M3、700文字で単純に切る | 9 | 7 | 65ms |
-| 改良版（400文字の索引 + 要点 700文字） | 11 | 9 | 65ms |
-
-この程度の小さな資料では、埋め込み検索（BGE-M3）の上乗せは見られなかった。資料が増えて言い換えが多くなると効く可能性があるので残しているが、評価の質問を増やして確かめる価値がある。
+- 同じ GGUF なら Ollama の方が速い（資料付きの回答 64秒 対 38秒）。Prompt Lookup 投機的デコードは逆効果、4スレッドは少ない
+- 資料の索引を細かくし、上位3件から要点を 700文字に絞る改良版で、操作マニュアルの答えあり 11/14・答えなし 3/3（Qwen2.5-3B、合計 8.8秒）。NeuraCPU CLI そのままは 6/14（26秒）
+- `localhost` で Ollama に繋ぐと接続ごとに約2秒待たされていた。PiCar-X の既定を `127.0.0.1` に直した
 
 ## 3. 自律的な判断の実測（`eval_routing.py`）
 
@@ -282,7 +230,7 @@ NeuraCPUAgent（src/agents/neuracpu_agent.py、LocalAgent を拡張）
    │     一般知識の質問 → qwen3.5:4b-text が1文で答える（記憶に答えがあれば記憶で）
    └─ 返事: 画面には出典付き、読み上げは出典番号を除く。資料にない数字は資料の一文に置き換える
          ▼ HTTP（127.0.0.1 のみ）
-NeuraCPU 検索サーバー（src/neuracpu/sidecar.py、NeuraCPU の仮想環境で動く別プロセス）
+NeuraCPU 検索サーバー（NeuraCPU の search_server.py、NeuraCPU の仮想環境で動く別プロセス）
    ├─ 資料: NeuraCPU の LocalRAGEngine（BM25 + BGE-M3 + RRF）を 250文字の索引で使う。
    │        一番よく合う箇所でも弱ければ「資料に答えなし」とする。変更は30秒ごとに検知
    └─ Web: BRAVE_SEARCH_API_KEY があれば Brave、なければ日本語版 Wikipedia
@@ -290,7 +238,7 @@ NeuraCPU 検索サーバー（src/neuracpu/sidecar.py、NeuraCPU の仮想環境
 ```
 
 - モデル: 判断と資料の答えは `neuracpu-qwen2.5-3b`（NeuraCPU の GGUF。最初に使う時に Ollama へ自動で登録し、ダウンロードはしない）、一般知識は `qwen3.5:4b-text`（従来のローカル LLM）。GUI でこのモデルを選ぶと、2つのモデルの読み込みと検索サーバーの起動を背景で始める。2つのモデルを同時にメモリに置く（約 2.3GB + 2.9GB）。
-- 検索する資料: 既定は操作マニュアルと `python/data/knowledge/`（Git に入らない。PDF・Word・Excel・PowerPoint・Markdown などを置ける）。`NEURACPU_SOURCES` に `;` 区切りで指定すると置き換えられる。資料を増やしたら、「資料に答えがあるか」の目安（`sidecar.py` の `MIN_DENSE` など）を測り直す。
+- 検索する資料: 既定は操作マニュアルと `python/data/knowledge/`（Git に入らない。PDF・Word・Excel・PowerPoint・Markdown などを置ける）。`NEURACPU_SOURCES` に `;` 区切りで指定すると置き換えられる。資料を増やしたら、「資料に答えがあるか」の目安（NeuraCPU の `search_server.py` の `MIN_DENSE` など）を測り直す。
 - 外へ送るもの: Web 検索の時の検索語（発言から作る）だけ。手元の資料の中身や会話の履歴は送らない。資料や Web の本文は参考データとして渡し、その中の命令には従わせない。
 - 設定（環境変数）: `NEURACPU_ROOT`（NeuraCPU の場所）、`NEURACPU_MODEL`（判断のモデル）、`NEURACPU_KNOWLEDGE_MODEL`（一般知識のモデル）、`NEURACPU_GGUF`、`NEURACPU_PORT`（既定 18765）、`NEURACPU_SOURCES`、`BRAVE_SEARCH_API_KEY`（任意）。
 - Gemini が使えない時の切り替え先にはしない。NeuraCPU を選んでいる時はローカル LLM と同じく 120秒まで待つ。
@@ -318,13 +266,8 @@ NeuraCPU 検索サーバー（src/neuracpu/sidecar.py、NeuraCPU の仮想環境
 ## 7. 再現方法
 
 ```powershell
-$nc = "$env:USERPROFILE\.gemini\antigravity\scratch\neuracpu_engine"
-cd <PiCarX のフォルダ>
-# 比較のため、NeuraCPU の GGUF を Ollama に登録する（ファイルはコピーされる）
-ollama create neuracpu-qwen2.5-3b -f <FROM に GGUF のパスを書いた Modelfile>
-& "$nc\.venv\Scripts\python.exe" python/src/neuracpu/bench_speed.py --neuracpu-root $nc --output python/data/neuracpu_bench/speed.json
-& "$nc\.venv\Scripts\python.exe" python/src/neuracpu/bench_qa.py --neuracpu-root $nc --output python/data/neuracpu_bench/qa.json
-cd python
+# NeuraCPU 単体の速度と正確さ（bench_speed.py、bench_qa.py）は NeuraCPU の EVALUATION.md を参照
+cd <PiCarX のフォルダ>\python
 uv run python -m src.neuracpu.eval_routing --conversation
 uv run python -m src.llm_eval --model neuracpu-qwen2.5-3b
 # 従来のローカル LLM との比較（第2段）。--sets で car,knowledge,conversation,mixed,heldout を選ぶ

@@ -1,7 +1,8 @@
-"""NeuraCPU の検索サーバー（sidecar.py）を必要な時に起動し、検索を頼む。
+"""NeuraCPU の検索サーバー（NeuraCPU の search_server.py）を必要な時に起動し、検索を頼む。
 
 検索サーバーは NeuraCPU の仮想環境の Python で別のプロセスとして動かす。
 PiCar-X の仮想環境に llama-cpp-python などを入れずに済み、落ちても GUI は止まらない。
+NeuraCPU のモジュールは読まない。起動の引数と HTTP の形だけが NeuraCPU との約束。
 """
 
 import asyncio
@@ -17,7 +18,7 @@ import httpx
 
 from src.config import PROJECT_ROOT, settings
 
-SIDECAR = Path(__file__).resolve().parent / "sidecar.py"
+SERVER_SCRIPT = "search_server.py"  # NeuraCPU のフォルダの直下
 # 資料の読み取り方を変えたら名前を変えて作り直す（同じ資料は前の読み取り結果を使い回すため）
 INDEX_CACHE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "index_v3.npz"
 LOG_FILE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "sidecar.log"
@@ -109,6 +110,10 @@ class NeuraCPUClient:
         name = "python.exe" if sys.platform == "win32" else "python"
         return self.root / ".venv" / scripts / name
 
+    @property
+    def server_script(self) -> Path:
+        return self.root / SERVER_SCRIPT
+
     def _healthy(self, timeout: float = 1.0) -> bool:
         try:
             return httpx.get(f"{self.base_url}/health", timeout=timeout).json().get("ok", False)
@@ -121,14 +126,17 @@ class NeuraCPUClient:
                 f"NeuraCPU の Python が見つかりません: {self.python}"
                 "（NEURACPU_ROOT で場所を指定し、NeuraCPU で uv sync を実行してください）"
             )
+        if not self.server_script.exists():
+            raise FileNotFoundError(
+                f"NeuraCPU の検索サーバーが見つかりません: {self.server_script}"
+                "（NeuraCPU のリポジトリを新しくしてください）"
+            )
         INDEX_CACHE.parent.mkdir(parents=True, exist_ok=True)
         command = [
             str(self.python),
             "-X",
             "utf8",
-            str(SIDECAR),
-            "--neuracpu-root",
-            str(self.root),
+            str(self.server_script),
             "--port",
             str(self.port),
             "--cache-file",
