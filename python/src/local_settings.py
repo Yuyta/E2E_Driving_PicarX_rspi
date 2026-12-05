@@ -121,9 +121,9 @@ SPECS: List[Spec] = [
         "NEURACPU_ROOT",
         "NeuraCPU のフォルダ",
         "PC のローカル LLM と音声",
-        "NeuraCPU エンジンを置いたフォルダ",
+        "NeuraCPU のリポジトリのフォルダ。空なら PiCarX の隣の NeuraCPU",
         kind="path",
-        placeholder="~/.gemini/antigravity/scratch/neuracpu_engine",
+        placeholder="~/Dev/NeuraCPU",
     ),
     Spec(
         "NEURACPU_PORT",
