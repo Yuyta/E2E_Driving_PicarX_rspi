@@ -76,6 +76,9 @@ class Settings(BaseModel):
         default_factory=lambda: os.getenv("NEURACPU_GGUF", "models/qwen2.5-3b-instruct-q4_k_m.gguf")
     )
     neuracpu_port: int = Field(default_factory=lambda: int(os.getenv("NEURACPU_PORT", "18765")))
+    # すでに動いている NeuraCPU の検索サーバーの URL（例: http://127.0.0.1:18765）。
+    # 空なら NEURACPU_ROOT の NeuraCPU を必要な時に起動する。この PC の中（127.0.0.1）だけを使える
+    neuracpu_url: str = Field(default_factory=lambda: os.getenv("NEURACPU_URL", ""))
     neuracpu_sources: tuple = Field(
         default_factory=lambda: _paths_from_env("NEURACPU_SOURCES", NEURACPU_DEFAULT_SOURCES)
     )

@@ -1,0 +1,155 @@
+# PiCar-X × NeuraCPU 統合境界の整理計画
+
+更新日: 2026-12-07
+
+## 目的
+
+PiCar-X側の責務を車体・音声・会話Agentに揃え、NeuraCPU側の検索やモデル資産を内部実装に依存せず利用できるようにする。境界を固めてから非LLM高速化や音声処理の改善を進める。
+
+NeuraCPU側の対応計画は、隣接するNeuraCPUリポジトリのINTEGRATION_PLAN.mdに記載する。
+
+## 現状とねじれ
+
+現在の構成では、PiCar-XのNeuraCPUClient（python/src/neuracpu/client.py）がNeuraCPUの.venvからsearch_server.pyを直接起動し、--source・--cache-file・--portで資料・索引の保存先・ポートを渡して、HTTPで検索結果を受け取る。別プロセス・HTTPの分離はよいが、プロセス起動とファイルパスに結合している。
+
+加えて、PiCar-X側には次のNeuraCPU依存がある。
+
+- client.pyがNeuraCPUのGGUFパスからModelfileを書き、Ollamaへモデルを登録する（ensure_ollama_model）。
+- NeuraCPU形式の索引キャッシュとログをPiCar-Xのdata配下に保存する。索引ファイル名index_v3.npzは、NeuraCPUのINDEX_VERSION=3に手で合わせている。
+- Agentは検索サーバーの結果に加え、is_broken_answer、ungrounded_numbers、best_sentenceで資料回答を後処理する。
+- PiCar-Xのマニュアルで計測したチャンク長や関連度しきい値がNeuraCPUの検索サーバーに固定されている。
+- Web検索のBRAVE_SEARCH_API_KEYはPiCar-Xの設定画面で入力し、起動時の環境変数としてNeuraCPUへ渡している。
+- PiCar-Xの質問をNeuraCPUのbench_qa.pyで測るため、eval_data.py --write-qaで書き出している。
+
+一方、次のものはPiCar-X固有の機能であり、移さない。
+
+- 音声入力・文字起こし・読み上げ、人格、会話履歴、SQLite記憶。
+- 車体状態、場所、カメラ、センサー、走行意図、安全方針、Pi Rust API。
+- PiCar-Xの知識文書、操作評価、音声と実機での受け入れ条件。
+
+モデルは2種類ある。判断と回答に使うneuracpu-qwen2.5-3b（NEURACPU_MODEL）はNeuraCPUのGGUFから登録したもので、NeuraCPUが所有する。知識の回答に使うqwen3.5:4b（NEURACPU_KNOWLEDGE_MODEL）はOllamaから取得するもので、NeuraCPUとは関係なく、この計画の移行対象ではない。
+
+## 目標の接続図
+
+PC上のPiCar-X Agentが会話、記憶、音声、ロボット行動をまとめる。NeuraCPUは同じPC上で独立プロセスとして資料検索と根拠抽出を提供する。Ollamaは設定済みのモデル名で呼び出す。PiCar-X PC AgentからPiのRust APIへ送るのは検証済みの操作要求だけとし、Piの安全ループとTTLを残す。
+
+NeuraCPUとの通信はHTTPの/healthと/searchを基本とし、ローカル利用では127.0.0.1に限定する。Pi本体からNeuraCPU検索サーバーを直接呼び出さない。
+
+PCは使う時だけ起動するので、NeuraCPUを常駐させる前提にしない。PiCar-XはNeuraCPUが定める起動コマンドを必要な時に呼び、PiCar-X所有の検索プロファイル（資料の場所・チャンク設定・しきい値）を渡す。すでに起動済みのNeuraCPUへURLだけで接続する形も選べるようにする。
+
+## PiCar-X側の作業順
+
+NeuraCPU側の既定値変更より先に、PiCar-Xが自分の検索設定を明示して渡す（手順2）。この順を逆にすると、NeuraCPUの既定値が変わった時点でPiCar-Xの検索品質が下がる。
+
+### 0. 現在の動作を基準化する
+
+- client.py、search_server.pyの起動引数と環境変数、Ollamaモデル、索引保存先、Agent後処理、評価データの依存関係を一覧化する。
+- voice/text、ローカル資料、Web、状態確認、走行意図の現行評価を保存する。
+- /healthと/searchの正常応答、検索失敗、NeuraCPU停止時の画面・音声・Agent挙動を記録する。
+
+**完了条件:** 作業前後で比較する検索品質、Agent正確度、音声P50/P90、失敗時動作が揃う。
+
+### 1. PiCar-Xの境界を固定する
+
+- PiCar-X AgentはNeuraCPUの検索結果を利用し、会話の流れ・人格・状態・記憶・音声・行動を決める。
+- python/src/neuracpu/knowledge/、操作マニュアル、PiCar-X固有の質問セットはPiCar-Xが所有する。
+- 停止・走行意図・安全判定はPiCar-X側に置く。LLMからモーター値を受けず、実行判定をPi側で行う。
+- NeuraCPUの検索が失敗しても、PiCar-XのGUI・音声・安全系を停止させない。
+- python/src/neuracpu/はPiCar-Xのコード（クライアント、評価、知識文書）だが、名前からNeuraCPUの一部に見える。名前を変えるか（例: src/knowledge_search/）をこの手順で決める。変える場合は、import・設定の既定パス・テストを一度に直し、動作を変えない。
+
+**完了条件:** PiCar-Xの各機能に担当モジュールと失敗時の振る舞いが定義される。
+
+### 2. PiCar-Xの検索プロファイルを明示する
+
+- 250文字チャンク、60文字重なり、PiCar-X資料で調整した検索しきい値（MIN_DENSE・MIN_SPARSE・STRONG_DENSE）を、PiCar-Xの検索プロファイル（設定ファイル）に書く。NeuraCPUのソース定数に依存させない。
+- 資料の場所（NEURACPU_SOURCES）も同じプロファイルにまとめる。
+- NeuraCPUが「起動時にプロファイルを受け取る」機能を用意した後（NeuraCPU計画の手順1の1段目）、PiCar-Xはそのプロファイルを渡して起動する。この時点では起動経路は現行の.venv/search_server.pyのままで、`--profile`を足すだけにする（起動経路の変更は手順3）。値は現行と同じなので、評価結果が基準値と変わらないことを確認する。
+- この確認が終わったことをNeuraCPU側へ伝え、その後でNeuraCPUが自分の既定値を変える。
+
+**完了条件:** PiCar-Xの検索設定がPiCar-Xのファイルにあり、NeuraCPUの既定値が変わってもPiCar-Xの評価が変わらない。
+
+### 3. NeuraCPUクライアントをHTTP契約と起動コマンドへ寄せる
+
+- NeuraCPUClientを、HTTP要求・応答を扱うクライアントと、必要な時に起動する起動管理に分ける。
+- PiCar-X Agentはbase URLと検索要求だけを扱う。NeuraCPUの場所や起動方法をAgentに露出しない。
+- 起動管理は、NeuraCPUが定める起動コマンド（例: `neuracpu serve --profile <PiCar-Xのプロファイル> --data-dir <保存先>`）を呼ぶ。.venv内のPythonやsearch_server.pyの場所は知らない。PiCar-Xが知るのはNEURACPU_ROOT（NeuraCPUの場所）とそのコマンドだけとする。
+- すでに起動済みのNeuraCPUがあればURLへ接続するだけにする。GUIから選んだ時に自動で起動する現在の使いやすさは保つ。
+- Web検索のAPIキーは、NeuraCPUの起動コマンドが決めた渡し方（環境変数またはプロファイル）で渡す。設定画面の入力欄は残してよい。
+- 既存の.venv/search_server.py直接起動は、新しい起動コマンドが同じ結果を返すまで残す。
+- /healthにサービス版・利用可能機能が加わっても、古いNeuraCPUと新しいPiCar-Xが互換性を判定できるようにする。
+- URL未設定、起動失敗、サービス停止、タイムアウト、API版不一致を別々に扱い、検索失敗を短い利用者向けメッセージへ変換する。
+
+**完了条件:** Agentと会話評価がNeuraCPUのコード配置を知らず、HTTP契約と起動コマンドだけで動く。NeuraCPU停止時もGUIとPi安全系が動く。
+
+### 4. モデルと実行データの所有を分ける
+
+- GGUFはNeuraCPUのモデルカタログが所有する。PiCar-Xのclient.pyからNEURACPU_GGUFのファイルを直接読み、Modelfileを書いてOllamaへ登録する処理を外す。
+- モデルがない時は、NeuraCPUが提供するOllama登録コマンドを呼ぶか、利用者へ手順を案内する。初回に手作業なしで使える現在の使いやすさは保つ。PiCar-XはNEURACPU_MODELのような論理名とOllama URLだけを設定する。
+- 推論プロバイダーやモデルの選択はPiCar-Xの設定に残す。NeuraCPUの検索APIへLLM回答生成を混ぜない。
+- PiCar-Xの会話資料はPiCar-Xが所有する。索引キャッシュ・NeuraCPUサービスログはNeuraCPU実行データの保存先（--data-dir）へ移し、両リポジトリへ追跡登録しない。索引ファイル名はNeuraCPUが決め、PiCar-Xはindex_v3.npzのような名前を持たない。
+- 移行中は現行モデル名を維持し、設定・モデル・履歴の初回ロード時間を測ってから旧GGUF登録処理を削除する。
+
+**完了条件:** PiCar-Xがモデルのファイルパスや索引の形式・ファイル名を知らず、指定したモデル名と検索HTTP契約で同じ機能を使える。
+
+### 5. Agentの回答後処理を責務ごとに整理する
+
+| 処理 | 方針 |
+|---|---|
+| 根拠の検索・順位付け・字数内への抜粋 | NeuraCPU APIの責務。PiCar-Xへ重複実装しない |
+| best_sentenceのような汎用選択 | NeuraCPU CLIとPiCar-X双方の中立評価で有効性を確認後、NeuraCPUへ昇格する候補 |
+| unsupported number・壊れた回答の検出 | 汎用判定と「その時に何を話すか」を分ける。判定を共有する価値が実測で出るまでは現Agentに残す |
+| 引用表記、短い返答、答えがない時の説明 | PiCar-Xの会話・音声方針としてPiCar-Xに残す |
+
+- NeuraCPUの純粋関数をPiCar-Xから直接importしない。
+- 共通処理を移す場合はNeuraCPU APIか、明示的な配布ライブラリのどちらか一つを契約として選ぶ。両方を作らない。
+- 選択処理を移す場合も、Agent側は既存の日本語返答方針を維持する。
+
+**完了条件:** 各後処理に所有者、評価セット、失敗時の利用者向け応答がある。
+
+### 6. PiCar-X固有の評価を分離する
+
+- PiCar-Xのマニュアル、知識ファイル、操作質問、雑談、音声コマンド、車体動作の評価をPiCar-X内で維持する。
+- NeuraCPUの共通ベンチマーク指示や質問をPiCar-X人格へ依存させない。
+- eval_data.py --write-qaでPiCar-Xの質問を書き出し、NeuraCPUのbench_qa.pyで測る経路は残す。書き出す形式をNeuraCPUの外部質問ファイルの契約に合わせ、PiCar-X人格の指示は書き出す側から渡す。
+
+**完了条件:** PiCar-Xの評価がNeuraCPUの既定ベンチマークに頼らず再現でき、NeuraCPUの一般資料評価も独立して実行できる。
+
+### 7. 統合受け入れを行う
+
+- NeuraCPUの契約テストとPiCar-Xクライアントテストをそれぞれ実行し、その後に組み合わせたHTTP確認を行う。
+- 資料の答えやすさ、未掲載質問への拒否、引用、検索停止時の応答、短い走行指示、停止指示を評価する。
+- 音声入力から再生開始までのP50/P90を測り、テキストAgentの速さと音声全体の速さを混同しない。
+- 既存のPi安全ループ、TTL、非常停止、走行ループ周期を維持する。PC切断で走行が止まり、接続が戻っても走行命令が再開されないことを確認する。NeuraCPUの停止が走行に影響しないことも確認する。
+- 全基準を満たしてから旧.venv/search_server.py直接起動・GGUFパス・PiCarX内NeuraCPUキャッシュの順に廃止する。
+
+**完了条件:** Agentの正確度・安全性が基準を下回らず、API互換と障害時動作が確認され、NeuraCPUの内部パスに依存しない。
+
+## 共同の順序
+
+1. 両側で現行仕様（HTTPと起動の約束）・基準値を確定する。
+2. NeuraCPUが、既定値を変えずに検索プロファイルを起動時に受け取れるようにする。
+3. PiCar-Xが自分の検索プロファイルを明示して渡し、評価が変わらないことを確認する。
+4. NeuraCPUが自分の評価資料で既定値を決め直す。あわせて起動コマンド・保存先指定・Ollama登録コマンドを定義する。
+5. PiCar-Xが起動コマンド、論理モデル名、実行データ保存先へ移行する。
+6. 中立評価で汎用性が確認できた回答品質処理だけをNeuraCPUへ昇格する。
+7. 両リポジトリの契約・統合評価を通してから旧経路を削除する。
+8. その後にruri-v3、BM25S、埋め込み更新などの性能比較へ進む。
+
+## 進捗
+
+### 2026-12-07（NeuraCPU側の変更を待たずにできる部分）
+
+- 手順3の一部: client.pyを、HTTPだけを扱うSearchClientと、会話のAgentが使う入口NeuraCPUClientに分けた。起動はlauncher.py、GGUFのOllama登録とモデルの先読みはollama_model.pyへ移した。Agentとclient.pyは.venvやsearch_server.pyの場所を知らない。
+- 手順3の一部: NEURACPU_URLを設定すると、起動せず動いている検索サーバーへ接続だけする。127.0.0.1・localhost・::1以外は設定画面とクライアントの両方で断る。
+- 手順3の一部: 検索の失敗を、設定なし・起動失敗・接続不可・時間切れ・版不一致・検索処理の失敗の6種類に分けた（errors.py）。読み上げは理由別の短い言葉にし、詳しい理由は画面にだけ出す。
+- 手順3の一部: /healthのapi（major）を読む。今のNeuraCPUは版を返さないので1とみなす。版の異なるサーバーや、同じポートの別のプログラムは置き換えずに版不一致として返す。
+- 手順0の一部: 今の/health・/searchの応答の形と起動の引数を、python/tests/test_neuracpu_client.pyの契約テストとして固定した。
+
+未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）、手順1のパッケージ名の判断、手順2（NeuraCPUの`--profile`待ち）、手順3の起動コマンドへの切り替えと手順4（NeuraCPUの起動コマンド・登録コマンド待ち）、手順5以降。
+
+## 変更しない安全境界
+
+- PCとの接続が切れるとTTL切れでPiの安全停止が働く。NeuraCPUは走行と無関係で、NeuraCPUの停止は走行に影響しない。
+- PiCar-Xの走行ループ・センサー判定・TTL・緊急停止はPiで実行する。
+- 接続復帰時に古い走行命令を再送・再開しない。
+- NeuraCPU APIはローカルPC内に限定し、PiのLAN APIへ検索APIを公開しない。

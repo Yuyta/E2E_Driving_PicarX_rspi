@@ -158,6 +158,20 @@ async def test_local_search_error_is_reported():
     assert reply.additional_kwargs["speech"] == SEARCH_FAILED
 
 
+@pytest.mark.parametrize(
+    "kind, words",
+    [("unavailable", "つながらず"), ("timeout", "時間がかかりすぎ"), ("start_failed", "準備")],
+)
+async def test_local_search_failure_is_spoken_by_its_reason(kind, words):
+    failed = SearchResult(False, "local", error="detail-for-screen", error_kind=kind)
+    agent = make_agent({"action": "search_local"}, search=FakeSearch({"local": failed}))
+    reply = await say(agent, "▲を押すと何秒進む？")
+
+    speech = reply.additional_kwargs["speech"]
+    assert words in speech and "detail-for-screen" not in speech
+    assert "detail-for-screen" in reply.content
+
+
 async def test_search_never_moves_the_car():
     tools = make_tools()
     agent = make_agent({"action": "search_web"}, tools=tools)

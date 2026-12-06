@@ -1,32 +1,41 @@
-"""NeuraCPU の検索サーバー（NeuraCPU の search_server.py）を必要な時に起動し、検索を頼む。
+"""NeuraCPU の検索サーバーを HTTP で呼ぶ。
 
-検索サーバーは NeuraCPU の仮想環境の Python で別のプロセスとして動かす。
-PiCar-X の仮想環境に llama-cpp-python などを入れずに済み、落ちても GUI は止まらない。
-NeuraCPU のモジュールは読まない。起動の引数と HTTP の形だけが NeuraCPU との約束。
+NeuraCPU との約束は HTTP の形だけ（GET /health と POST /search、127.0.0.1 のみ）。
+NeuraCPU のモジュールは読まない。検索サーバーの起動は launcher.py が受け持つ。
+
+- SearchClient: HTTP の要求と応答だけを扱う。起動もファイルの場所も知らない
+- NeuraCPUClient: 会話の Agent が使う入口。必要なら起動してから検索し、失敗を理由別に返す
+- shared_client(): 設定から NeuraCPUClient を1つ作る。NEURACPU_URL があれば起動せず接続だけする
 """
 
 import asyncio
-import atexit
-import subprocess
-import sys
 import threading
+import time
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import httpx
 
-from src.config import PROJECT_ROOT, settings
+from src.config import settings
+from src.local_settings import is_loopback_url
+from src.neuracpu.errors import (
+    INCOMPATIBLE,
+    NOT_CONFIGURED,
+    SERVER_ERROR,
+    START_FAILED,
+    TIMEOUT,
+    UNAVAILABLE,
+    SearchServiceError,
+)
+from src.neuracpu.launcher import LocalLauncher
 
-SERVER_SCRIPT = "search_server.py"  # NeuraCPU のフォルダの直下
-# 資料の読み取り方を変えたら名前を変えて作り直す（同じ資料は前の読み取り結果を使い回すため）
-INDEX_CACHE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "index_v3.npz"
-LOG_FILE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "sidecar.log"
+# 読める /health の API の版（major）。古い NeuraCPU は版を返さないので 1 とみなす
+API_MAJOR = 1
 # 初回は埋め込みモデルの読み込みと資料の索引作りがあるので長めに待つ
 START_TIMEOUT_SEC = 120.0
 SEARCH_TIMEOUT_SEC = 15.0
-# 会話の間にモデルを手放さない。10分で手放すと、次の発話で読み込み直しと全部の読み直しになった
-NEURACPU_KEEP_ALIVE = "30m"
+HEALTH_TIMEOUT_SEC = 1.0
+START_POLL_SEC = 0.5
 
 
 @dataclass
@@ -45,137 +54,188 @@ class SearchResult:
     provider: str = ""
     sources: List[Source] = field(default_factory=list)
     error: str = ""
+    # 失敗の理由の種類（errors.py）。利用者へ何と話すかは Agent が決める
+    error_kind: str = ""
 
 
-MODELFILE = PROJECT_ROOT / "python" / "data" / "neuracpu" / "Modelfile"
+@dataclass
+class ServiceInfo:
+    """/health で分かる検索サーバーの様子"""
+
+    api: int = API_MAJOR
+    chunks: int = 0
+    sources: Tuple[str, ...] = ()
+    web: str = ""
+    features: Tuple[str, ...] = ()
 
 
-def ensure_ollama_model(
-    name: Optional[str] = None, gguf: Optional[Path] = None, run=subprocess.run
-) -> bool:
-    """会話に使うモデルが Ollama になければ、NeuraCPU の GGUF から登録する。
+def api_major(value) -> int:
+    """「1」「1.2」「"2.0"」から major を取り出す。読めなければ ValueError"""
+    return int(str(value).strip().split(".")[0])
 
-    ダウンロードはしない（NeuraCPU のフォルダにある GGUF を Ollama の保存先へ写す）。
-    登録できた、またはすでにあれば True。
-    """
-    name = name or settings.neuracpu_model
+
+def parse_health(status: int, data) -> ServiceInfo:
+    """/health の応答を読む。NeuraCPU でない・版が合わない時は INCOMPATIBLE"""
+    if status != 200 or not isinstance(data, dict):
+        raise SearchServiceError(
+            INCOMPATIBLE, f"NeuraCPU の検索サーバーではないようです（/health が {status}）"
+        )
+    if data.get("ok") is not True:
+        raise SearchServiceError(UNAVAILABLE, "NeuraCPU の検索サーバーがまだ準備中です")
     try:
-        tags = httpx.get(f"{settings.ollama_base_url}/api/tags", timeout=5).json()
-    except (httpx.HTTPError, ValueError):
-        return False
-    names = {m.get("name", "") for m in tags.get("models", [])}
-    if name in names or f"{name}:latest" in names:
-        return True
-    gguf = Path(gguf or Path(settings.neuracpu_root) / settings.neuracpu_gguf)
-    if not gguf.exists():
-        return False
-    MODELFILE.parent.mkdir(parents=True, exist_ok=True)
-    MODELFILE.write_text(f"FROM {gguf.as_posix()}\n", encoding="utf-8")
-    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-    result = run(
-        ["ollama", "create", name, "-f", str(MODELFILE)],
-        capture_output=True,
-        timeout=600,
-        creationflags=flags,
+        api = api_major(data.get("api", API_MAJOR))
+    except ValueError as error:
+        raise SearchServiceError(
+            INCOMPATIBLE, f"NeuraCPU の API の版が読めません: {data.get('api')!r}"
+        ) from error
+    if api != API_MAJOR:
+        raise SearchServiceError(
+            INCOMPATIBLE,
+            f"NeuraCPU の API の版 {api} には対応していません（対応は {API_MAJOR}）",
+        )
+    features = data.get("features", ())
+    return ServiceInfo(
+        api=api,
+        chunks=int(data.get("chunks", 0) or 0),
+        sources=tuple(str(s) for s in data.get("sources", ()) or ()),
+        web=str(data.get("web", "")),
+        features=tuple(str(f) for f in features) if isinstance(features, (list, tuple)) else (),
     )
-    return result.returncode == 0
 
 
-def preload_models() -> None:
-    """判断と知識のモデルを、会話の前にメモリへ読み込んでおく（初回の数秒の待ちを避ける）。
+def parse_search(kind: str, status: int, data) -> SearchResult:
+    """/search の応答を SearchResult にする"""
+    if status == 404 or not isinstance(data, dict):
+        return SearchResult(
+            False,
+            kind,
+            error=f"NeuraCPU の検索の形が合いません（/search が {status}）",
+            error_kind=INCOMPATIBLE,
+        )
+    if not data.get("ok"):
+        error = str(data.get("error", "不明なエラー"))
+        return SearchResult(False, kind, error=error, error_kind=SERVER_ERROR)
+    sources = [
+        Source(
+            title=str(item.get("title", "")),
+            text=str(item.get("text", "")),
+            source=str(item.get("source", "")),
+            locator=str(item.get("locator", "")),
+            url=str(item.get("url", "")),
+        )
+        for item in data.get("results", [])
+        if isinstance(item, dict)
+    ]
+    return SearchResult(True, kind, provider=str(data.get("provider", "")), sources=sources)
 
-    Agent と同じ設定の LLM で、Agent と同じ固定の指示を付けて呼ぶ。読み込みだけの API で呼ぶと、
-    後の会話の呼び出しと設定が食い違い、Ollama が読み込み直すことがあった（2026-11-25 のログで確認）。
-    """
-    from src.agents.neuracpu_agent import warm_up_models
 
-    warm_up_models()
+def _json(response: httpx.Response):
+    try:
+        return response.json()
+    except ValueError:
+        return None
+
+
+class SearchClient:
+    """NeuraCPU の検索サーバーへの HTTP の呼び出しだけを行う"""
+
+    def __init__(self, base_url: str, search_timeout: float = SEARCH_TIMEOUT_SEC):
+        self.base_url = base_url.rstrip("/")
+        self.search_timeout = search_timeout
+
+    def health(self, timeout: float = HEALTH_TIMEOUT_SEC) -> ServiceInfo:
+        try:
+            response = httpx.get(f"{self.base_url}/health", timeout=timeout)
+        except httpx.TimeoutException as error:
+            raise SearchServiceError(UNAVAILABLE, f"/health が返りません: {error}") from error
+        except httpx.HTTPError as error:
+            raise SearchServiceError(
+                UNAVAILABLE, f"NeuraCPU につながりません: {type(error).__name__}: {error}"
+            ) from error
+        return parse_health(response.status_code, _json(response))
+
+    async def search(self, kind: str, query: str, max_chars: int = 700) -> SearchResult:
+        try:
+            async with httpx.AsyncClient(timeout=self.search_timeout) as client:
+                response = await client.post(
+                    f"{self.base_url}/search",
+                    json={"kind": kind, "query": query, "max_chars": max_chars},
+                )
+        except httpx.TimeoutException as error:
+            return SearchResult(
+                False, kind, error=f"{type(error).__name__}: {error}", error_kind=TIMEOUT
+            )
+        except httpx.HTTPError as error:
+            return SearchResult(
+                False, kind, error=f"{type(error).__name__}: {error}", error_kind=UNAVAILABLE
+            )
+        return parse_search(kind, response.status_code, _json(response))
 
 
 class NeuraCPUClient:
-    """検索サーバーを1つだけ動かし、GUI を閉じる時に止める"""
+    """会話の Agent が使う入口。必要なら検索サーバーを起動してから検索する。
 
-    def __init__(self, port: Optional[int] = None, root: Optional[Path] = None, sources=None):
-        self.port = port or settings.neuracpu_port
-        self.root = Path(root or settings.neuracpu_root)
-        self.sources = [Path(s) for s in (sources or settings.neuracpu_sources)]
-        self.base_url = f"http://127.0.0.1:{self.port}"
-        self._process: Optional[subprocess.Popen] = None
+    launcher が None なら起動せず、動いている検索サーバーへ接続するだけにする。
+    config_error があれば（設定が使えない）、検索のたびにその理由で失敗を返す。
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        launcher: Optional[LocalLauncher] = None,
+        config_error: str = "",
+        start_timeout: float = START_TIMEOUT_SEC,
+        poll_interval: float = START_POLL_SEC,
+    ):
+        self.http = SearchClient(base_url)
+        self.launcher = launcher
+        self.config_error = config_error
+        self.start_timeout = start_timeout
+        self.poll_interval = poll_interval
+        self.info: Optional[ServiceInfo] = None
         self._lock = threading.Lock()
-        self._log = None
 
     @property
-    def python(self) -> Path:
-        scripts = "Scripts" if sys.platform == "win32" else "bin"
-        name = "python.exe" if sys.platform == "win32" else "python"
-        return self.root / ".venv" / scripts / name
+    def base_url(self) -> str:
+        return self.http.base_url
 
-    @property
-    def server_script(self) -> Path:
-        return self.root / SERVER_SCRIPT
-
-    def _healthy(self, timeout: float = 1.0) -> bool:
-        try:
-            return httpx.get(f"{self.base_url}/health", timeout=timeout).json().get("ok", False)
-        except (httpx.HTTPError, ValueError):
-            return False
-
-    def _start(self) -> None:
-        if not self.python.exists():
-            raise FileNotFoundError(
-                f"NeuraCPU の Python が見つかりません: {self.python}"
-                "（NEURACPU_ROOT で場所を指定し、NeuraCPU で uv sync を実行してください）"
-            )
-        if not self.server_script.exists():
-            raise FileNotFoundError(
-                f"NeuraCPU の検索サーバーが見つかりません: {self.server_script}"
-                "（NeuraCPU のリポジトリを新しくしてください）"
-            )
-        INDEX_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        command = [
-            str(self.python),
-            "-X",
-            "utf8",
-            str(self.server_script),
-            "--port",
-            str(self.port),
-            "--cache-file",
-            str(INDEX_CACHE),
-        ]
-        for source in self.sources:
-            command += ["--source", str(source)]
-        self._log = open(LOG_FILE, "a", encoding="utf-8")
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        self._process = subprocess.Popen(
-            command,
-            cwd=str(self.root),
-            stdout=self._log,
-            stderr=subprocess.STDOUT,
-            creationflags=flags,
-        )
-        atexit.register(self.close)
-
-    def ensure_started(self) -> None:
-        """動いていなければ起動し、検索できるようになるまで待つ（同期。背景スレッドで呼ぶ）"""
+    def ensure_started(self) -> ServiceInfo:
+        """使える状態にする（同期。背景スレッドで呼ぶ）。使えなければ SearchServiceError"""
+        if self.config_error:
+            raise SearchServiceError(NOT_CONFIGURED, self.config_error)
         with self._lock:
-            if self._healthy():
-                return
-            if self._process is None or self._process.poll() is not None:
-                self._start()
-            deadline = START_TIMEOUT_SEC
-            step = 0.5
-            waited = 0.0
-            while waited < deadline:
-                if self._process.poll() is not None:
-                    raise RuntimeError(f"NeuraCPU の検索サーバーが終了しました（記録: {LOG_FILE}）")
-                if self._healthy():
-                    return
-                threading.Event().wait(step)
-                waited += step
-            raise TimeoutError(f"NeuraCPU の検索サーバーが起動しません（記録: {LOG_FILE}）")
+            try:
+                self.info = self.http.health()
+                return self.info
+            except SearchServiceError as error:
+                if error.kind != UNAVAILABLE or self.launcher is None:
+                    raise
+            if not self.launcher.running():
+                self.launcher.start()
+            return self._wait_until_ready()
+
+    def _wait_until_ready(self) -> ServiceInfo:
+        log = self.launcher.log_file
+        deadline = time.monotonic() + self.start_timeout
+        while time.monotonic() < deadline:
+            if self.launcher.exited():
+                raise SearchServiceError(
+                    START_FAILED, f"NeuraCPU の検索サーバーが終了しました（記録: {log}）"
+                )
+            try:
+                self.info = self.http.health()
+                return self.info
+            except SearchServiceError as error:
+                if error.kind != UNAVAILABLE:
+                    raise
+            threading.Event().wait(self.poll_interval)
+        raise SearchServiceError(
+            START_FAILED, f"NeuraCPU の検索サーバーが時間内に準備できません（記録: {log}）"
+        )
 
     def warm_up(self) -> None:
-        """会話の前に背景で起動しておく。失敗しても最初の検索の時にやり直す"""
+        """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す"""
+        from src.neuracpu.ollama_model import ensure_ollama_model, preload_models
 
         def run():
             try:
@@ -190,39 +250,36 @@ class NeuraCPUClient:
     async def search(self, kind: str, query: str, max_chars: int = 700) -> SearchResult:
         try:
             await asyncio.to_thread(self.ensure_started)
-            async with httpx.AsyncClient(timeout=SEARCH_TIMEOUT_SEC) as client:
-                response = await client.post(
-                    f"{self.base_url}/search",
-                    json={"kind": kind, "query": query, "max_chars": max_chars},
-                )
-            data = response.json()
-        except (httpx.HTTPError, ValueError, OSError, RuntimeError) as error:
-            return SearchResult(False, kind, error=f"{type(error).__name__}: {error}")
-        if not data.get("ok"):
-            return SearchResult(False, kind, error=str(data.get("error", "不明なエラー")))
-        sources = [
-            Source(
-                title=str(item.get("title", "")),
-                text=str(item.get("text", "")),
-                source=str(item.get("source", "")),
-                locator=str(item.get("locator", "")),
-                url=str(item.get("url", "")),
+        except SearchServiceError as error:
+            return SearchResult(False, kind, error=str(error), error_kind=error.kind)
+        except OSError as error:
+            return SearchResult(
+                False, kind, error=f"{type(error).__name__}: {error}", error_kind=START_FAILED
             )
-            for item in data.get("results", [])
-        ]
-        return SearchResult(True, kind, provider=str(data.get("provider", "")), sources=sources)
+        return await self.http.search(kind, query, max_chars)
 
     def close(self) -> None:
-        if self._process is not None and self._process.poll() is None:
-            self._process.terminate()
-            try:
-                self._process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self._process.kill()
-        self._process = None
-        if self._log is not None:
-            self._log.close()
-            self._log = None
+        if self.launcher is not None:
+            self.launcher.close()
+
+
+def loopback_url_error(url: str) -> str:
+    """NEURACPU_URL がこの PC の中（127.0.0.1 など）を指していなければ理由を返す"""
+    if is_loopback_url(url):
+        return ""
+    return (
+        f"NEURACPU_URL はこの PC の中（http://127.0.0.1:ポート）だけにしてください: {url}"
+        "（手元の資料の内容を外へ送らないため）"
+    )
+
+
+def client_from_settings(config=settings) -> NeuraCPUClient:
+    """NEURACPU_URL があれば接続だけ、なければ NEURACPU_ROOT の NeuraCPU を必要な時に起動する"""
+    url = config.neuracpu_url.strip()
+    if url:
+        return NeuraCPUClient(url, launcher=None, config_error=loopback_url_error(url))
+    launcher = LocalLauncher(config.neuracpu_root, config.neuracpu_port, config.neuracpu_sources)
+    return NeuraCPUClient(f"http://127.0.0.1:{config.neuracpu_port}", launcher=launcher)
 
 
 _shared: Optional[NeuraCPUClient] = None
@@ -231,5 +288,5 @@ _shared: Optional[NeuraCPUClient] = None
 def shared_client() -> NeuraCPUClient:
     global _shared
     if _shared is None:
-        _shared = NeuraCPUClient()
+        _shared = client_from_settings()
     return _shared

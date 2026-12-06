@@ -7,6 +7,7 @@
 > - アプリと会話 Agent の仕様 → [APPLICATION_SPECIFICATION.md](APPLICATION_SPECIFICATION.md)
 > - 全体構成の方針 → [agentic_ai_architecture_policy.md](agentic_ai_architecture_policy.md)
 > - 未修正の課題一覧 → [REVIEW_FINDINGS.md](REVIEW_FINDINGS.md)
+> - NeuraCPUとの責務・API・モデル資産の整理計画 → [NEURACPU_INTEGRATION_PLAN.md](NEURACPU_INTEGRATION_PLAN.md)
 
 ---
 
