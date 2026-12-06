@@ -40,7 +40,9 @@ from src.agents.local_agent import (
 )
 from src.config import settings
 from src.llm_factory import LLMFactory
-from src.neuracpu.client import NEURACPU_KEEP_ALIVE, SearchResult, Source, shared_client
+from src.neuracpu import errors as search_errors
+from src.neuracpu.client import SearchResult, Source, shared_client
+from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
 from src.vision.local_vlm import is_look_question
 
 NEURACPU_ACTIONS = ACTIONS + ("search_local", "search_web")
@@ -129,6 +131,14 @@ MEMORY_MISS = ("見つかりません", "分かりません", "わかりませ�
 CITATION = re.compile(r"\s*[\[［]\d+[\]］]")
 NOT_FOUND = "調べましたが、答えは見つかりませんでした。"
 SEARCH_FAILED = "調べられませんでした。"
+# 検索が使えなかった理由ごとの、読み上げる短い言葉。詳しい理由は画面にだけ出す
+SEARCH_FAILED_SPEECH = {
+    search_errors.NOT_CONFIGURED: "検索の設定がないので、調べられませんでした。",
+    search_errors.START_FAILED: "検索の準備ができず、調べられませんでした。",
+    search_errors.UNAVAILABLE: "検索につながらず、調べられませんでした。",
+    search_errors.TIMEOUT: "検索に時間がかかりすぎたので、調べられませんでした。",
+    search_errors.INCOMPATIBLE: "検索の仕組みの版が合わず、調べられませんでした。",
+}
 NO_SURE_ANSWER = "資料の中に、確かな答えは見つかりませんでした。"
 
 
@@ -443,6 +453,11 @@ def best_sentence(question: str, evidence: str) -> str:
         if score > best_score:
             best, best_score = sentence, score
     return best
+
+
+def search_failed_speech(result: SearchResult) -> str:
+    """検索の失敗を、読み上げる短い言葉にする（理由が分からなければ「調べられませんでした。」）"""
+    return SEARCH_FAILED_SPEECH.get(result.error_kind, SEARCH_FAILED)
 
 
 def format_evidence(result: SearchResult) -> str:
@@ -784,7 +799,8 @@ class NeuraCPUAgent(LocalAgent):
         if kind == "local":
             # 手元の資料についての質問に、モデルの想像で答えない
             if not result.ok:
-                return Reply(f"{SEARCH_FAILED}（詳細: {result.error}）", SEARCH_FAILED)
+                speech = search_failed_speech(result)
+                return Reply(f"{speech}（詳細: {result.error}）", speech)
             return NOT_FOUND
         # Web が使えない・見つからない時は、モデルの知識で答え、そのことを画面に出す
         answer = await self._chat(question)
