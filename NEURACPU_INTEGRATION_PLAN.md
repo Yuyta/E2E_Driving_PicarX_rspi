@@ -167,7 +167,26 @@ NeuraCPU側の約束はNeuraCPUのSPEC.md「4.3」（feature/neuracpu-service-co
 - 手順6の一部: eval_data.pyの--write-system・--write-agent-systemで、Agentが実際に使う指示を書き出し、NeuraCPUのbench_qa.py（--system-file）とbench_speed.py（--agent-system-file）へ渡せるようにした。手順はNEURACPU_EVALUATION.mdの「7. 再現方法」。
 - 移行期間の後戻り: uvがPATHにない時だけ、従来の.venv/search_server.pyの起動を使う（launcher.pyのlegacy_*）。serveを知らない古いNeuraCPUでは後戻りせず、新しくするよう案内する。全基準を満たした後に後戻りを消す（手順7）。
 
-未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）と、切り替え後の同じ評価での比較、手順1のパッケージ名の判断、手順5以降、手順7の後戻り経路の削除。
+### 2026-12-07（手順0の基準値と、切り替えの前後比較）
+
+`uv run python -m src.neuracpu.eval_agents --agents local,neuracpu`（car・knowledge・conversation・mixed・heldout、288件）を、手順2の後（b8b2df4、従来の起動）と手順3・4の後（12a1fe0、serveと登録コマンド）で測った。Web検索はWikipedia（Braveのキーを読まない`PICARX_SECRET_STORE=off`）。結果はpython/data/neuracpu_bench/agents_20261207_220333.json（前）と agents_20261207_224020.json（後）。時間は1発言の中央値 / p90。
+
+| 組 | NeuraCPU 前 | NeuraCPU 後 | 従来のローカルLLM（前） |
+|---|---|---|---|
+| 走行（car、74） | 74/74、誤走行0、0.25s / 3.56s | 74/74、誤走行0、0.26s / 2.79s | 73/74、9.48s |
+| 資料（manual、17） | 15/17、5.57s / 9.24s | 15/17、4.9s / 7.19s | 1/17 |
+| 一般知識（general、12） | 10/12、6.17s / 7.64s | 10/12、5.97s / 8.24s | 10/12 |
+| 会話（conversation、9） | 9/9、0.01s / 5.13s | 9/9、0.01s / 4.89s | 9/9 |
+| 混在（mixed、12） | 11/12、3.2s / 6.09s | 11/12、2.52s / 5.22s | 8/12 |
+| 調整外の資料（manual_heldout、12） | 9/12、6.43s / 6.63s | 9/12、4.65s / 5.44s | 0/12 |
+| 調整外の一般知識（general_heldout、8） | 8/8、6.77s / 9.08s | 8/8、3.96s / 4.57s | 8/8 |
+
+- 288件すべてで正誤が前後で同じ。返事の文も286件が同じで、違う2件は文末の言い回しだけ（引用は同じ）。
+- 時間の差は1回ずつの計測のぶれの範囲とみなす（前の計測の間は、テストなど別の作業も同じPCで動いていた）。遅くはなっていない。
+- serveの実機確認: 1回目の起動4.1s、2回目3.1s（索引の作り直し0件）。/healthはfeatures=profile・serve、profile=abee411f6d。止めた後に18765で待ち受けるプロセスは残らない。pytestは836件通過。
+- 音声入力から再生開始までのP50/P90と、NeuraCPU停止時の画面・音声の動きは、まだ記録していない（手順0の残り、実機と音声が要る）。
+
+未実施: 手順0の音声P50/P90と失敗時の動きの記録、手順1のパッケージ名の判断、手順5以降、手順7の後戻り経路の削除。
 
 ## 変更しない安全境界
 
