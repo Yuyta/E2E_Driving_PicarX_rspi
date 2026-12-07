@@ -27,13 +27,8 @@ class ModelPreset(str, Enum):
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # NeuraCPU は別のリポジトリ。既定は PiCarX の隣のフォルダ（例: Dev/PiCarX と Dev/NeuraCPU）
 NEURACPU_DEFAULT_ROOT = PROJECT_ROOT.parent / "NeuraCPU"
-# 会話で調べる手元の資料。操作マニュアルと、利用者が資料を置くフォルダ（Git には入らない）
-NEURACPU_DEFAULT_SOURCES = (
-    # 自己紹介と会話の画面の説明（「あなたは誰？」「緊急停止ボタンはどこ？」）
-    PROJECT_ROOT / "python" / "src" / "neuracpu" / "knowledge",
-    PROJECT_ROOT / "python" / "src" / "gui" / "web" / "static" / "manual.html",
-    PROJECT_ROOT / "python" / "data" / "knowledge",
-)
+# 会話で調べる資料と検索の設定（チャンク・しきい値）。PiCar-X が持ち、NeuraCPU の起動時に渡す
+NEURACPU_DEFAULT_PROFILE = PROJECT_ROOT / "python" / "configs" / "knowledge_search.toml"
 
 
 def _paths_from_env(name: str, default) -> tuple:
@@ -79,9 +74,11 @@ class Settings(BaseModel):
     # すでに動いている NeuraCPU の検索サーバーの URL（例: http://127.0.0.1:18765）。
     # 空なら NEURACPU_ROOT の NeuraCPU を必要な時に起動する。この PC の中（127.0.0.1）だけを使える
     neuracpu_url: str = Field(default_factory=lambda: os.getenv("NEURACPU_URL", ""))
-    neuracpu_sources: tuple = Field(
-        default_factory=lambda: _paths_from_env("NEURACPU_SOURCES", NEURACPU_DEFAULT_SOURCES)
+    neuracpu_profile: Path = Field(
+        default_factory=lambda: Path(os.getenv("NEURACPU_PROFILE", str(NEURACPU_DEFAULT_PROFILE)))
     )
+    # 調べる資料を置き換える時だけ使う（; 区切り）。空ならプロファイルの sources
+    neuracpu_sources: tuple = Field(default_factory=lambda: _paths_from_env("NEURACPU_SOURCES", ()))
 
     # Raspberry Pi (Rust APIサーバー) 接続設定
     robot_base_url: str = Field(

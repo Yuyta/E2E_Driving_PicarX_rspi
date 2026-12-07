@@ -1,8 +1,9 @@
 """NeuraCPU の検索サーバーを、この PC で必要な時に起動する（移行期間の起動方法）。
 
 今の起動の約束は「NeuraCPU の .venv の Python で <NeuraCPU>/search_server.py を起動し、
---port・--cache-file・--source を渡す」。NeuraCPU が起動コマンドを用意したら、ここだけを
-そのコマンドを呼ぶ形に替える（NEURACPU_INTEGRATION_PLAN.md の手順3）。
+--port・--cache-file・--source・--profile を渡す」。--profile には PiCar-X の検索プロファイル
+（configs/knowledge_search.toml）の [search] を書き出して渡す（同じ計画の手順2）。
+NeuraCPU が起動コマンドを用意したら、ここだけをそのコマンドを呼ぶ形に替える（手順3）。
 HTTP の呼び出し（client.py）と会話の Agent は、このファイルの中身を知らない。
 """
 
@@ -14,24 +15,44 @@ from typing import IO, Iterable, Optional
 
 from src.config import PROJECT_ROOT
 from src.neuracpu.errors import NOT_CONFIGURED, START_FAILED, SearchServiceError
+from src.neuracpu.search_profile import (
+    DEFAULT_PROFILE,
+    ProfileError,
+    SearchProfile,
+    load_profile,
+    write_server_profile,
+)
 
 SERVER_SCRIPT = "search_server.py"  # NeuraCPU のフォルダの直下
 DATA_DIR = PROJECT_ROOT / "python" / "data" / "neuracpu"
-# 資料の読み取り方を変えたら名前を変えて作り直す（同じ資料は前の読み取り結果を使い回すため）。
-# v3 は NeuraCPU の rag_engine.py の INDEX_VERSION に合わせている。名前の決め方は NeuraCPU へ移す予定
-INDEX_CACHE = DATA_DIR / "index_v3.npz"
+# 索引の保存先の元の名前。--profile を渡すと、NeuraCPU が検索設定の ID を足した名前
+# （index.<ID>.npz）で保存する。索引の版は NeuraCPU がファイルの中で確かめ、違えば作り直すので、
+# PiCar-X は NeuraCPU の索引の版（INDEX_VERSION）に合わせた名前を持たない
+INDEX_CACHE = DATA_DIR / "index.npz"
 LOG_FILE = DATA_DIR / "sidecar.log"
+# プロファイルの [search] を書き出した、NeuraCPU へ渡すファイル（起動のたびに書き直す）
+SERVER_PROFILE = DATA_DIR / "search_profile.toml"
 
 
 class LocalLauncher:
     """NeuraCPU の検索サーバーを1つだけ動かし、アプリを閉じる時に止める"""
 
-    def __init__(self, root: Path, port: int, sources: Iterable[Path]):
+    def __init__(
+        self,
+        root: Path,
+        port: int,
+        profile: Path = DEFAULT_PROFILE,
+        sources: Iterable[Path] = (),
+    ):
         self.root = Path(root)
         self.port = port
-        self.sources = [Path(s) for s in sources]
+        self.profile_path = Path(profile)
+        # 空でなければ、プロファイルの sources の代わりに使う（NEURACPU_SOURCES）
+        self.source_override = [Path(s) for s in sources]
         self._process: Optional[subprocess.Popen] = None
         self._log: Optional[IO[str]] = None
+        # 今回の起動で記録に書かれた所の始まり（すぐ終わった時に理由を探す）
+        self._log_start = 0
         self._atexit = False
 
     @property
@@ -48,7 +69,18 @@ class LocalLauncher:
     def server_script(self) -> Path:
         return self.root / SERVER_SCRIPT
 
-    def command(self) -> list:
+    def load_profile(self) -> SearchProfile:
+        try:
+            return load_profile(self.profile_path)
+        except ProfileError as error:
+            raise SearchServiceError(
+                NOT_CONFIGURED, f"{error}（NEURACPU_PROFILE で場所を指定できます）"
+            ) from error
+
+    def sources(self, profile: SearchProfile) -> list:
+        return self.source_override or list(profile.sources)
+
+    def command(self, profile: SearchProfile) -> list:
         command = [
             str(self.python),
             "-X",
@@ -58,8 +90,10 @@ class LocalLauncher:
             str(self.port),
             "--cache-file",
             str(INDEX_CACHE),
+            "--profile",
+            str(SERVER_PROFILE),
         ]
-        for source in self.sources:
+        for source in self.sources(profile):
             command += ["--source", str(source)]
         return command
 
@@ -89,13 +123,16 @@ class LocalLauncher:
                 f"NeuraCPU の検索サーバーが見つかりません: {self.server_script}"
                 "（NeuraCPU のリポジトリを新しくしてください）",
             )
+        profile = self.load_profile()
         self.close()
         DATA_DIR.mkdir(parents=True, exist_ok=True)
+        write_server_profile(profile, SERVER_PROFILE)
         self._log = open(LOG_FILE, "a", encoding="utf-8")
+        self._log_start = self._log.seek(0, 2)
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         try:
             self._process = popen(
-                self.command(),
+                self.command(profile),
                 cwd=str(self.root),
                 stdout=self._log,
                 stderr=subprocess.STDOUT,
@@ -109,6 +146,27 @@ class LocalLauncher:
         if not self._atexit:
             atexit.register(self.close)
             self._atexit = True
+
+    def exit_reason(self) -> str:
+        """起動してすぐ終わった時の、分かる範囲の理由（今回の起動で書かれた記録から探す）"""
+        if self._log is not None:
+            self._log.flush()
+        try:
+            with open(LOG_FILE, encoding="utf-8", errors="replace") as log:
+                log.seek(self._log_start)
+                text = log.read()
+        except OSError:
+            return ""
+        if "unrecognized arguments" in text and "--profile" in text:
+            return (
+                "NeuraCPU が古く、検索の設定（--profile）を受け付けません。"
+                "NeuraCPU のリポジトリを新しくしてください"
+            )
+        for line in reversed(text.splitlines()):
+            if "検索プロファイルを読み込めません" in line:
+                reason = line.split("error:", 1)[-1].strip()
+                return f"{reason}（{self.profile_path} の [search] を直してください）"
+        return ""
 
     def close(self) -> None:
         if self.running():

@@ -145,7 +145,18 @@ NeuraCPU側の既定値変更より先に、PiCar-Xが自分の検索設定を�
 - 手順3の一部: /healthのapi（major）を読む。今のNeuraCPUは版を返さないので1とみなす。版の異なるサーバーや、同じポートの別のプログラムは置き換えずに版不一致として返す。
 - 手順0の一部: 今の/health・/searchの応答の形と起動の引数を、python/tests/test_neuracpu_client.pyの契約テストとして固定した。
 
-未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）、手順1のパッケージ名の判断、手順2（NeuraCPUの`--profile`待ち）、手順3の起動コマンドへの切り替えと手順4（NeuraCPUの起動コマンド・登録コマンド待ち）、手順5以降。
+### 2026-12-07（手順2: NeuraCPUの`--profile`対応の後）
+
+- 手順2: PiCar-Xの検索プロファイルをpython/configs/knowledge_search.tomlに置いた。調べる資料（sources、PiCarXのフォルダからの相対パス）と、NeuraCPUへ渡す[search]（chunk_chars=250、chunk_overlap=60、min_dense=0.5、min_sparse=11.0、strong_dense=0.62、table_cells=false）をまとめた。値は現行のNeuraCPUの定数と同じ。
+- NeuraCPUのプロファイルは知らない項目を断るので、launcher.pyが起動のたびに[search]だけをdata/neuracpu/search_profile.tomlへ書き出し、`--profile`で渡す。起動経路は.venv/search_server.pyのまま。
+- 資料の置き換え（NEURACPU_SOURCES）は残し、プロファイルの場所はNEURACPU_PROFILEで変えられる。プロファイルが読めない時は「設定なし」として返す。
+- 確認: 旧経路（`--profile`なし）と新経路を同時に動かし、PICARX_QA・PICARX_QA_HELDOUT・GENERAL_QA・GENERAL_QA_HELDOUTの49問をmax_chars 250と700で検索した。98件すべてで/searchの結果が同じ（資料に答えありが54件、答えなしの判定も一致）。索引は122チャンクで同じ。
+- 索引ファイルの元の名前をindex_v3.npzからindex.npzにした（手順4の一部）。`--profile`を渡すとNeuraCPUがindex.<設定のID>.npzへ分けて保存し、索引の版もファイルの中で確かめるので、PiCar-XはNeuraCPUのINDEX_VERSIONに合わせた名前を持たない。切り替え後の最初の起動だけ索引を作り直す（実測44秒、2回目からは作り直しなしで約5秒）。古いindex_v3.npzなどは使われなくなる（data/は手で消してよい）。
+- `--profile`に対応していないNeuraCPU（3b059eb より前）では検索サーバーが起動しない。その時は記録から理由を読み、「NeuraCPUが古く、検索の設定（--profile）を受け付けません。NeuraCPUのリポジトリを新しくしてください」と返す。NeuraCPUがプロファイルの値を断った時は、その理由と直すファイル（knowledge_search.toml）を返す。
+- /healthのprofile（NeuraCPUが実際に使っている設定のID、NeuraCPUの/health api 1.1）を読み、ServiceInfo.profileに残す。古いNeuraCPUは返さないので空。
+- 残り: Agentの会話評価（Ollamaを使う）での基準値との比較は未実施。検索結果が同じなのでAgentへの入力は変わらない。確認が済んだことをNeuraCPU側へ伝え、NeuraCPUが自分の既定値を決め直す（NeuraCPU計画の手順1の3段目）。
+
+未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）、手順1のパッケージ名の判断、手順3の起動コマンドへの切り替えと手順4（NeuraCPUの起動コマンド・登録コマンド待ち）、手順5以降。
 
 ## 変更しない安全境界
 

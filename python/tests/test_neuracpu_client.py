@@ -7,13 +7,14 @@ NeuraCPU 側の形を変える時は、ここも合わせて直す。
 import json
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from src.neuracpu import errors
+from src.neuracpu import errors, search_profile
 from src.neuracpu import launcher as launcher_module
 from src.neuracpu.client import (
     API_MAJOR,
@@ -23,6 +24,7 @@ from src.neuracpu.client import (
 )
 from src.neuracpu.errors import SearchServiceError
 from src.neuracpu.launcher import INDEX_CACHE, LocalLauncher
+from src.neuracpu.search_profile import DEFAULT_PROFILE
 
 BASE = "http://127.0.0.1:18765"
 # 今の NeuraCPU が返す /health（API の版はまだ返さない）
@@ -55,10 +57,11 @@ SEARCH_NOW = {
 class FakeLauncher:
     """起動の代わり。start() の後は health の応答を ok にする"""
 
-    def __init__(self, mock=None, comes_up=True, dies=False):
+    def __init__(self, mock=None, comes_up=True, dies=False, reason=""):
         self.mock = mock
         self.comes_up = comes_up
         self.dies = dies
+        self.reason = reason
         self.started = 0
         self.closed = 0
         self.log_file = Path("sidecar.log")
@@ -73,6 +76,9 @@ class FakeLauncher:
         self.started += 1
         if self.comes_up and self.mock is not None:
             self.mock.get("/health").respond(json=HEALTH_NOW)
+
+    def exit_reason(self):
+        return self.reason
 
     def close(self):
         self.closed += 1
@@ -120,6 +126,14 @@ def test_health_from_another_program_on_the_port_is_incompatible(respx_mock, res
     with pytest.raises(SearchServiceError) as error:
         SearchClient(BASE).health()
     assert error.value.kind == errors.INCOMPATIBLE
+
+
+@pytest.mark.respx(base_url=BASE)
+def test_health_reads_the_profile_in_use_from_api_1_1(respx_mock):
+    health = {**HEALTH_NOW, "api": "1.1", "features": ["profile"], "profile": "a1b2c3d4e5"}
+    respx_mock.get("/health").respond(json=health)
+    info = SearchClient(BASE).health()
+    assert info.profile == "a1b2c3d4e5" and "profile" in info.features
 
 
 @pytest.mark.respx(base_url=BASE)
@@ -230,6 +244,15 @@ async def test_server_that_exits_while_starting_is_a_start_failure(respx_mock):
 
 
 @pytest.mark.respx(base_url=BASE)
+async def test_why_the_server_exited_is_shown(respx_mock):
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock, comes_up=False, dies=True, reason="NeuraCPU が古く")
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01)
+    result = await client.search("local", "x")
+    assert result.error_kind == errors.START_FAILED and "NeuraCPU が古く" in result.error
+
+
+@pytest.mark.respx(base_url=BASE)
 async def test_server_that_never_gets_ready_is_a_start_failure(respx_mock):
     down(respx_mock)
     launcher = FakeLauncher(respx_mock, comes_up=False)
@@ -245,7 +268,11 @@ async def test_config_error_is_reported_without_network():
 
 def settings_like(url="", root=Path("C:/nowhere/NeuraCPU"), port=18765, sources=()):
     return SimpleNamespace(
-        neuracpu_url=url, neuracpu_root=root, neuracpu_port=port, neuracpu_sources=sources
+        neuracpu_url=url,
+        neuracpu_root=root,
+        neuracpu_port=port,
+        neuracpu_profile=DEFAULT_PROFILE,
+        neuracpu_sources=sources,
     )
 
 
@@ -253,6 +280,8 @@ def test_settings_without_url_start_neuracpu_from_its_folder():
     client = client_from_settings(settings_like(port=19999, sources=(Path("manual.html"),)))
     assert client.base_url == "http://127.0.0.1:19999"
     assert isinstance(client.launcher, LocalLauncher) and client.launcher.port == 19999
+    assert client.launcher.profile_path == DEFAULT_PROFILE
+    assert client.launcher.source_override == [Path("manual.html")]
     assert not client.config_error
 
 
@@ -277,6 +306,9 @@ def log_in_tmp(tmp_path, monkeypatch):
     """起動のテストで、リポジトリの data/ に記録を書かない"""
     monkeypatch.setattr(launcher_module, "DATA_DIR", tmp_path / "data")
     monkeypatch.setattr(launcher_module, "LOG_FILE", tmp_path / "data" / "sidecar.log")
+    monkeypatch.setattr(
+        launcher_module, "SERVER_PROFILE", tmp_path / "data" / "search_profile.toml"
+    )
 
 
 def fake_neuracpu(tmp_path) -> Path:
@@ -289,9 +321,19 @@ def fake_neuracpu(tmp_path) -> Path:
     return root
 
 
-def test_launcher_passes_port_cache_and_sources(tmp_path):
-    root = fake_neuracpu(tmp_path)
-    launcher = LocalLauncher(root, 18800, [tmp_path / "a.md", tmp_path / "docs"])
+def write_profile(tmp_path, text=None) -> Path:
+    path = tmp_path / "knowledge_search.toml"
+    path.write_text(
+        text
+        if text is not None
+        else 'sources = ["a.md", "docs"]\n[search]\nchunk_chars = 250\nmin_sparse = 11.0\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+def run_launcher(launcher):
+    """起動して、渡したコマンドと引数を返す（プロセスは作らない）"""
     calls = []
 
     class Process:
@@ -309,14 +351,25 @@ def test_launcher_passes_port_cache_and_sources(tmp_path):
         return Process()
 
     launcher.start(popen=popen)
+    return calls
+
+
+def sources_in(command) -> list:
+    return [command[i + 1] for i, a in enumerate(command) if a == "--source"]
+
+
+def test_launcher_passes_port_cache_and_sources(tmp_path):
+    root = fake_neuracpu(tmp_path)
+    launcher = LocalLauncher(
+        root, 18800, write_profile(tmp_path), sources=[tmp_path / "a.md", tmp_path / "docs"]
+    )
+    calls = run_launcher(launcher)
     command, kwargs = calls[0]
     assert command[0] == str(launcher.python) and command[3] == str(root / "search_server.py")
     assert command[command.index("--port") + 1] == "18800"
     assert command[command.index("--cache-file") + 1] == str(INDEX_CACHE)
-    assert [command[i + 1] for i, a in enumerate(command) if a == "--source"] == [
-        str(tmp_path / "a.md"),
-        str(tmp_path / "docs"),
-    ]
+    assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
+    assert sources_in(command) == [str(tmp_path / "a.md"), str(tmp_path / "docs")]
     assert kwargs["cwd"] == str(root) and kwargs["stderr"] == subprocess.STDOUT
     assert launcher.running()
     launcher.close()
@@ -325,14 +378,14 @@ def test_launcher_passes_port_cache_and_sources(tmp_path):
 
 def test_launcher_without_the_folder_is_not_configured(tmp_path):
     with pytest.raises(SearchServiceError) as error:
-        LocalLauncher(tmp_path / "missing", 18765, []).start()
+        LocalLauncher(tmp_path / "missing", 18765).start()
     assert error.value.kind == errors.NOT_CONFIGURED
 
 
 def test_launcher_without_the_venv_is_a_start_failure(tmp_path):
     (tmp_path / "NeuraCPU").mkdir()
     with pytest.raises(SearchServiceError) as error:
-        LocalLauncher(tmp_path / "NeuraCPU", 18765, []).start()
+        LocalLauncher(tmp_path / "NeuraCPU", 18765).start()
     assert error.value.kind == errors.START_FAILED and "uv sync" in str(error.value)
 
 
@@ -342,7 +395,127 @@ def test_launcher_that_cannot_spawn_is_a_start_failure(tmp_path):
     def popen(*_, **__):
         raise PermissionError("denied")
 
-    launcher = LocalLauncher(root, 18765, [])
+    launcher = LocalLauncher(root, 18765)
     with pytest.raises(SearchServiceError) as error:
         launcher.start(popen=popen)
     assert error.value.kind == errors.START_FAILED and not launcher.running()
+
+
+def test_launcher_hands_the_search_settings_to_neuracpu(tmp_path):
+    """プロファイルの [search] だけを、型を保って NeuraCPU の --profile へ書き出す"""
+    root = fake_neuracpu(tmp_path)
+    profile = write_profile(
+        tmp_path,
+        'sources = ["docs"]\n[search]\nchunk_chars = 250\nmin_sparse = 11.0\ntable_cells = false\n',
+    )
+    command, _ = run_launcher(LocalLauncher(root, 18765, profile))[0]
+    written = Path(command[command.index("--profile") + 1])
+    assert tomllib.loads(written.read_text(encoding="utf-8")) == {
+        "chunk_chars": 250,
+        "min_sparse": 11.0,
+        "table_cells": False,
+    }
+    assert isinstance(tomllib.loads(written.read_text(encoding="utf-8"))["min_sparse"], float)
+
+
+def test_launcher_uses_the_profile_sources_from_the_picarx_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(search_profile, "PROJECT_ROOT", tmp_path)
+    root = fake_neuracpu(tmp_path)
+    profile = write_profile(tmp_path)
+    command, _ = run_launcher(LocalLauncher(root, 18765, profile))[0]
+    # 相対パスは PiCarX のフォルダ（load_profile の base の既定）から解決する
+    assert sources_in(command) == [
+        str(search_profile.PROJECT_ROOT / "a.md"),
+        str(search_profile.PROJECT_ROOT / "docs"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sources = [",  # TOML として読めない
+        'sources = "docs"\n',  # 並びでない
+        'paths = ["docs"]\n',  # 知らない項目
+        "[search]\nthresholds = [0.5, 0.6]\n",  # 文字・数・真偽でない
+        "[search]\nmin_dense = nan\n",
+    ],
+)
+def test_launcher_with_a_broken_profile_is_not_configured(tmp_path, text):
+    root = fake_neuracpu(tmp_path)
+    launcher = LocalLauncher(root, 18765, write_profile(tmp_path, text))
+    with pytest.raises(SearchServiceError) as error:
+        run_launcher(launcher)
+    assert error.value.kind == errors.NOT_CONFIGURED and "NEURACPU_PROFILE" in str(error.value)
+    assert not launcher.running()
+
+
+def test_launcher_without_the_profile_is_not_configured(tmp_path):
+    root = fake_neuracpu(tmp_path)
+    with pytest.raises(SearchServiceError) as error:
+        run_launcher(LocalLauncher(root, 18765, tmp_path / "missing.toml"))
+    assert error.value.kind == errors.NOT_CONFIGURED
+
+
+def test_picarx_profile_keeps_the_measured_search_settings():
+    """PiCar-X の資料で決めた値を、NeuraCPU の既定値に頼らず明示している（計画の手順2）"""
+    profile = search_profile.load_profile(DEFAULT_PROFILE)
+    assert profile.search == {
+        "chunk_chars": 250,
+        "chunk_overlap": 60,
+        "min_dense": 0.5,
+        "min_sparse": 11.0,
+        "strong_dense": 0.62,
+        "table_cells": False,
+    }
+    root = search_profile.PROJECT_ROOT
+    assert profile.sources == (
+        root / "python" / "src" / "neuracpu" / "knowledge",
+        root / "python" / "src" / "gui" / "web" / "static" / "manual.html",
+        root / "python" / "data" / "knowledge",
+    )
+
+
+def started_launcher(tmp_path, log_before=""):
+    """起動した後の LocalLauncher（プロセスは作らない）。log_before は前の起動の記録"""
+    root = fake_neuracpu(tmp_path)
+    launcher_module.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    launcher_module.LOG_FILE.write_text(log_before, encoding="utf-8")
+    launcher = LocalLauncher(root, 18765, write_profile(tmp_path))
+    run_launcher(launcher)
+    return launcher
+
+
+def write_log(text):
+    with open(launcher_module.LOG_FILE, "a", encoding="utf-8") as log:
+        log.write(text)
+
+
+def test_old_neuracpu_without_profile_support_is_explained(tmp_path):
+    launcher = started_launcher(tmp_path)
+    write_log(
+        "usage: search_server.py [-h] [--source SOURCE]\n"
+        "search_server.py: error: unrecognized arguments: --profile C:/x/search_profile.toml\n"
+    )
+    assert "NeuraCPU のリポジトリを新しく" in launcher.exit_reason()
+
+
+def test_profile_refused_by_neuracpu_points_at_picarx_profile(tmp_path):
+    launcher = started_launcher(tmp_path)
+    write_log(
+        "search_server.py: error: 検索プロファイルを読み込めません: "
+        "min_dense は0〜1で指定してください\n"
+    )
+    reason = launcher.exit_reason()
+    assert "min_dense は0〜1" in reason and str(launcher.profile_path) in reason
+
+
+def test_exit_reason_ignores_earlier_runs(tmp_path):
+    old = "search_server.py: error: unrecognized arguments: --profile x\n"
+    launcher = started_launcher(tmp_path, log_before=old)
+    write_log("Traceback (most recent call last):\nMemoryError\n")
+    assert launcher.exit_reason() == ""
+
+
+def test_index_file_name_does_not_follow_neuracpu_index_version():
+    # 索引の版と設定ごとの名前は NeuraCPU が決める（index.<設定の ID>.npz）
+    assert INDEX_CACHE.name == "index.npz"

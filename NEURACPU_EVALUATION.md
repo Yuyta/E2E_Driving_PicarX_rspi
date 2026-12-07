@@ -238,9 +238,9 @@ NeuraCPU 検索サーバー（NeuraCPU の search_server.py、NeuraCPU の仮想
 ```
 
 - モデル: 判断と資料の答えは `neuracpu-qwen2.5-3b`（NeuraCPU の GGUF。最初に使う時に Ollama へ自動で登録し、ダウンロードはしない）、一般知識は `qwen3.5:4b-text`（従来のローカル LLM）。GUI でこのモデルを選ぶと、2つのモデルの読み込みと検索サーバーの起動を背景で始める。2つのモデルを同時にメモリに置く（約 2.3GB + 2.9GB）。
-- 検索する資料: 既定は操作マニュアルと `python/data/knowledge/`（Git に入らない。PDF・Word・Excel・PowerPoint・Markdown などを置ける）。`NEURACPU_SOURCES` に `;` 区切りで指定すると置き換えられる。資料を増やしたら、「資料に答えがあるか」の目安（NeuraCPU の `search_server.py` の `MIN_DENSE` など）を測り直す。
+- 検索する資料: 既定は操作マニュアルと `python/data/knowledge/`（Git に入らない。PDF・Word・Excel・PowerPoint・Markdown などを置ける）。資料の場所とチャンク・「資料に答えがあるか」の目安（`min_dense` など）は PiCar-X の検索プロファイル `python/configs/knowledge_search.toml` に書き、NeuraCPU の起動時に `--profile` で渡す。`NEURACPU_SOURCES` に `;` 区切りで指定すると資料だけ置き換えられる。資料を増やしたら、プロファイルの目安を測り直す。
 - 外へ送るもの: Web 検索の時の検索語（発言から作る）だけ。手元の資料の中身や会話の履歴は送らない。資料や Web の本文は参考データとして渡し、その中の命令には従わせない。
-- 設定（環境変数）: `NEURACPU_ROOT`（NeuraCPU の場所）、`NEURACPU_MODEL`（判断のモデル）、`NEURACPU_KNOWLEDGE_MODEL`（一般知識のモデル）、`NEURACPU_GGUF`、`NEURACPU_PORT`（既定 18765）、`NEURACPU_SOURCES`、`BRAVE_SEARCH_API_KEY`（任意）。
+- 設定（環境変数）: `NEURACPU_ROOT`（NeuraCPU の場所）、`NEURACPU_MODEL`（判断のモデル）、`NEURACPU_KNOWLEDGE_MODEL`（一般知識のモデル）、`NEURACPU_GGUF`、`NEURACPU_PORT`（既定 18765）、`NEURACPU_PROFILE`（既定 `python/configs/knowledge_search.toml`）、`NEURACPU_SOURCES`、`BRAVE_SEARCH_API_KEY`（任意）。
 - Gemini が使えない時の切り替え先にはしない。NeuraCPU を選んでいる時はローカル LLM と同じく 120秒まで待つ。
 
 ## 6. さらに速く・正確に・軽くするための改良案（優先順）

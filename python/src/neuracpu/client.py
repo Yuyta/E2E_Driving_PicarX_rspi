@@ -67,6 +67,8 @@ class ServiceInfo:
     sources: Tuple[str, ...] = ()
     web: str = ""
     features: Tuple[str, ...] = ()
+    # NeuraCPU が実際に使っている検索設定の ID（api 1.1 から。古い NeuraCPU は返さないので空）
+    profile: str = ""
 
 
 def api_major(value) -> int:
@@ -100,6 +102,7 @@ def parse_health(status: int, data) -> ServiceInfo:
         sources=tuple(str(s) for s in data.get("sources", ()) or ()),
         web=str(data.get("web", "")),
         features=tuple(str(f) for f in features) if isinstance(features, (list, tuple)) else (),
+        profile=str(data.get("profile", "") or ""),
     )
 
 
@@ -219,8 +222,10 @@ class NeuraCPUClient:
         deadline = time.monotonic() + self.start_timeout
         while time.monotonic() < deadline:
             if self.launcher.exited():
+                reason = self.launcher.exit_reason()
+                detail = f"{reason}。記録: {log}" if reason else f"記録: {log}"
                 raise SearchServiceError(
-                    START_FAILED, f"NeuraCPU の検索サーバーが終了しました（記録: {log}）"
+                    START_FAILED, f"NeuraCPU の検索サーバーが終了しました（{detail}）"
                 )
             try:
                 self.info = self.http.health()
@@ -278,7 +283,12 @@ def client_from_settings(config=settings) -> NeuraCPUClient:
     url = config.neuracpu_url.strip()
     if url:
         return NeuraCPUClient(url, launcher=None, config_error=loopback_url_error(url))
-    launcher = LocalLauncher(config.neuracpu_root, config.neuracpu_port, config.neuracpu_sources)
+    launcher = LocalLauncher(
+        config.neuracpu_root,
+        config.neuracpu_port,
+        profile=config.neuracpu_profile,
+        sources=config.neuracpu_sources,
+    )
     return NeuraCPUClient(f"http://127.0.0.1:{config.neuracpu_port}", launcher=launcher)
 
 
