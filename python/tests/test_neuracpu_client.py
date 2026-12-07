@@ -5,6 +5,7 @@ NeuraCPU 側の形を変える時は、ここも合わせて直す。
 """
 
 import json
+import os
 import subprocess
 import sys
 import tomllib
@@ -14,7 +15,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from src.neuracpu import errors, search_profile
+from src.neuracpu import errors, search_profile, service_command
 from src.neuracpu import launcher as launcher_module
 from src.neuracpu.client import (
     API_MAJOR,
@@ -23,7 +24,7 @@ from src.neuracpu.client import (
     client_from_settings,
 )
 from src.neuracpu.errors import SearchServiceError
-from src.neuracpu.launcher import INDEX_CACHE, LocalLauncher
+from src.neuracpu.launcher import LEGACY_INDEX_CACHE, LocalLauncher
 from src.neuracpu.search_profile import DEFAULT_PROFILE
 
 BASE = "http://127.0.0.1:18765"
@@ -309,6 +310,11 @@ def log_in_tmp(tmp_path, monkeypatch):
     monkeypatch.setattr(
         launcher_module, "SERVER_PROFILE", tmp_path / "data" / "search_profile.toml"
     )
+    # テストの偽のプロセスに taskkill / killpg を送らない
+    monkeypatch.setattr(service_command, "stop_process_tree", lambda process: process.terminate())
+
+
+UV = str(Path("C:/tools/uv.exe"))
 
 
 def fake_neuracpu(tmp_path) -> Path:
@@ -332,11 +338,13 @@ def write_profile(tmp_path, text=None) -> Path:
     return path
 
 
-def run_launcher(launcher):
+def run_launcher(launcher, uv=UV):
     """起動して、渡したコマンドと引数を返す（プロセスは作らない）"""
     calls = []
 
     class Process:
+        pid = 4321
+
         def poll(self):
             return None
 
@@ -350,7 +358,7 @@ def run_launcher(launcher):
         calls.append((command, kwargs))
         return Process()
 
-    launcher.start(popen=popen)
+    launcher.start(popen=popen, uv=uv)
     return calls
 
 
@@ -358,35 +366,66 @@ def sources_in(command) -> list:
     return [command[i + 1] for i, a in enumerate(command) if a == "--source"]
 
 
-def test_launcher_passes_port_cache_and_sources(tmp_path):
+def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
+    """NeuraCPU の SPEC.md 4.3 の起動コマンド。.venv や search_server.py の場所は渡さない"""
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "picarx-venv"))
     root = fake_neuracpu(tmp_path)
     launcher = LocalLauncher(
         root, 18800, write_profile(tmp_path), sources=[tmp_path / "a.md", tmp_path / "docs"]
     )
     calls = run_launcher(launcher)
     command, kwargs = calls[0]
-    assert command[0] == str(launcher.python) and command[3] == str(root / "search_server.py")
+    assert command[:10] == [
+        UV,
+        "run",
+        "--project",
+        str(root),
+        "--no-sync",
+        "python",
+        "-X",
+        "utf8",
+        "-m",
+        "neuracpu",
+    ]
+    assert command[10] == "serve"
     assert command[command.index("--port") + 1] == "18800"
-    assert command[command.index("--cache-file") + 1] == str(INDEX_CACHE)
+    assert command[command.index("--instance") + 1] == "picarx"
     assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
+    assert command[command.index("--owner-pid") + 1] == str(os.getpid())
+    assert "--cache-file" not in command
+    assert not any(".venv" in part or "search_server.py" in part for part in command)
     assert sources_in(command) == [str(tmp_path / "a.md"), str(tmp_path / "docs")]
     assert kwargs["cwd"] == str(root) and kwargs["stderr"] == subprocess.STDOUT
+    assert "VIRTUAL_ENV" not in kwargs["env"]
     assert launcher.running()
     launcher.close()
     assert "terminate" in calls and not launcher.running()
+
+
+def test_launcher_falls_back_to_the_old_start_only_without_uv(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_command, "find_uv", lambda: None)
+    root = fake_neuracpu(tmp_path)
+    launcher = LocalLauncher(root, 18800, write_profile(tmp_path))
+    command, _ = run_launcher(launcher, uv=None)[0]
+    assert command[0] == str(launcher.legacy_python)
+    assert command[3] == str(root / "search_server.py")
+    assert command[command.index("--cache-file") + 1] == str(LEGACY_INDEX_CACHE)
+    assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
+
+
+def test_launcher_without_uv_or_the_venv_is_a_start_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(service_command, "find_uv", lambda: None)
+    (tmp_path / "NeuraCPU").mkdir()
+    launcher = LocalLauncher(tmp_path / "NeuraCPU", 18765, write_profile(tmp_path))
+    with pytest.raises(SearchServiceError) as error:
+        run_launcher(launcher, uv=None)
+    assert error.value.kind == errors.START_FAILED and "uv sync" in str(error.value)
 
 
 def test_launcher_without_the_folder_is_not_configured(tmp_path):
     with pytest.raises(SearchServiceError) as error:
         LocalLauncher(tmp_path / "missing", 18765).start()
     assert error.value.kind == errors.NOT_CONFIGURED
-
-
-def test_launcher_without_the_venv_is_a_start_failure(tmp_path):
-    (tmp_path / "NeuraCPU").mkdir()
-    with pytest.raises(SearchServiceError) as error:
-        LocalLauncher(tmp_path / "NeuraCPU", 18765).start()
-    assert error.value.kind == errors.START_FAILED and "uv sync" in str(error.value)
 
 
 def test_launcher_that_cannot_spawn_is_a_start_failure(tmp_path):
@@ -518,4 +557,22 @@ def test_exit_reason_ignores_earlier_runs(tmp_path):
 
 def test_index_file_name_does_not_follow_neuracpu_index_version():
     # 索引の版と設定ごとの名前は NeuraCPU が決める（index.<設定の ID>.npz）
-    assert INDEX_CACHE.name == "index.npz"
+    assert LEGACY_INDEX_CACHE.name == "index.npz"
+
+
+def test_old_neuracpu_without_serve_is_explained(tmp_path):
+    launcher = started_launcher(tmp_path)
+    write_log(
+        "No module named neuracpu.__main__; 'neuracpu' is a package and cannot be directly "
+        "executed\n"
+    )
+    assert "python -m neuracpu serve" in launcher.exit_reason()
+
+
+def test_neuracpu_without_its_dependencies_asks_for_uv_sync(tmp_path):
+    launcher = started_launcher(tmp_path)
+    write_log(
+        "[neuracpu] error: NeuraCPU の依存が入っていません（numpy）。"
+        "NeuraCPU のフォルダで uv sync を実行してください\n"
+    )
+    assert "uv sync" in launcher.exit_reason()

@@ -56,7 +56,7 @@ class Settings(BaseModel):
         default_factory=lambda: Path(os.getenv("NEURACPU_ROOT", str(NEURACPU_DEFAULT_ROOT)))
     )
     # 判断と回答に使う Ollama のモデル。NeuraCPU の Qwen2.5-3B Q4_K_M を、最初に使う時に
-    # NeuraCPU の GGUF から Ollama へ登録する（ダウンロードはしない）。
+    # NeuraCPU の登録コマンドで Ollama へ登録する（ダウンロードはしない）。
     # qwen3.5:4b-text より読み込み・生成が速く、途中まで巻き戻せるので読み直しが少ない
     neuracpu_model: str = Field(
         default_factory=lambda: os.getenv("NEURACPU_MODEL", "neuracpu-qwen2.5-3b")
@@ -67,8 +67,11 @@ class Settings(BaseModel):
     neuracpu_knowledge_model: str = Field(
         default_factory=lambda: os.getenv("NEURACPU_KNOWLEDGE_MODEL", "qwen3.5:4b")
     )
-    neuracpu_gguf: str = Field(
-        default_factory=lambda: os.getenv("NEURACPU_GGUF", "models/qwen2.5-3b-instruct-q4_k_m.gguf")
+    # 判断と回答のモデル（NEURACPU_MODEL）の元になる、NeuraCPU のモデル一覧のキー。
+    # モデルがなければ NeuraCPU の登録コマンド（python -m neuracpu ollama-register）で
+    # このキーの GGUF を登録する。GGUF のパスは持たない
+    neuracpu_model_key: str = Field(
+        default_factory=lambda: os.getenv("NEURACPU_MODEL_KEY", "qwen-3b")
     )
     neuracpu_port: int = Field(default_factory=lambda: int(os.getenv("NEURACPU_PORT", "18765")))
     # すでに動いている NeuraCPU の検索サーバーの URL（例: http://127.0.0.1:18765）。

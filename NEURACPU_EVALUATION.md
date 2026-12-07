@@ -230,17 +230,17 @@ NeuraCPUAgent（src/agents/neuracpu_agent.py、LocalAgent を拡張）
    │     一般知識の質問 → qwen3.5:4b-text が1文で答える（記憶に答えがあれば記憶で）
    └─ 返事: 画面には出典付き、読み上げは出典番号を除く。資料にない数字は資料の一文に置き換える
          ▼ HTTP（127.0.0.1 のみ）
-NeuraCPU 検索サーバー（NeuraCPU の search_server.py、NeuraCPU の仮想環境で動く別プロセス）
+NeuraCPU 検索サーバー（`python -m neuracpu serve`、NeuraCPU の仮想環境で動く別プロセス）
    ├─ 資料: NeuraCPU の LocalRAGEngine（BM25 + BGE-M3 + RRF）を 250文字の索引で使う。
    │        一番よく合う箇所でも弱ければ「資料に答えなし」とする。変更は30秒ごとに検知
    └─ Web: BRAVE_SEARCH_API_KEY があれば Brave、なければ日本語版 Wikipedia
             （1秒に1回まで、同じ質問は覚える、429 の後は2分問い合わせない）
 ```
 
-- モデル: 判断と資料の答えは `neuracpu-qwen2.5-3b`（NeuraCPU の GGUF。最初に使う時に Ollama へ自動で登録し、ダウンロードはしない）、一般知識は `qwen3.5:4b-text`（従来のローカル LLM）。GUI でこのモデルを選ぶと、2つのモデルの読み込みと検索サーバーの起動を背景で始める。2つのモデルを同時にメモリに置く（約 2.3GB + 2.9GB）。
+- モデル: 判断と資料の答えは `neuracpu-qwen2.5-3b`（NeuraCPU の GGUF。最初に使う時に NeuraCPU の登録コマンド `python -m neuracpu ollama-register` で Ollama へ自動で登録し、ダウンロードはしない）、一般知識は `qwen3.5:4b-text`（従来のローカル LLM）。GUI でこのモデルを選ぶと、2つのモデルの読み込みと検索サーバーの起動を背景で始める。2つのモデルを同時にメモリに置く（約 2.3GB + 2.9GB）。
 - 検索する資料: 既定は操作マニュアルと `python/data/knowledge/`（Git に入らない。PDF・Word・Excel・PowerPoint・Markdown などを置ける）。資料の場所とチャンク・「資料に答えがあるか」の目安（`min_dense` など）は PiCar-X の検索プロファイル `python/configs/knowledge_search.toml` に書き、NeuraCPU の起動時に `--profile` で渡す。`NEURACPU_SOURCES` に `;` 区切りで指定すると資料だけ置き換えられる。資料を増やしたら、プロファイルの目安を測り直す。
 - 外へ送るもの: Web 検索の時の検索語（発言から作る）だけ。手元の資料の中身や会話の履歴は送らない。資料や Web の本文は参考データとして渡し、その中の命令には従わせない。
-- 設定（環境変数）: `NEURACPU_ROOT`（NeuraCPU の場所）、`NEURACPU_MODEL`（判断のモデル）、`NEURACPU_KNOWLEDGE_MODEL`（一般知識のモデル）、`NEURACPU_GGUF`、`NEURACPU_PORT`（既定 18765）、`NEURACPU_PROFILE`（既定 `python/configs/knowledge_search.toml`）、`NEURACPU_SOURCES`、`BRAVE_SEARCH_API_KEY`（任意）。
+- 設定（環境変数）: `NEURACPU_ROOT`（NeuraCPU の場所）、`NEURACPU_MODEL`（判断のモデル）、`NEURACPU_KNOWLEDGE_MODEL`（一般知識のモデル）、`NEURACPU_MODEL_KEY`（NeuraCPU のモデルキー、既定 qwen-3b。2026-12-07 に廃止した `NEURACPU_GGUF` の代わり。`NEURACPU_GGUF` は設定に残っていても使われない）、`NEURACPU_PORT`（既定 18765）、`NEURACPU_PROFILE`（既定 `python/configs/knowledge_search.toml`）、`NEURACPU_SOURCES`、`BRAVE_SEARCH_API_KEY`（任意）。
 - Gemini が使えない時の切り替え先にはしない。NeuraCPU を選んでいる時はローカル LLM と同じく 120秒まで待つ。
 
 ## 6. さらに速く・正確に・軽くするための改良案（優先順）
@@ -265,8 +265,21 @@ NeuraCPU 検索サーバー（NeuraCPU の search_server.py、NeuraCPU の仮想
 
 ## 7. 再現方法
 
+NeuraCPU 単体の速度と正確さ（`bench_speed.py`、`bench_qa.py`）は NeuraCPU の `EVALUATION.md` を参照。NeuraCPU の既定の指示は特定のアプリの人格を持たない（2026-12-07 から）。PiCar-X の条件で測る時は、PiCar-X の質問・Agent の指示・検索プロファイルを書き出して渡す:
+
 ```powershell
-# NeuraCPU 単体の速度と正確さ（bench_speed.py、bench_qa.py）は NeuraCPU の EVALUATION.md を参照
+cd <PiCarX のフォルダ>\python
+# 質問（17問）、資料で答える指示（Agent の ANSWER_PROMPT）、判断の指示（Agent の NEURACPU_PROMPT）
+uv run python -m src.neuracpu.eval_data --write-qa data\neuracpu_bench\picarx_qa.json --write-system data\neuracpu_bench\picarx_answer.txt --write-agent-system data\neuracpu_bench\picarx_agent.txt
+# 検索プロファイルの [search] は、NeuraCPU を一度起動すると data\neuracpu\search_profile.toml に書き出される
+cd <NeuraCPU のフォルダ>
+uv run python scripts\bench_qa.py --qa-file <PiCarX>\python\data\neuracpu_bench\picarx_qa.json --source <PiCarX>\python\src\gui\web\static\manual.html --skip-examples --system-file <PiCarX>\python\data\neuracpu_bench\picarx_answer.txt --profile <PiCarX>\python\data\neuracpu\search_profile.toml
+uv run python scripts\bench_speed.py --agent-system-file <PiCarX>\python\data\neuracpu_bench\picarx_agent.txt
+```
+
+2026-12-07 より前の bench_qa の `ollama_compact` は「1〜2文」の指示（旧 `COMPACT_SYSTEM`）で、bench_speed の `agent_turn*` は Agent の指示に似せた文で測った。書き出す指示は Agent が実際に使う文（「短い1文」、判断の指示はそのもの）なので、以前の数字とは直接比べない。
+
+```powershell
 cd <PiCarX のフォルダ>\python
 uv run python -m src.neuracpu.eval_routing --conversation
 uv run python -m src.llm_eval --model neuracpu-qwen2.5-3b

@@ -156,7 +156,18 @@ NeuraCPU側の既定値変更より先に、PiCar-Xが自分の検索設定を�
 - /healthのprofile（NeuraCPUが実際に使っている設定のID、NeuraCPUの/health api 1.1）を読み、ServiceInfo.profileに残す。古いNeuraCPUは返さないので空。
 - 残り: Agentの会話評価（Ollamaを使う）での基準値との比較は未実施。検索結果が同じなのでAgentへの入力は変わらない。確認が済んだことをNeuraCPU側へ伝え、NeuraCPUが自分の既定値を決め直す（NeuraCPU計画の手順1の3段目）。
 
-未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）、手順1のパッケージ名の判断、手順3の起動コマンドへの切り替えと手順4（NeuraCPUの起動コマンド・登録コマンド待ち）、手順5以降。
+### 2026-12-07（手順3・4: NeuraCPUの起動コマンド・登録コマンドの後）
+
+NeuraCPU側の約束はNeuraCPUのSPEC.md「4.3」（feature/neuracpu-service-commands の 99b85eb）。
+
+- 手順3: launcher.pyは`uv run --project <NeuraCPU> --no-sync python -X utf8 -m neuracpu serve --port <port> --instance picarx --profile <書き出したTOML> --owner-pid <PiCar-XのPID> --source ...`で起動する。.venv・search_server.py・索引の場所と名前を渡さない。索引はNeuraCPUの<NeuraCPU>/data/search/picarx/に置かれる。
+- 手順3: 止める時はuvと検索サーバーをプロセスの木ごと止める（Windowsはtaskkill /T、ほかはプロセスグループ）。uvだけを止めると子のPythonが残ってポートを掴み続けた（NeuraCPU側で確認）。--owner-pidで、PiCar-Xが落ちた時も検索サーバーが約2秒で止まる。起動時の環境変数からVIRTUAL_ENVを外す。
+- 手順3: 起動直後に終わった時は、記録から「NeuraCPUが古くserveがない」「依存が入っていない（uv sync）」「プロファイルの値を断られた」を見分けて案内する。
+- 手順4: ollama_model.pyは、モデルがOllamaになければ`python -m neuracpu ollama-register --model <NEURACPU_MODEL_KEY> --name <NEURACPU_MODEL> --ollama-url <OLLAMA_BASE_URL>`を同じ形で呼び、最後の行のJSONを読む。GGUFのパスとModelfileはPiCar-Xから消えた。NEURACPU_GGUFは廃止し、NeuraCPUのモデルキー（NEURACPU_MODEL_KEY、既定qwen-3b）に替えた。
+- 手順6の一部: eval_data.pyの--write-system・--write-agent-systemで、Agentが実際に使う指示を書き出し、NeuraCPUのbench_qa.py（--system-file）とbench_speed.py（--agent-system-file）へ渡せるようにした。手順はNEURACPU_EVALUATION.mdの「7. 再現方法」。
+- 移行期間の後戻り: uvがPATHにない時だけ、従来の.venv/search_server.pyの起動を使う（launcher.pyのlegacy_*）。serveを知らない古いNeuraCPUでは後戻りせず、新しくするよう案内する。全基準を満たした後に後戻りを消す（手順7）。
+
+未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）と、切り替え後の同じ評価での比較、手順1のパッケージ名の判断、手順5以降、手順7の後戻り経路の削除。
 
 ## 変更しない安全境界
 
