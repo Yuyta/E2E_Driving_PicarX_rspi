@@ -6,9 +6,15 @@
 expect が空のリストの質問は資料に答えがない。資料にないと答えれば正解とする。
 NeuraCPU 自身の例の資料の質問は NeuraCPU のリポジトリ（qa_data.py）にある。
 
-NeuraCPU の bench_qa.py で PiCar-X の質問を測る時は、JSON に書き出して渡す:
+NeuraCPU のベンチマークを PiCar-X の条件で測る時は、質問と PiCar-X の指示を書き出して渡す
+（NeuraCPU の既定の指示は特定のアプリの人格を持たない。手順は NEURACPU_EVALUATION.md）:
 
     uv run python -m src.neuracpu.eval_data --write-qa picarx_qa.json
+        --write-system picarx_answer.txt --write-agent-system picarx_agent.txt
+
+- picarx_qa.json: bench_qa.py の --qa-file
+- picarx_answer.txt: bench_qa.py の --system-file（Agent が資料で答える時の指示 ANSWER_PROMPT）
+- picarx_agent.txt: bench_speed.py の --agent-system-file（Agent の判断の指示 NEURACPU_PROMPT）
 """
 
 import argparse
@@ -126,11 +132,31 @@ def main():
     parser = argparse.ArgumentParser(
         description="PiCar-X の質問を NeuraCPU の bench_qa.py 用に書き出す"
     )
-    parser.add_argument("--write-qa", required=True, help="書き出す JSON のパス")
+    parser.add_argument("--write-qa", help="質問を書き出す JSON のパス（bench_qa.py --qa-file）")
+    parser.add_argument(
+        "--write-system", help="資料で答える指示のパス（bench_qa.py --system-file）"
+    )
+    parser.add_argument(
+        "--write-agent-system", help="判断の指示のパス（bench_speed.py --agent-system-file）"
+    )
     args = parser.parse_args()
-    path = Path(args.write_qa)
-    path.write_text(json.dumps(PICARX_QA, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"[saved] {path}（{len(PICARX_QA)}問）")
+    if not (args.write_qa or args.write_system or args.write_agent_system):
+        parser.error("--write-qa・--write-system・--write-agent-system のどれかを指定してください")
+    if args.write_qa:
+        path = Path(args.write_qa)
+        path.write_text(json.dumps(PICARX_QA, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"[saved] {path}（{len(PICARX_QA)}問）")
+    if args.write_system or args.write_agent_system:
+        # Agent が実際に使う指示を書き出す（重い依存を読むので、指定された時だけ読む）
+        from src.agents.neuracpu_agent import ANSWER_PROMPT, NEURACPU_PROMPT
+
+        for target, text in (
+            (args.write_system, ANSWER_PROMPT),
+            (args.write_agent_system, NEURACPU_PROMPT),
+        ):
+            if target:
+                Path(target).write_text(text + "\n", encoding="utf-8")
+                print(f"[saved] {target}")
 
 
 if __name__ == "__main__":

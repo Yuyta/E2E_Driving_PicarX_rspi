@@ -1,0 +1,22 @@
+# 会話で調べる手元の資料と、その検索の設定（PiCar-X が持つ検索プロファイル）
+# NEURACPU_INTEGRATION_PLAN.md の手順2。NeuraCPU の検索サーバーを起動する時に読む。
+# 値は PiCar-X の操作マニュアルで測って決めたもの。NeuraCPU の既定値が変わっても、
+# PiCar-X の検索はこの値で動く。値を変えたら PiCar-X の資料の評価を測り直す。
+
+# 調べる資料。PiCarX のフォルダからの相対パス（絶対パスも書ける）。
+# 環境変数 NEURACPU_SOURCES（; 区切り）があれば、そちらで置き換える
+sources = [
+    "python/src/neuracpu/knowledge",          # 自己紹介と会話の画面の説明（「あなたは誰？」）
+    "python/src/gui/web/static/manual.html",  # 操作マニュアル（「緊急停止ボタンはどこ？」）
+    "python/data/knowledge",                  # 利用者が資料を置くフォルダ（Git に入らない）
+]
+
+# NeuraCPU の検索サーバーへ --profile としてそのまま渡す設定。項目の意味は NeuraCPU の
+# SPEC.md「4.3 検索サーバーの HTTP API」。チャンクの設定を変えると、索引は作り直しになる
+[search]
+chunk_chars = 250     # 索引の1チャンクの文字数
+chunk_overlap = 60    # 隣のチャンクと重ねる文字数
+min_dense = 0.5       # 資料に答えがあるとみなす意味の近さの下限（語の一致と両方を満たす時）
+min_sparse = 11.0     # 同じく語の一致の強さの下限
+strong_dense = 0.62   # 語の一致に関係なく、資料に答えがあるとみなす意味の近さ
+table_cells = false   # HTML の表のセルを区切る。根拠に答えを含む割合が 24/26 → 23/26 に下がったので使わない

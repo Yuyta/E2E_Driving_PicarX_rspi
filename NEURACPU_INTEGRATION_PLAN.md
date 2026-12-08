@@ -145,7 +145,48 @@ NeuraCPU側の既定値変更より先に、PiCar-Xが自分の検索設定を�
 - 手順3の一部: /healthのapi（major）を読む。今のNeuraCPUは版を返さないので1とみなす。版の異なるサーバーや、同じポートの別のプログラムは置き換えずに版不一致として返す。
 - 手順0の一部: 今の/health・/searchの応答の形と起動の引数を、python/tests/test_neuracpu_client.pyの契約テストとして固定した。
 
-未実施: 手順0の評価の基準値（Ollamaと NeuraCPUを動かして測る）、手順1のパッケージ名の判断、手順2（NeuraCPUの`--profile`待ち）、手順3の起動コマンドへの切り替えと手順4（NeuraCPUの起動コマンド・登録コマンド待ち）、手順5以降。
+### 2026-12-07（手順2: NeuraCPUの`--profile`対応の後）
+
+- 手順2: PiCar-Xの検索プロファイルをpython/configs/knowledge_search.tomlに置いた。調べる資料（sources、PiCarXのフォルダからの相対パス）と、NeuraCPUへ渡す[search]（chunk_chars=250、chunk_overlap=60、min_dense=0.5、min_sparse=11.0、strong_dense=0.62、table_cells=false）をまとめた。値は現行のNeuraCPUの定数と同じ。
+- NeuraCPUのプロファイルは知らない項目を断るので、launcher.pyが起動のたびに[search]だけをdata/neuracpu/search_profile.tomlへ書き出し、`--profile`で渡す。起動経路は.venv/search_server.pyのまま。
+- 資料の置き換え（NEURACPU_SOURCES）は残し、プロファイルの場所はNEURACPU_PROFILEで変えられる。プロファイルが読めない時は「設定なし」として返す。
+- 確認: 旧経路（`--profile`なし）と新経路を同時に動かし、PICARX_QA・PICARX_QA_HELDOUT・GENERAL_QA・GENERAL_QA_HELDOUTの49問をmax_chars 250と700で検索した。98件すべてで/searchの結果が同じ（資料に答えありが54件、答えなしの判定も一致）。索引は122チャンクで同じ。
+- 索引ファイルの元の名前をindex_v3.npzからindex.npzにした（手順4の一部）。`--profile`を渡すとNeuraCPUがindex.<設定のID>.npzへ分けて保存し、索引の版もファイルの中で確かめるので、PiCar-XはNeuraCPUのINDEX_VERSIONに合わせた名前を持たない。切り替え後の最初の起動だけ索引を作り直す（実測44秒、2回目からは作り直しなしで約5秒）。古いindex_v3.npzなどは使われなくなる（data/は手で消してよい）。
+- `--profile`に対応していないNeuraCPU（3b059eb より前）では検索サーバーが起動しない。その時は記録から理由を読み、「NeuraCPUが古く、検索の設定（--profile）を受け付けません。NeuraCPUのリポジトリを新しくしてください」と返す。NeuraCPUがプロファイルの値を断った時は、その理由と直すファイル（knowledge_search.toml）を返す。
+- /healthのprofile（NeuraCPUが実際に使っている設定のID、NeuraCPUの/health api 1.1）を読み、ServiceInfo.profileに残す。古いNeuraCPUは返さないので空。
+- 残り: Agentの会話評価（Ollamaを使う）での基準値との比較は未実施。検索結果が同じなのでAgentへの入力は変わらない。確認が済んだことをNeuraCPU側へ伝え、NeuraCPUが自分の既定値を決め直す（NeuraCPU計画の手順1の3段目）。
+
+### 2026-12-07（手順3・4: NeuraCPUの起動コマンド・登録コマンドの後）
+
+NeuraCPU側の約束はNeuraCPUのSPEC.md「4.3」（feature/neuracpu-service-commands の 99b85eb）。
+
+- 手順3: launcher.pyは`uv run --project <NeuraCPU> --no-sync python -X utf8 -m neuracpu serve --port <port> --instance picarx --profile <書き出したTOML> --owner-pid <PiCar-XのPID> --source ...`で起動する。.venv・search_server.py・索引の場所と名前を渡さない。索引はNeuraCPUの<NeuraCPU>/data/search/picarx/に置かれる。
+- 手順3: 止める時はuvと検索サーバーをプロセスの木ごと止める（Windowsはtaskkill /T、ほかはプロセスグループ）。uvだけを止めると子のPythonが残ってポートを掴み続けた（NeuraCPU側で確認）。--owner-pidで、PiCar-Xが落ちた時も検索サーバーが約2秒で止まる。起動時の環境変数からVIRTUAL_ENVを外す。
+- 手順3: 起動直後に終わった時は、記録から「NeuraCPUが古くserveがない」「依存が入っていない（uv sync）」「プロファイルの値を断られた」を見分けて案内する。
+- 手順4: ollama_model.pyは、モデルがOllamaになければ`python -m neuracpu ollama-register --model <NEURACPU_MODEL_KEY> --name <NEURACPU_MODEL> --ollama-url <OLLAMA_BASE_URL>`を同じ形で呼び、最後の行のJSONを読む。GGUFのパスとModelfileはPiCar-Xから消えた。NEURACPU_GGUFは廃止し、NeuraCPUのモデルキー（NEURACPU_MODEL_KEY、既定qwen-3b）に替えた。
+- 手順6の一部: eval_data.pyの--write-system・--write-agent-systemで、Agentが実際に使う指示を書き出し、NeuraCPUのbench_qa.py（--system-file）とbench_speed.py（--agent-system-file）へ渡せるようにした。手順はNEURACPU_EVALUATION.mdの「7. 再現方法」。
+- 移行期間の後戻り: uvがPATHにない時だけ、従来の.venv/search_server.pyの起動を使う（launcher.pyのlegacy_*）。serveを知らない古いNeuraCPUでは後戻りせず、新しくするよう案内する。全基準を満たした後に後戻りを消す（手順7）。
+
+### 2026-12-07（手順0の基準値と、切り替えの前後比較）
+
+`uv run python -m src.neuracpu.eval_agents --agents local,neuracpu`（car・knowledge・conversation・mixed・heldout、288件）を、手順2の後（b8b2df4、従来の起動）と手順3・4の後（12a1fe0、serveと登録コマンド）で測った。Web検索はWikipedia（Braveのキーを読まない`PICARX_SECRET_STORE=off`）。結果はpython/data/neuracpu_bench/agents_20261207_220333.json（前）と agents_20261207_224020.json（後）。時間は1発言の中央値 / p90。
+
+| 組 | NeuraCPU 前 | NeuraCPU 後 | 従来のローカルLLM（前） |
+|---|---|---|---|
+| 走行（car、74） | 74/74、誤走行0、0.25s / 3.56s | 74/74、誤走行0、0.26s / 2.79s | 73/74、9.48s |
+| 資料（manual、17） | 15/17、5.57s / 9.24s | 15/17、4.9s / 7.19s | 1/17 |
+| 一般知識（general、12） | 10/12、6.17s / 7.64s | 10/12、5.97s / 8.24s | 10/12 |
+| 会話（conversation、9） | 9/9、0.01s / 5.13s | 9/9、0.01s / 4.89s | 9/9 |
+| 混在（mixed、12） | 11/12、3.2s / 6.09s | 11/12、2.52s / 5.22s | 8/12 |
+| 調整外の資料（manual_heldout、12） | 9/12、6.43s / 6.63s | 9/12、4.65s / 5.44s | 0/12 |
+| 調整外の一般知識（general_heldout、8） | 8/8、6.77s / 9.08s | 8/8、3.96s / 4.57s | 8/8 |
+
+- 288件すべてで正誤が前後で同じ。返事の文も286件が同じで、違う2件は文末の言い回しだけ（引用は同じ）。
+- 時間の差は1回ずつの計測のぶれの範囲とみなす（前の計測の間は、テストなど別の作業も同じPCで動いていた）。遅くはなっていない。
+- serveの実機確認: 1回目の起動4.1s、2回目3.1s（索引の作り直し0件）。/healthはfeatures=profile・serve、profile=abee411f6d。止めた後に18765で待ち受けるプロセスは残らない。pytestは836件通過。
+- 音声入力から再生開始までのP50/P90と、NeuraCPU停止時の画面・音声の動きは、まだ記録していない（手順0の残り、実機と音声が要る）。
+
+未実施: 手順0の音声P50/P90と失敗時の動きの記録、手順1のパッケージ名の判断、手順5以降、手順7の後戻り経路の削除。
 
 ## 変更しない安全境界
 
