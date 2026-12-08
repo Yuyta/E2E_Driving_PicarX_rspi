@@ -300,6 +300,15 @@ def test_ungrounded_numbers_are_detected():
     assert ungrounded_numbers("1.5秒です。", evidence) == ["1.5"]
     # 「3」は「30」の一部では根拠にならない
     assert ungrounded_numbers("3秒前進します。", evidence) == ["3"]
+    assert ungrounded_numbers("4秒です。", evidence) == ["4"]  # 「0.4」の一部でもない
+
+
+def test_addresses_and_versions_in_the_evidence_are_grounded():
+    # 2026-12-07 の評価で、資料にある URL を答えたのに「確かな答えは見つかりません」に置き換えていた
+    evidence = "ブラウザが自動で開きます（http://127.0.0.1:8765/）。版は 1.2.3 です"
+    assert ungrounded_numbers("http://127.0.0.1:8765/ を開きます。", evidence) == []
+    assert ungrounded_numbers("1.2.3 です。", evidence) == []
+    assert ungrounded_numbers("http://127.0.0.1:8080/ を開きます。", evidence) == ["8080"]
 
 
 async def test_ungrounded_answer_is_replaced_by_the_source_sentence():

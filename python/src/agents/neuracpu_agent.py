@@ -433,12 +433,13 @@ def is_broken_answer(answer: str) -> bool:
 
 
 def ungrounded_numbers(answer: str, evidence: str) -> List[str]:
-    """答えにあって根拠にない数を返す。「3」は「30」の一部では根拠にならない"""
-    return [
-        number
-        for number in NUMBER.findall(answer)
-        if not re.search(rf"(?<![\d.]){re.escape(number)}(?![\d]|\.\d)", evidence)
-    ]
+    """答えにあって根拠にない数を返す。「3」は「30」の一部では根拠にならない。
+
+    答えと根拠を同じ区切り方で数に分けて比べる。「127.0.0.1」は両方とも「127.0」「0.1」になるので、
+    根拠にある住所やバージョンを答えても根拠のない数とはみなさない
+    """
+    found = set(NUMBER.findall(evidence))
+    return [number for number in NUMBER.findall(answer) if number not in found]
 
 
 def best_sentence(question: str, evidence: str) -> str:
