@@ -142,11 +142,32 @@ async def test_nothing_found_on_the_web_answers_from_the_model_and_says_so():
 
 async def test_web_error_is_shown_but_not_spoken():
     search = FakeSearch({"web": SearchResult(False, "web", error="HTTPError 429")})
-    agent = make_agent({"action": "search_web"}, search=search, answer="晴れの予報です。")
-    reply = await say(agent, "今日のニュースは？")
+    agent = make_agent({"action": "search_web"}, search=search, answer="富士山です。")
+    reply = await say(agent, "日本一高い山をネットで調べて")
 
-    assert "429" in reply.content
-    assert reply.additional_kwargs["speech"] == "晴れの予報です。"
+    # 調べなくても分かる一般知識は、モデルの知識で答え、そのことを画面にだけ出す
+    assert "429" in reply.content and "モデルの知識で答えました" in reply.content
+    assert reply.additional_kwargs["speech"] == "富士山です。"
+
+
+@pytest.mark.parametrize(
+    "result,speech",
+    [
+        (
+            SearchResult(False, "web", error="ConnectError: refused", error_kind="unavailable"),
+            "検索につながらず、調べられませんでした。",
+        ),
+        (SearchResult(True, "web"), NOT_FOUND),
+    ],
+)
+async def test_time_sensitive_questions_are_not_answered_from_the_model(result, speech):
+    # 天気やニュースを知識で答えると作り話を読み上げる（「明日の大阪は晴れで最高気温 28 度」）
+    search = FakeSearch({"web": result, "local": SearchResult(True, "local")})
+    agent = make_agent({"action": "search_web"}, search=search, answer="晴れの予報です。")
+    reply = await say(agent, "明日の大阪の天気は？")
+
+    assert reply.additional_kwargs.get("speech", reply.content) == speech
+    assert "晴れ" not in reply.content
 
 
 async def test_local_search_error_is_reported():

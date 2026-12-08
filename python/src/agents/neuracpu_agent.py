@@ -124,6 +124,10 @@ WEB_CUES = re.compile(
     r"天気|気温|ニュース|相場|株価|為替|ドル円|最新|最近の|今日の|今年の|今週|速報|"
     r"ネットで|ウェブで|Webで|検索して|ググ"
 )
+# 調べないと分からない（モデルの知識では答えられない）こと。Web で調べられなければ、知識で答えない
+TIME_SENSITIVE = re.compile(
+    r"天気|気温|ニュース|相場|株価|為替|ドル円|最新|最近の|今日の|今年の|今週|速報"
+)
 # 「調べて」は、手元の資料を指す語があれば資料、なければ Web
 SEARCH_REQUEST = re.compile(r"調べて|探して")
 LOCAL_CUES = re.compile(r"マニュアル|資料|説明書|使い方|画面|Control Center|コントロールセンター")
@@ -799,6 +803,13 @@ class NeuraCPUAgent(LocalAgent):
             return reply
         if kind == "local":
             # 手元の資料についての質問に、モデルの想像で答えない
+            if not result.ok:
+                speech = search_failed_speech(result)
+                return Reply(f"{speech}（詳細: {result.error}）", speech)
+            return NOT_FOUND
+        if TIME_SENSITIVE.search(question):
+            # 天気やニュースをモデルの知識で答えると、作り話を事実として読み上げる
+            # （2026-12-08 の確認で「明日の大阪は晴れで最高気温 28 度です」と答えた）
             if not result.ok:
                 speech = search_failed_speech(result)
                 return Reply(f"{speech}（詳細: {result.error}）", speech)

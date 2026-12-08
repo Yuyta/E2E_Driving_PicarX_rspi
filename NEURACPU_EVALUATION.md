@@ -287,6 +287,9 @@ uv run python -m src.llm_eval --model neuracpu-qwen2.5-3b
 uv run python -m src.neuracpu.eval_agents --agents local,neuracpu
 # Gemini との比較（第4段）。架空の評価の発言を Google の API に送る。車は動かない
 uv run python -m src.neuracpu.eval_agents --agents neuracpu,gemini --sets gui,follow_up,mixed,knowledge,heldout
+# NeuraCPU の検索が使えない時（設定なし・起動失敗・停止・時間切れ・版違い・サーバーの失敗）の
+# 表示・読み上げ・走行。NeuraCPU は起動しない。車は動かない
+uv run python -m src.neuracpu.eval_failures
 ```
 
 結果の JSON は `python/data/neuracpu_bench/`（Git に入らない）に残る。質問はすべて架空で、個人情報は含まない。
