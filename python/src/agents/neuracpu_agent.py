@@ -157,6 +157,13 @@ DEFERRED_GIVE_UP_SEC = 900.0
 # 「〇〇の件ですが、」に入れる質問の長さ
 PREFACE_MAX_CHARS = 30
 PREPARING_DETAIL = "NeuraCPU の検索サーバーはまだ準備中です（資料の索引を作っています）"
+# 判断の LLM が返事の文に、行動やツールの名前（search_local など）を書いてしまうことがある
+# （2026-12-13 の実機で「search_local または search_web を使用してください」と読み上げた）
+INTERNAL_NAME = re.compile(r"\b[a-z]+_[a-z_]+\b")
+
+
+def leaks_internal_names(text: str) -> bool:
+    return bool(INTERNAL_NAME.search(text))
 
 
 # 質問の形。走行の指示とは区別する
@@ -742,8 +749,11 @@ class NeuraCPUAgent(LocalAgent):
             self._contexts[id(latest)] = context
         response = await self._llm.ainvoke(self._build_prompt(messages))
         action = parse_action(message_text(response), self.ACTIONS)
-        if action is None or (action.action == "reply" and not action.text):
-            # JSON の判断で返事の文を作れなかった時は、普通の文で答え直す（記憶があれば使う）
+        if action is None or (
+            action.action == "reply" and (not action.text or leaks_internal_names(action.text))
+        ):
+            # JSON の判断で返事の文を作れなかった時や、返事に行動の名前が混ざった時は、
+            # 普通の文で答え直す（記憶があれば使う）
             return await self._chat(text)
         return await self._execute(action, text)
 

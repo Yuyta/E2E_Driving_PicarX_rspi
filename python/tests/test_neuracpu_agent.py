@@ -23,6 +23,7 @@ from src.agents.neuracpu_agent import (
     is_broken_answer,
     is_direct_question,
     is_follow_up,
+    leaks_internal_names,
     naming,
     profile_section,
     spoken,
@@ -374,6 +375,27 @@ async def test_empty_reply_falls_back_to_a_plain_answer():
     agent = make_agent({"action": "reply"}, answer="ミケは飼い猫です。")
     reply = await say(agent, "ミケって誰？")
     assert reply.content == "ミケは飼い猫です。"
+
+
+async def test_reply_with_internal_action_names_is_not_spoken():
+    """判断の LLM が返事に行動の名前を書いたら、読み上げずに普通の文で答え直す"""
+    leaked = {
+        "action": "reply",
+        "text": (
+            "チームとは何か具体的な情報が必要です。"
+            "search_local または search_web を使用してください。"
+        ),
+    }
+    agent = make_agent(leaked, answer="どのチームのことですか？")
+    reply = await say(agent, "チーム")
+    assert reply.content == "どのチームのことですか？"
+    assert agent.last_action == "chat"
+
+
+def test_internal_names_are_found_but_ordinary_words_are_not():
+    assert leaks_internal_names("stop_moving を使います")
+    assert not leaks_internal_names("NEURACPU_URL を設定します。src.gui.web を開きます")
+    assert not leaks_internal_names("前に進みました。")
 
 
 async def test_how_to_question_is_not_answered_with_the_battery_state():
