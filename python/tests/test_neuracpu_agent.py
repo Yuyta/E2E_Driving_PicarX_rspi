@@ -181,7 +181,12 @@ async def test_local_search_error_is_reported():
 
 @pytest.mark.parametrize(
     "kind, words",
-    [("unavailable", "つながらず"), ("timeout", "時間がかかりすぎ"), ("start_failed", "準備")],
+    [
+        ("unavailable", "つながらず"),
+        ("timeout", "時間がかかりすぎ"),
+        ("start_failed", "準備ができず"),
+        ("starting", "もう一度聞いて"),
+    ],
 )
 async def test_local_search_failure_is_spoken_by_its_reason(kind, words):
     failed = SearchResult(False, "local", error="detail-for-screen", error_kind=kind)

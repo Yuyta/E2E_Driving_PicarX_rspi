@@ -139,6 +139,7 @@ SEARCH_FAILED = "調べられませんでした。"
 SEARCH_FAILED_SPEECH = {
     search_errors.NOT_CONFIGURED: "検索の設定がないので、調べられませんでした。",
     search_errors.START_FAILED: "検索の準備ができず、調べられませんでした。",
+    search_errors.STARTING: "検索はまだ準備中です。少し待ってから、もう一度聞いてください。",
     search_errors.UNAVAILABLE: "検索につながらず、調べられませんでした。",
     search_errors.TIMEOUT: "検索に時間がかかりすぎたので、調べられませんでした。",
     search_errors.INCOMPATIBLE: "検索の仕組みの版が合わず、調べられませんでした。",
