@@ -72,6 +72,52 @@ def test_records_hold_no_conversation_text(tmp_path):
     assert set(record) == {"at", "input", "kind", "model", "ok", "stt_sec", "first_audio_sec"}
 
 
+def test_records_hold_the_route_when_the_agent_reports_one(tmp_path):
+    path = tmp_path / "t.jsonl"
+    timing = TurnTiming("voice")
+    timing.route = "direct:search_local"
+    save(timing, path)
+    assert json.loads(path.read_text(encoding="utf-8"))["route"] == "direct:search_local"
+
+
+def test_report_can_split_by_route_and_skip_older_rows(tmp_path):
+    path = tmp_path / "t.jsonl"
+    base = {"kind": "llm", "model": "neuracpu", "input": "voice", "ok": True}
+    rows = [
+        {**base, "at": "2026-11-27T13:00:00+00:00", "reply_audio_sec": 99.0},
+        {
+            **base,
+            "at": "2026-12-13T10:00:00+00:00",
+            "route": "fast:forward",
+            "reply_audio_sec": 0.9,
+        },
+        {
+            **base,
+            "at": "2026-12-13T10:01:00+00:00",
+            "route": "fast:forward",
+            "reply_audio_sec": 1.1,
+        },
+        {**base, "at": "2026-12-13T10:02:00+00:00", "reply_audio_sec": 5.0},
+        {
+            **base,
+            "at": "2026-12-13T10:03:00+00:00",
+            "route": "direct:search_local",
+            "reply_audio_sec": 6.0,
+        },
+    ]
+    path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+
+    table = summarize(load(path), by_route=True, since="2026-12-13")
+    assert set(table) == {
+        ("llm", "neuracpu", "voice", "fast:forward"),
+        ("llm", "neuracpu", "voice", "direct:search_local"),
+        ("llm", "neuracpu", "voice", "-"),  # 道のない行
+    }
+    assert table[("llm", "neuracpu", "voice", "fast:forward")]["n"] == "2"
+    # 分けなければ従来どおり（--since の前の行は数えない）
+    assert summarize(load(path), since="2026-12-13")[("llm", "neuracpu", "voice")]["n"] == "4"
+
+
 def test_tests_never_write_to_the_real_data_directory():
     assert timings_path() == Path(os.environ[TIMINGS_ENV])
     assert "turn_timings" not in str(timings_path())
@@ -133,7 +179,31 @@ def test_gui_records_a_chat_turn(window):  # noqa: F811
     record = saved_records()[0]
     assert (record["input"], record["kind"], record["ok"]) == ("text", "llm", True)
     assert record["reply_ready_sec"] <= record["reply_audio_sec"]
+    assert "route" not in record  # 道を返さない Agent（Gemini など）
     assert wait_until(lambda: "[Time]" in win.chat_history.toPlainText(), app)
+
+
+def test_gui_records_the_route_the_agent_took(window):  # noqa: F811
+    win, client, app = window
+
+    class Agent:
+        last_action = "direct:search_local"
+
+    with (
+        patch("src.agents.graph.create_agent_graph", return_value=Agent()),
+        patch.object(
+            win,
+            "_invoke_agent_with_recovery",
+            AsyncMock(
+                return_value={"messages": [HumanMessage("▲は何秒？"), AIMessage("0.4秒です。")]}
+            ),
+        ),
+        patch.object(win, "_remember_turn"),
+    ):
+        send_chat(win, "▲は何秒？")
+        assert wait_until(lambda: len(saved_records()) == 1, app)
+
+    assert saved_records()[0]["route"] == "direct:search_local"
 
 
 def test_gui_records_voice_turns_with_transcription_time(window):  # noqa: F811

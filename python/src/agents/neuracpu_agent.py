@@ -589,6 +589,8 @@ class NeuraCPUAgent(LocalAgent):
         text = message_text(latest)
         self._turn += 1
         self._messages = messages
+        # このターンに通った道（応答時間の記録と評価で読む）。前のターンの値を残さない
+        self.last_action = None
         quick = self._name_or_greeting(text)
         if quick is not None:
             return quick
@@ -608,12 +610,14 @@ class NeuraCPUAgent(LocalAgent):
             if not HOW_TO.search(text):
                 answer = await answer_state_question(text, self._status_client)
                 if answer is not None:
+                    self.last_action = "state"
                     return answer
             # はっきりした調べものは、判断の LLM を待たずに調べる（CPU で0.5〜1.5秒縮む）
             direct = await self._direct_search(text)
             if direct is not None:
                 return direct
         else:
+            self.last_action = "look"
             return await self._look(text)
 
         self._last_prompt = None

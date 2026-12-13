@@ -40,6 +40,10 @@ class TurnTiming:
         self.stt_sec = stt_sec
         self.kind = "llm"  # llm、look、stop、speech_command
         self.model: Optional[str] = None
+        # Agent がこのターンに通った道（NeuraCPU の Agent の last_action。
+        # 例: direct:search_local）。同じモデルでも、走行の即答と資料の検索では
+        # 時間が一桁違うので分けて集計する
+        self.route: Optional[str] = None
         self.ok = True
         self.marks: Dict[str, float] = {}
 
@@ -58,6 +62,7 @@ class TurnTiming:
             "kind": self.kind,
             "model": self.model,
             "ok": self.ok,
+            **({"route": self.route} if self.route else {}),
             "stt_sec": self.stt_sec,
             "first_audio_sec": self.first_audio(),
             **{f"{name}_sec": value for name, value in self.marks.items()},

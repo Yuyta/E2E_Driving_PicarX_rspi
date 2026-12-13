@@ -1,6 +1,11 @@
 """記録した応答時間を、会話の種類とモデルごとに集計する。
 
 uv run python -m src.metrics.turn_report
+uv run python -m src.metrics.turn_report --by-route --since 2026-12-13
+
+--by-route は Agent が通った道（走行の即答、資料の検索など）でも分ける。
+道が記録されていない古い行は「-」。
+--since はその日時（UTC、ISO 形式の先頭）以降の行だけを数える。切り替えの前後を比べる時に使う。
 """
 
 import argparse
@@ -39,16 +44,21 @@ def percentile(values: List[float], ratio: float) -> float:
     return ordered[index]
 
 
-def summarize(records: Iterable[dict]) -> Dict[Tuple[str, str, str], Dict[str, Optional[str]]]:
-    groups: Dict[Tuple[str, str, str], List[dict]] = defaultdict(list)
+def summarize(
+    records: Iterable[dict], by_route: bool = False, since: str = ""
+) -> Dict[Tuple[str, ...], Dict[str, Optional[str]]]:
+    groups: Dict[Tuple[str, ...], List[dict]] = defaultdict(list)
     for record in records:
-        if record.get("ok"):
-            key = (
-                record.get("kind") or "-",
-                record.get("model") or "-",
-                record.get("input") or "-",
-            )
-            groups[key].append(record)
+        if not record.get("ok") or str(record.get("at") or "") < since:
+            continue
+        key: Tuple[str, ...] = (
+            record.get("kind") or "-",
+            record.get("model") or "-",
+            record.get("input") or "-",
+        )
+        if by_route:
+            key += (record.get("route") or "-",)
+        groups[key].append(record)
 
     table = {}
     for key, rows in sorted(groups.items()):
@@ -67,18 +77,21 @@ def summarize(records: Iterable[dict]) -> Dict[Tuple[str, str, str], Dict[str, O
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--file", type=Path, default=None)
+    parser.add_argument("--by-route", action="store_true", help="Agent が通った道でも分ける")
+    parser.add_argument("--since", default="", help="この日時（UTC）以降だけ。例: 2026-12-13")
     args = parser.parse_args()
     path = args.file or timings_path()
-    table = summarize(load(path))
+    table = summarize(load(path), by_route=args.by_route, since=args.since)
     if not table:
         print(f"記録がありません: {path}")
         return
 
-    header = ["種類", "モデル", "入力", "回数"] + [label for _, label in COLUMNS]
+    header = ["種類", "モデル", "入力"] + (["道"] if args.by_route else []) + ["回数"]
+    header += [label for _, label in COLUMNS]
     print("値は秒。中央値 / 90パーセンタイル。入力が終わった時からの時間")
     print(" | ".join(header))
-    for (kind, model, input_kind), cells in table.items():
-        row = [kind, model, input_kind, cells["n"]]
+    for key, cells in table.items():
+        row = list(key) + [cells["n"]]
         row += [cells[column] or "-" for column, _ in COLUMNS]
         print(" | ".join(row))
 

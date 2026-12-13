@@ -586,6 +586,8 @@ class PicarxMainWindow(QMainWindow):
                 timing.mark(REPLY_READY)
                 # 切り替えた時は、実際に答えたモデルを記録する
                 timing.model = self._agent_model.value if self._agent_model else None
+                route = getattr(self._agent_graph, "last_action", None)
+                timing.route = route if isinstance(route, str) else None
                 messages = result.get("messages", [])
                 response, speech = self._reply_from_messages(messages)
                 self._chat_messages.extend(messages[len(self._chat_messages) :])

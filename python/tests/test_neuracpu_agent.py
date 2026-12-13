@@ -401,6 +401,15 @@ async def test_clear_document_question_skips_the_routing_llm():
     agent._llm.ainvoke.assert_not_awaited()
 
 
+async def test_each_turn_records_its_own_route():
+    """応答時間の記録が前のターンの道を引き継がない"""
+    agent = make_agent(direct=True)
+    await say(agent, "▲を押すと何秒進む？")
+    assert agent.last_action == "direct:search_local"
+    await say(agent, "電池どう？")
+    assert agent.last_action == "state"
+
+
 async def test_news_question_goes_straight_to_the_web():
     agent = make_agent(direct=True, answer="晴れです。")
     await say(agent, "今日の東京の天気は？")
