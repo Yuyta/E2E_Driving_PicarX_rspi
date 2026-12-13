@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from src.metrics import turn_timing
 from src.metrics.turn_report import load, summarize
 from src.metrics.turn_timing import (
     ACK_AUDIO,
@@ -202,18 +203,13 @@ def test_gui_records_a_chat_turn(window):  # noqa: F811
 def test_gui_records_the_route_the_agent_took(window):  # noqa: F811
     win, client, app = window
 
-    class Agent:
-        last_action = "direct:search_local"
+    async def answer():
+        turn_timing.report_route("direct:search_local")  # NeuraCPU の Agent が報告する
+        return {"messages": [HumanMessage("▲は何秒？"), AIMessage("0.4秒です。")]}
 
     with (
-        patch("src.agents.graph.create_agent_graph", return_value=Agent()),
-        patch.object(
-            win,
-            "_invoke_agent_with_recovery",
-            AsyncMock(
-                return_value={"messages": [HumanMessage("▲は何秒？"), AIMessage("0.4秒です。")]}
-            ),
-        ),
+        patch("src.agents.graph.create_agent_graph", return_value=object()),
+        patch.object(win, "_invoke_agent_with_recovery", AsyncMock(side_effect=answer)),
         patch.object(win, "_remember_turn"),
     ):
         send_chat(win, "▲は何秒？")

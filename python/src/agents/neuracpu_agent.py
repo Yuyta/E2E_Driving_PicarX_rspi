@@ -42,6 +42,7 @@ from src.agents.local_agent import (
 )
 from src.config import settings
 from src.llm_factory import LLMFactory
+from src.metrics.turn_timing import report_route
 from src.neuracpu import errors as search_errors
 from src.neuracpu.client import SearchResult, Source, shared_client
 from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
@@ -132,7 +133,11 @@ TIME_SENSITIVE = re.compile(
 )
 # 「調べて」は、手元の資料を指す語があれば資料、なければ Web
 SEARCH_REQUEST = re.compile(r"調べて|探して")
-LOCAL_CUES = re.compile(r"マニュアル|資料|説明書|使い方|画面|Control Center|コントロールセンター")
+# 手元の資料（操作マニュアル・画面の説明）を指す語。ボタンを押す話は画面の操作の質問
+# （「▲を押すと」は声では「上を押すと」と書き起こされる。2026-12-13 の実機）
+LOCAL_CUES = re.compile(
+    r"マニュアル|資料|説明書|使い方|画面|ボタン|押す|押し|Control Center|コントロールセンター"
+)
 MEMORY_MISS = ("見つかりません", "分かりません", "わかりません", "ありません")
 CITATION = re.compile(r"\s*[\[［]\d+[\]］]")
 NOT_FOUND = "調べましたが、答えは見つかりませんでした。"
@@ -409,6 +414,11 @@ def correct_route(action: str, text: str) -> str:
         return "knowledge"
     if action == "stop" and QUESTION.search(text):
         return "search_local"
+    # 資料を指す語があれば、会話や一般知識として答えず資料を調べる。LLM は手元の資料を
+    # 知らないので、作り話になる（「コントロールセンターを開くコマンド教えて」が
+    # 「教習で」と書き起こされ、ありもしないコマンドを答えた。2026-12-13 の実機）
+    if action in ("reply", "knowledge") and LOCAL_CUES.search(text):
+        return "search_local"
     if action == "search_local" and WEB_CUES.search(text) and not LOCAL_CUES.search(text):
         return "search_web"
     if action not in ("reply", "search_web"):
@@ -624,7 +634,8 @@ class NeuraCPUAgent(LocalAgent):
         self._deferred: List[Deferred] = []
         self._deferred_task: Optional[asyncio.Task] = None
         self._on_deferred: Optional[Callable[[str, Reply], None]] = None
-        # 評価と応答時間の記録用: 直前のターンで選んだ行動
+        # 評価用: 直前のターンで選んだ行動。応答時間の記録は、ターンが重なっても混ざらない
+        # report_route の箱から読む
         self._last_action: Optional[str] = None
 
     @property
@@ -640,6 +651,7 @@ class NeuraCPUAgent(LocalAgent):
             task = None
         if task is not None and task is self._deferred_task:
             return
+        report_route(value)
         self._last_action = value
 
     def set_deferred_handler(self, handler: Optional[Callable[[str, Reply], None]]) -> None:

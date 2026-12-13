@@ -10,6 +10,7 @@ import json
 import os
 import threading
 import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Dict, Optional
@@ -26,6 +27,33 @@ REPLY_AUDIO = "reply_audio"  # 返事が流れ始めた
 _write_lock = threading.Lock()
 
 
+class RouteBox:
+    """1つのターンで Agent が通った道を受け取る箱"""
+
+    def __init__(self):
+        self.value: Optional[str] = None
+
+
+# 会話の画面はターンを並行して進める（答えを待つ間に次の質問ができる）。道を Agent の
+# 1つの値から読むと、後から始まったターンが前のターンの道を消した（2026-12-13 の実機）。
+# 箱は ContextVar に置く。子のタスク（asyncio.wait_for など）も同じ箱を書き換えられる
+_turn_route: ContextVar[Optional[RouteBox]] = ContextVar("turn_route", default=None)
+
+
+def track_route() -> RouteBox:
+    """今のタスクと、そこから始まるタスクで報告される道を受け取る箱を用意する"""
+    box = RouteBox()
+    _turn_route.set(box)
+    return box
+
+
+def report_route(route: Optional[str]) -> None:
+    """Agent が通った道を、今のターンの箱へ入れる（箱がなければ何もしない）"""
+    box = _turn_route.get()
+    if box is not None:
+        box.value = route
+
+
 class TurnTiming:
     def __init__(
         self,
@@ -40,7 +68,7 @@ class TurnTiming:
         self.stt_sec = stt_sec
         self.kind = "llm"  # llm、look、stop、speech_command
         self.model: Optional[str] = None
-        # Agent がこのターンに通った道（NeuraCPU の Agent の last_action。
+        # Agent がこのターンに通った道（NeuraCPU の Agent が report_route で報告する。
         # 例: direct:search_local）。同じモデルでも、走行の即答と資料の検索では
         # 時間が一桁違うので分けて集計する
         self.route: Optional[str] = None

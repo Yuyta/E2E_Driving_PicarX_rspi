@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -34,6 +35,7 @@ from src.agents.neuracpu_agent import (
 from src.config import ModelPreset
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
+from src.metrics.turn_timing import track_route
 from src.neuracpu import errors as search_errors
 from src.neuracpu.client import SearchResult, Source
 from tests.test_local_agent import make_status_client, make_tools
@@ -255,6 +257,10 @@ async def test_prompt_offers_search_actions():
         ("search_local", "マニュアルの最新の手順は？", "search_local"),  # 資料を指せば資料
         ("stop", "緊急停止の解除はどうするの？", "search_local"),  # 質問は止まる指示ではない
         ("stop", "危ないからやめて", "stop"),
+        # 資料を指す語があれば、会話・一般知識として作り話をしない（2026-12-13 の実機）
+        ("reply", "コントロールセンターを開くコマンド教習で", "search_local"),
+        ("knowledge", "上を押すと何秒進む", "search_local"),
+        ("knowledge", "Control Centerの画面には何がある？", "search_local"),
     ],
 )
 def test_correct_route_only_fixes_replies(action, text, expected):
@@ -529,6 +535,34 @@ async def test_each_turn_records_its_own_route():
     assert agent.last_action == "direct:search_local"
     await say(agent, "電池どう？")
     assert agent.last_action == "state"
+
+
+async def test_overlapping_turns_each_record_their_own_route():
+    """答えを待つ間に次の質問をしても、各ターンの道が入れ替わらない（2026-12-13 の実機）"""
+
+    class SlowSearch(FakeSearch):
+        def __init__(self):
+            super().__init__({"local": MANUAL})
+            self.release = asyncio.Event()
+
+        async def search(self, kind, query, max_chars=700):
+            await self.release.wait()
+            return await super().search(kind, query, max_chars)
+
+    search = SlowSearch()
+    agent = make_agent(direct=True, search=search)
+
+    async def turn(text):
+        box = track_route()
+        await say(agent, text)
+        return box.value
+
+    slow = asyncio.create_task(turn("▲を押すと何秒進む？"))
+    await asyncio.sleep(0)  # 検索で待つところまで進める
+    assert await turn("電池どう？") == "state"
+    assert not slow.done()  # 前のターンはまだ検索を待っている
+    search.release.set()
+    assert await slow == "direct:search_local"
 
 
 async def test_news_question_goes_straight_to_the_web():

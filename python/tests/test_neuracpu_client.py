@@ -21,6 +21,7 @@ from src.neuracpu import errors, search_profile, service_command
 from src.neuracpu import launcher as launcher_module
 from src.neuracpu.client import (
     API_MAJOR,
+    WARM_QUERY,
     NeuraCPUClient,
     SearchClient,
     client_from_settings,
@@ -283,6 +284,62 @@ async def test_question_does_not_wait_for_a_slow_first_start(respx_mock):
     second = await client.search("local", "x")
     assert second.ok and launcher.started == 1
     assert not client.preparing()
+
+
+def searches_with_a_slow_warm_up(respx_mock):
+    """最初の検索（WARM_QUERY）だけ release まで返らない /search。届いた語を順に残す"""
+    release = threading.Event()
+    queries = []
+
+    def search(request):
+        query = json.loads(request.content)["query"]
+        queries.append(query)
+        if query == WARM_QUERY:
+            release.wait(5)
+        return httpx.Response(200, json=SEARCH_NOW)
+
+    respx_mock.post("/search").mock(side_effect=search)
+    return release, queries
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_started_server_is_used_only_after_its_first_search(respx_mock):
+    """NeuraCPU は最初の検索で埋め込みモデルを読む（2026-12-13 の実機で15秒を超えた）。
+    起動した検索サーバーには一度検索させ、その間の質問は「準備中」で返す"""
+    down(respx_mock)
+    release, queries = searches_with_a_slow_warm_up(respx_mock)
+    launcher = FakeLauncher(respx_mock)
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=0.05)
+
+    first = await client.search("local", "x")
+    assert first.error_kind == errors.STARTING
+    assert client.preparing()
+
+    release.set()
+    second = await client.search("local", "x")
+    assert second.ok and not client.preparing()
+    assert queries == [WARM_QUERY, "x"] and launcher.started == 1
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_failed_first_search_does_not_keep_the_server_preparing(respx_mock):
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock)
+    respx_mock.post("/search").mock(
+        side_effect=[httpx.ReadTimeout("slow"), httpx.Response(200, json=SEARCH_NOW)]
+    )
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=1)
+    assert (await client.search("local", "x")).ok
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_server_already_running_is_not_searched_first(respx_mock):
+    """自分で起動していない（前から動いている、URL だけの）検索サーバーには余計な検索をしない"""
+    respx_mock.get("/health").respond(json=HEALTH_NOW)
+    _, queries = searches_with_a_slow_warm_up(respx_mock)
+    client = NeuraCPUClient(BASE, launcher=FakeLauncher(respx_mock))
+    assert (await client.search("local", "x")).ok
+    assert queries == ["x"]
 
 
 @pytest.mark.respx(base_url=BASE)
