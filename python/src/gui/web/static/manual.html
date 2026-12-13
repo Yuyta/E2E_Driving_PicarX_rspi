@@ -22,7 +22,7 @@
 
   <h3 id="start-safety">安全のきまり</h3>
   <ul>
-    <li>画面右上の <span class="kbd-red">■ 緊急停止</span> は、どの画面からでも押せます。Pi に緊急停止を送り、動いている走行のジョブも止めます。解除するまで、Pi は走行を受け付けません。</li>
+    <li>画面右上の <span class="kbd-red">■ 緊急停止</span> は、どの画面からでも押せます。押すと Pi に緊急停止を送り、動いている走行のジョブも止めます。解除するまで、Pi は走行を受け付けません（車は動きません）。</li>
     <li><span class="badge moves">車体が動く</span> の付いたツールは、安全の確認にチェックを入れないと起動できません。周りに人・物・段差がないこと、すぐ緊急停止できることを確かめてから起動します。</li>
     <li>車体が動くジョブを止める時は、ジョブの画面の「■ 車体を止めて終了」を使います。Pi に停止を送ってから PC のプロセスを止めます。<em>Pi の自律走行は、PC のプロセスを止めても続くため</em>です。</li>
   </ul>
@@ -115,7 +115,7 @@
       <tr><td><span class="badge stage-archived">廃止</span></td><td>以前は使っていたが、新しい版に替えた</td></tr>
     </tbody>
   </table>
-  <p>採否は <code>models/registry.json</code> に、前後の採否・時刻・理由付きで残ります。「トレーサビリティの確認」が <span class="health error">要対応</span> のモデルは、「有効」にしても有効なモデルとして扱いません。</p>
+  <p>モデルを採用したかどうか（採否）は <code>models/registry.json</code> に、前後の採否・時刻・理由付きで記録されます。「トレーサビリティの確認」が <span class="health error">要対応</span> のモデルは、「有効」にしても有効なモデルとして扱いません。</p>
   <p>モデル詳細のタブ:</p>
   <ul>
     <li><b>概要</b>: 確認の結果（ONNX があるか、どのコミットで学習したか、データが学習時のままか）、要点、採否の履歴</li>
@@ -178,7 +178,7 @@
       <tr><td>AI のモデル</td><td>会話に使う LLM を選びます。既定は設定の値です。「NeuraCPU（CPU・資料と Web を自動で検索）」は PC の CPU だけで動き、この説明書や <code>python/data/knowledge</code> に置いた資料、Web（Wikipedia、または Brave の API キーがあれば Brave）を、話した内容に合わせて AI が自分で調べて答えます。答えには出典が付きます</td></tr>
       <tr><td>カメラ</td><td>1秒ごとに更新します。「今の画像を取得」ですぐ取り直します。最小化している間は取りに行きません</td></tr>
       <tr><td>センサー</td><td>前方の距離（2秒ごと）と床センサーの値</td></tr>
-      <tr><td>手動操作</td><td>▲▼ で 0.4 秒だけ前進・後退（速さ 30）、◀ ▶ で舵を左右へ、● で中央へ。「床を校正」は、車体を床に置いた状態で段差の基準を測ります</td></tr>
+      <tr><td>手動操作</td><td>▲（上のボタン）を押すと 0.4 秒だけ前に進み、▼（下のボタン）を押すと 0.4 秒だけ後ろに下がります。手で動かす時の速さは 30 です。◀ ▶（左右のボタン）で舵を左右へ、● で中央へ。「床を校正」は、車体を床に置いた状態で段差の基準を測ります</td></tr>
       <tr><td>会話</td><td>文字を入れて <kbd>Enter</kbd> か「送信」。「🎤 押して話す」は押している間だけ PC のマイクで録音し、離すと送ります（音声の追加パッケージが必要）</td></tr>
     </tbody>
   </table>
@@ -225,7 +225,7 @@
       <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>元に戻す</td></tr>
     </tbody>
   </table>
-  <p>ラベルは <code>data/annotations/&lt;セッション&gt;.json</code> に、変えるたびに保存します。元の走行データは書き換えません。学習は <code>configs/train.toml</code> の <code>annotations = true</code> でこのラベルを使います。</p>
+  <p>付けたラベルは <code>data/annotations/&lt;セッション&gt;.json</code> に保存されます（変えるたびに自動で保存します）。元の走行データは書き換えません。学習は <code>configs/train.toml</code> の <code>annotations = true</code> でこのラベルを使います。</p>
   <table class="args">
     <thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead>
     <tbody>
