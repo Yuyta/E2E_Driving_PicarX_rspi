@@ -270,15 +270,19 @@ async def test_question_does_not_wait_for_a_slow_first_start(respx_mock):
     down(respx_mock)
     launcher = FakeLauncher(respx_mock, comes_up=False)
     client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=0.05)
+    assert not client.preparing()  # まだ起動していない
 
     first = await client.search("local", "x")
     assert first.error_kind == errors.STARTING and "準備中" in first.error
+    # 待たずに分かる（会話の Agent は、次の質問で20秒待たずに「あとで答える」にできる）
+    assert client.preparing()
 
     # 準備ができたら、起動し直さずに使う
     respx_mock.get("/health").respond(json=HEALTH_NOW)
     respx_mock.post("/search").respond(json=SEARCH_NOW)
     second = await client.search("local", "x")
     assert second.ok and launcher.started == 1
+    assert not client.preparing()
 
 
 @pytest.mark.respx(base_url=BASE)

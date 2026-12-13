@@ -7,6 +7,7 @@
 import asyncio
 import re
 import threading
+import time
 from typing import Callable, List, Optional
 
 from src.voice.breath import add_breath_pauses
@@ -19,6 +20,9 @@ MAX_SENTENCE_CHARS = 60
 COMMA = re.compile(r"(?<=[、,])")
 # 停止の要求が届く前に次の文を送ると、次の文まで止まってしまう
 STOP_WAIT_SEC = 2.0
+# Pi の読み上げの速さの目安（1秒の文字数）。Pi は再生の終わりを知らせないので、送った文の長さから
+# 読み終わる時刻を見積もる。会話の切れ目を待つ用途なので、ゆっくりめ（長め）に見積もる
+CHARS_PER_SEC = 6.0
 
 
 def _split_long(sentence: str) -> List[str]:
@@ -53,9 +57,17 @@ def split_sentences(text: str) -> List[str]:
 class Speaker:
     """Pi のスピーカーへの発話を1か所で管理する"""
 
-    def __init__(self, client, on_error: Optional[Callable[[Exception], None]] = None):
+    def __init__(
+        self,
+        client,
+        on_error: Optional[Callable[[Exception], None]] = None,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         self._client = client
         self._on_error = on_error
+        self._clock = clock
+        # 送った文を Pi が読み終わる見込みの時刻（clock の値）
+        self._busy_until = 0.0
         self._generation = 0
         self._generation_lock = threading.Lock()
         self._order: Optional[asyncio.Lock] = None
@@ -86,12 +98,26 @@ class Speaker:
                 if self.generation != generation:
                     return False
                 await self._client.speak(sentence)
+                # Pi は受け取った文を順に読むので、前の文を読み終えてから読み始める
+                self._busy_until = (
+                    max(self._busy_until, self._clock()) + len(sentence) / CHARS_PER_SEC
+                )
                 if index == 0 and on_first_sentence:
                     on_first_sentence()
         return self.generation == generation
 
+    @property
+    def busy_until(self) -> float:
+        """読み上げが終わる見込みの時刻（clock の値）。読んでいなければ過去の時刻"""
+        return self._busy_until
+
+    def sending(self) -> bool:
+        """Pi へ文を送っている途中か"""
+        return self._order is not None and self._order.locked()
+
     def interrupt(self) -> None:
         """送っていない文を捨て、Pi の再生を止める。どのスレッドからでも呼べ、待たずに戻る。"""
+        self._busy_until = 0.0
         with self._generation_lock:
             self._generation += 1
             self._pending_stops += 1

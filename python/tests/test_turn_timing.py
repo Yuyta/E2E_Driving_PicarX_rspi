@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -152,6 +153,21 @@ async def test_speaker_reports_when_the_first_sentence_is_queued():
     assert order == ["一文目です。", "*", "二文目です。"]
 
 
+@pytest.mark.asyncio
+async def test_speaker_estimates_when_the_pi_finishes_reading():
+    clock = Clock()
+    client = AsyncMock()
+    client.speak = AsyncMock(return_value=True)
+    client.stop_speech_sync = lambda: None
+    speaker = Speaker(client, clock=clock)
+    await speaker.say("一二三四五六。七八九十一二。")  # 7文字ずつ2文
+    # 2文目は1文目を読み終えてから読む: 100 + 7/6 + 7/6
+    assert speaker.busy_until == pytest.approx(100 + 14 / 6)
+    assert not speaker.sending()
+    speaker.interrupt()  # 止めたら読み終わりを待たない
+    assert speaker.busy_until == 0.0
+
+
 def saved_records():
     path = timings_path()
     if not path.exists():
@@ -219,6 +235,34 @@ def test_gui_records_voice_turns_with_transcription_time(window):  # noqa: F811
     assert (record["input"], record["kind"]) == ("voice", "stop")
     assert record["stt_sec"] is not None
     assert record["stopped_sec"] <= record["reply_audio_sec"]
+
+
+def test_deferred_answer_waits_until_the_conversation_is_quiet(window, monkeypatch):  # noqa: F811
+    """検索の準備中に聞かれた質問の答えは、考え中のターンが終わって少したってから話す"""
+    from src.agents.local_agent import Reply
+    from src.gui import app as gui_app
+
+    win, client, app = window
+    client.speak = AsyncMock(return_value=True)
+    monkeypatch.setattr(gui_app, "DEFERRED_GAP_SEC", 0.2)
+    monkeypatch.setattr(gui_app, "DEFERRED_POLL_SEC", 0.02)
+    win._turns_in_flight = 1  # 別の会話を考え中
+    reply = Reply("「天気は」の件ですが、晴れです。", "「天気は」の件ですが、晴れです。")
+
+    async def deliver():
+        win._on_deferred_reply("天気は？", reply)
+
+    with patch.object(win, "_remember_reply") as remember:
+        win._async_call(deliver()).result(timeout=2)
+        assert not wait_until(lambda: client.speak.await_count > 0, app, timeout=0.5)
+
+        win._turns_in_flight = 0
+        win._last_activity = time.monotonic()
+        assert wait_until(lambda: client.speak.await_count > 0, app)
+    assert "の件ですが、晴れです" in win.chat_history.toPlainText()
+    assert client.speak.await_args_list[0].args[0].startswith("「天気は」の件ですが")
+    assert win._chat_messages[-1].content == reply.text
+    remember.assert_called_once_with(reply.speech)
 
 
 def test_failed_turns_are_recorded_as_not_ok(window):  # noqa: F811
