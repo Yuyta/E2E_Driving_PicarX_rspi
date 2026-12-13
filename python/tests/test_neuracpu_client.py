@@ -8,6 +8,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -259,7 +261,61 @@ async def test_server_that_never_gets_ready_is_a_start_failure(respx_mock):
     launcher = FakeLauncher(respx_mock, comes_up=False)
     client = NeuraCPUClient(BASE, launcher=launcher, start_timeout=0.05, poll_interval=0.01)
     result = await client.search("local", "x")
-    assert result.error_kind == errors.START_FAILED and "時間内" in result.error
+    assert result.error_kind == errors.START_FAILED and "以内に準備できません" in result.error
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_question_does_not_wait_for_a_slow_first_start(respx_mock):
+    """索引を作っている間の質問は「準備中」で返し、準備は背景で続ける"""
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock, comes_up=False)
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=0.05)
+
+    first = await client.search("local", "x")
+    assert first.error_kind == errors.STARTING and "準備中" in first.error
+
+    # 準備ができたら、起動し直さずに使う
+    respx_mock.get("/health").respond(json=HEALTH_NOW)
+    respx_mock.post("/search").respond(json=SEARCH_NOW)
+    second = await client.search("local", "x")
+    assert second.ok and launcher.started == 1
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_still_starting_turns_into_failure_after_the_limit(respx_mock):
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock, comes_up=False)
+    client = NeuraCPUClient(
+        BASE, launcher=launcher, start_timeout=0.2, poll_interval=0.01, ask_wait=0.05
+    )
+    assert (await client.search("local", "x")).error_kind == errors.STARTING
+    threading.Event().wait(0.25)
+    result = await client.search("local", "x")
+    assert result.error_kind == errors.START_FAILED and launcher.started == 1
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_warm_up_waiting_does_not_hold_back_a_question(respx_mock):
+    """背景の準備が長く待っていても、質問は自分の待ち時間で返る"""
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock, comes_up=False)
+    client = NeuraCPUClient(
+        BASE, launcher=launcher, start_timeout=5, poll_interval=0.01, ask_wait=0.05
+    )
+    warmed = []
+    warm = threading.Thread(target=lambda: warmed.append(client.ensure_started()))
+    warm.start()
+    try:
+        began = time.monotonic()
+        result = await client.search("local", "x")
+        assert result.error_kind == errors.STARTING
+        assert time.monotonic() - began < 2
+        assert launcher.started == 1
+    finally:
+        respx_mock.get("/health").respond(json=HEALTH_NOW)
+        warm.join(timeout=5)
+    # 背景の準備は待ち続け、準備ができた所で使える状態になる
+    assert warmed and warmed[0].chunks == HEALTH_NOW["chunks"]
 
 
 async def test_config_error_is_reported_without_network():

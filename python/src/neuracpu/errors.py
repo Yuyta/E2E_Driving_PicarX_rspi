@@ -7,6 +7,8 @@
 NOT_CONFIGURED = "not_configured"
 # 検索サーバーを起動できなかった、または起動中に終わった・時間内に準備できなかった
 START_FAILED = "start_failed"
+# 検索サーバーは動いているが、まだ準備中（初回の索引作りなど）。少し待てば使える
+STARTING = "starting"
 # 接続できない（止まっている、つながらない）
 UNAVAILABLE = "unavailable"
 # 検索が時間内に返らなかった
@@ -16,7 +18,15 @@ INCOMPATIBLE = "incompatible"
 # 検索サーバーは動いているが、検索の処理で失敗した
 SERVER_ERROR = "server_error"
 
-KINDS = (NOT_CONFIGURED, START_FAILED, UNAVAILABLE, TIMEOUT, INCOMPATIBLE, SERVER_ERROR)
+KINDS = (
+    NOT_CONFIGURED,
+    START_FAILED,
+    STARTING,
+    UNAVAILABLE,
+    TIMEOUT,
+    INCOMPATIBLE,
+    SERVER_ERROR,
+)
 
 
 class SearchServiceError(Exception):

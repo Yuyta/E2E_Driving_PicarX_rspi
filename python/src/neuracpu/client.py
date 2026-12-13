@@ -23,6 +23,7 @@ from src.neuracpu.errors import (
     NOT_CONFIGURED,
     SERVER_ERROR,
     START_FAILED,
+    STARTING,
     TIMEOUT,
     UNAVAILABLE,
     SearchServiceError,
@@ -31,8 +32,13 @@ from src.neuracpu.launcher import LocalLauncher
 
 # 読める /health の API の版（major）。古い NeuraCPU は版を返さないので 1 とみなす
 API_MAJOR = 1
-# 初回は埋め込みモデルの読み込みと資料の索引作りがあるので長めに待つ
-START_TIMEOUT_SEC = 120.0
+# 起動してから準備ができるまでの上限。これを過ぎても準備できなければ起動の失敗とする。
+# 検索の設定を変えた後の初回は索引を作り直すので長い（2026-12-08 にこの PC で110秒。
+# 負荷が高いとさらに延びる）。NeuraCPU は索引ができるまで /health に答えない
+START_TIMEOUT_SEC = 600.0
+# 質問の途中で、準備中の検索サーバーを待つ長さ。過ぎたら「準備中」と答えて待たせない
+# （準備は背景で続く）。索引がある時の起動は3〜4秒（2026-12-13 にこの PC で測定）
+ASK_WAIT_SEC = 20.0
 SEARCH_TIMEOUT_SEC = 15.0
 HEALTH_TIMEOUT_SEC = 1.0
 START_POLL_SEC = 0.5
@@ -189,23 +195,33 @@ class NeuraCPUClient:
         config_error: str = "",
         start_timeout: float = START_TIMEOUT_SEC,
         poll_interval: float = START_POLL_SEC,
+        ask_wait: float = ASK_WAIT_SEC,
     ):
         self.http = SearchClient(base_url)
         self.launcher = launcher
         self.config_error = config_error
         self.start_timeout = start_timeout
         self.poll_interval = poll_interval
+        self.ask_wait = ask_wait
         self.info: Optional[ServiceInfo] = None
         self._lock = threading.Lock()
+        # 今の検索サーバーを起動した時刻（time.monotonic）。準備の上限はここから数える
+        self._started_at: Optional[float] = None
 
     @property
     def base_url(self) -> str:
         return self.http.base_url
 
-    def ensure_started(self) -> ServiceInfo:
-        """使える状態にする（同期。背景スレッドで呼ぶ）。使えなければ SearchServiceError"""
+    def ensure_started(self, wait: Optional[float] = None) -> ServiceInfo:
+        """使える状態にする（同期。背景スレッドで呼ぶ）。使えなければ SearchServiceError。
+
+        wait を渡すと、準備中の検索サーバーをその秒数だけ待ち、まだなら STARTING で返す。
+        渡さなければ準備の上限（start_timeout）まで待つ（会話の前の準備や計測で使う）。
+        """
         if self.config_error:
             raise SearchServiceError(NOT_CONFIGURED, self.config_error)
+        # 起動は1回だけにする。待つ間は鍵を持たない（背景の準備が待っている間も、
+        # 質問の側は自分の wait で返れるように）
         with self._lock:
             try:
                 self.info = self.http.health()
@@ -215,12 +231,17 @@ class NeuraCPUClient:
                     raise
             if not self.launcher.running():
                 self.launcher.start()
-            return self._wait_until_ready()
+                self._started_at = time.monotonic()
+            elif self._started_at is None:
+                self._started_at = time.monotonic()
+            started_at = self._started_at
+        return self._wait_until_ready(started_at, wait)
 
-    def _wait_until_ready(self) -> ServiceInfo:
+    def _wait_until_ready(self, started_at: float, wait: Optional[float]) -> ServiceInfo:
         log = self.launcher.log_file
-        deadline = time.monotonic() + self.start_timeout
-        while time.monotonic() < deadline:
+        deadline = started_at + self.start_timeout
+        give_up = deadline if wait is None else min(deadline, time.monotonic() + wait)
+        while True:
             if self.launcher.exited():
                 reason = self.launcher.exit_reason()
                 detail = f"{reason}。記録: {log}" if reason else f"記録: {log}"
@@ -233,10 +254,20 @@ class NeuraCPUClient:
             except SearchServiceError as error:
                 if error.kind != UNAVAILABLE:
                     raise
+            now = time.monotonic()
+            if now >= deadline:
+                raise SearchServiceError(
+                    START_FAILED,
+                    f"NeuraCPU の検索サーバーが {self.start_timeout:.0f} 秒以内に準備できません"
+                    f"（記録: {log}）",
+                )
+            if now >= give_up:
+                raise SearchServiceError(
+                    STARTING,
+                    f"NeuraCPU の検索サーバーはまだ準備中です（起動から {now - started_at:.0f} 秒。"
+                    f"資料の索引を作っている時は数分かかります。記録: {log}）",
+                )
             threading.Event().wait(self.poll_interval)
-        raise SearchServiceError(
-            START_FAILED, f"NeuraCPU の検索サーバーが時間内に準備できません（記録: {log}）"
-        )
 
     def warm_up(self) -> None:
         """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す"""
@@ -254,7 +285,7 @@ class NeuraCPUClient:
 
     async def search(self, kind: str, query: str, max_chars: int = 700) -> SearchResult:
         try:
-            await asyncio.to_thread(self.ensure_started)
+            await asyncio.to_thread(self.ensure_started, self.ask_wait)
         except SearchServiceError as error:
             return SearchResult(False, kind, error=str(error), error_kind=error.kind)
         except OSError as error:

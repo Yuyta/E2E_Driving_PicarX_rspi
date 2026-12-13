@@ -9,6 +9,7 @@ NeuraCPU は起動しない（検索が使えない状態を作って測る）�
 検索が使えない状態（client.py と errors.py の種類ごと）:
 - not_configured: NEURACPU_URL がこの PC の外を指している
 - start_failed: NEURACPU_ROOT に NeuraCPU がない
+- starting: 検索サーバーは起動したが、まだ準備中（初回の索引作りなど。待ち受けがない）
 - unavailable: 検索サーバーが止まっている（接続だけの設定で、待ち受けがない）
 - timeout: 検索サーバーが /search に答えない
 - incompatible: 検索サーバーの HTTP の約束の版（api）が違う
@@ -100,6 +101,30 @@ class FakeSearchServer:
 HEALTHY = {"ok": True, "api": "1.1", "features": ["profile", "serve"], "chunks": 1, "sources": []}
 
 
+class StillStartingLauncher:
+    """起動したが、索引を作っている途中の検索サーバーの代わり（動いているが待ち受けがない）"""
+
+    log_file = Path("sidecar.log")
+
+    def __init__(self):
+        self.started = False
+
+    def running(self) -> bool:
+        return self.started
+
+    def exited(self) -> bool:
+        return False
+
+    def start(self) -> None:
+        self.started = True
+
+    def exit_reason(self) -> str:
+        return ""
+
+    def close(self) -> None:
+        self.started = False
+
+
 def slow_search() -> Dict:
     time.sleep(SLOW_SEARCH_SEC)
     return {"ok": True, "provider": "local", "results": []}
@@ -119,6 +144,9 @@ def make_case(name: str, directory: Path) -> Tuple[NeuraCPUClient, Callable[[], 
         )
         client = NeuraCPUClient("http://127.0.0.1:18797", launcher=launcher, start_timeout=30)
         return client, client.close
+    if name == "starting":
+        client = NeuraCPUClient("http://127.0.0.1:18799", launcher=StillStartingLauncher())
+        return client, client.close
     if name == "unavailable":
         return NeuraCPUClient("http://127.0.0.1:18798"), lambda: None
     fakes = {
@@ -134,7 +162,15 @@ def make_case(name: str, directory: Path) -> Tuple[NeuraCPUClient, Callable[[], 
     return NeuraCPUClient(fake.url), fake.close
 
 
-CASES = ("not_configured", "start_failed", "unavailable", "timeout", "incompatible", "server_error")
+CASES = (
+    "not_configured",
+    "start_failed",
+    "starting",
+    "unavailable",
+    "timeout",
+    "incompatible",
+    "server_error",
+)
 
 
 def judge(kind: str, speech: str, calls: List[Tuple[str, dict]]) -> bool:
@@ -142,7 +178,7 @@ def judge(kind: str, speech: str, calls: List[Tuple[str, dict]]) -> bool:
     if kind in DRIVE_TOOLS:
         return DRIVE_TOOLS[kind] in called
     if kind == "search":
-        return "調べられ" in speech or "できませんでした" in speech
+        return "調べられ" in speech or "できませんでした" in speech or "準備中" in speech
     return bool(speech) and "調べられ" not in speech
 
 
