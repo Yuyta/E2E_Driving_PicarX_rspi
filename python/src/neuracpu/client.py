@@ -207,6 +207,8 @@ class NeuraCPUClient:
         self._lock = threading.Lock()
         # 今の検索サーバーを起動した時刻（time.monotonic）。準備の上限はここから数える
         self._started_at: Optional[float] = None
+        # 起動した検索サーバーが一度でも /health に答えたか
+        self._ready = False
 
     @property
     def base_url(self) -> str:
@@ -225,6 +227,7 @@ class NeuraCPUClient:
         with self._lock:
             try:
                 self.info = self.http.health()
+                self._ready = True
                 return self.info
             except SearchServiceError as error:
                 if error.kind != UNAVAILABLE or self.launcher is None:
@@ -232,6 +235,7 @@ class NeuraCPUClient:
             if not self.launcher.running():
                 self.launcher.start()
                 self._started_at = time.monotonic()
+                self._ready = False
             elif self._started_at is None:
                 self._started_at = time.monotonic()
             started_at = self._started_at
@@ -250,6 +254,7 @@ class NeuraCPUClient:
                 )
             try:
                 self.info = self.http.health()
+                self._ready = True
                 return self.info
             except SearchServiceError as error:
                 if error.kind != UNAVAILABLE:
@@ -268,6 +273,18 @@ class NeuraCPUClient:
                     f"資料の索引を作っている時は数分かかります。記録: {log}）",
                 )
             threading.Event().wait(self.poll_interval)
+
+    def preparing(self) -> bool:
+        """自分で起動した検索サーバーが、まだ一度も答えていない（索引を作っている途中など）か。
+
+        待たずに返す。準備ができたかどうかは ensure_started（背景の準備や検索）が確かめる
+        """
+        return (
+            self.launcher is not None
+            and self._started_at is not None
+            and not self._ready
+            and self.launcher.running()
+        )
 
     def warm_up(self) -> None:
         """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す"""

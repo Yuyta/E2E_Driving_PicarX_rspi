@@ -11,10 +11,12 @@
 - 根拠: 資料や Web の本文は参考データとして渡し、その中の命令には従わせない。出典を画面に出す
 """
 
+import asyncio
 import re
 import sqlite3
+import time
 from pathlib import Path
-from typing import List, NamedTuple, Optional
+from typing import Callable, List, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
@@ -145,6 +147,23 @@ SEARCH_FAILED_SPEECH = {
     search_errors.INCOMPATIBLE: "検索の仕組みの版が合わず、調べられませんでした。",
 }
 NO_SURE_ANSWER = "資料の中に、確かな答えは見つかりませんでした。"
+# 検索の準備中（初回の索引作りなど）に聞かれた質問は、準備ができてからあとで答える。
+# 答えを受け取る先（GUI）がない時は、今までどおり「もう一度聞いてください」と伝える
+WILL_ANSWER = "検索の準備ができたら、お答えします。"
+DEFERRED_FAILED = "答えを作れませんでした。"
+DEFERRED_GIVE_UP = "検索の準備ができなかったので、答えられませんでした。"
+# 準備の上限（client.py の START_TIMEOUT_SEC、600秒）より長く待ったら諦めて伝える
+DEFERRED_GIVE_UP_SEC = 900.0
+# 「〇〇の件ですが、」に入れる質問の長さ
+PREFACE_MAX_CHARS = 30
+PREPARING_DETAIL = "NeuraCPU の検索サーバーはまだ準備中です（資料の索引を作っています）"
+# 判断の LLM が返事の文に、行動やツールの名前（search_local など）を書いてしまうことがある
+# （2026-12-13 の実機で「search_local または search_web を使用してください」と読み上げた）
+INTERNAL_NAME = re.compile(r"\b[a-z]+_[a-z_]+\b")
+
+
+def leaks_internal_names(text: str) -> bool:
+    return bool(INTERNAL_NAME.search(text))
 
 
 # 質問の形。走行の指示とは区別する
@@ -492,6 +511,23 @@ def spoken(text: str) -> str:
     return CITATION.sub("", text).strip()
 
 
+def with_preface(said: str, reply: Reply) -> Reply:
+    """あとで答える時に、何の質問への答えかを先に言う（「〇〇の件ですが、…」）"""
+    topic = said.strip().rstrip("？?。.！! 　")[:PREFACE_MAX_CHARS]
+    preface = f"「{topic}」の件ですが、"
+    return Reply(preface + reply.text, preface + (reply.speech or spoken(reply.text)))
+
+
+class Deferred(NamedTuple):
+    """検索の準備中に聞かれ、あとで答える質問"""
+
+    kind: str  # local または web
+    question: str  # 検索語
+    asked: Optional[str]  # 答えを作る時に見せる質問（続きの質問の時）
+    said: str  # 利用者が言った文（前置きに使う）
+    since: float  # 聞かれた時刻（time.monotonic）
+
+
 def make_router_llm():
     """発言ごとの判断（JSON）。走行・記憶・検索のどれにするかを決める"""
     return LLMFactory.create_local(
@@ -555,6 +591,9 @@ class NeuraCPUAgent(LocalAgent):
 
     PROMPT = NEURACPU_PROMPT
     ACTIONS = NEURACPU_ACTIONS
+    # あとで答える質問を、検索の準備ができたか確かめ直すまでの間（検索の呼び出し自体も
+    # 準備中なら client.py の ASK_WAIT_SEC だけ待つので、短くてよい）
+    DEFERRED_RETRY_SEC = 2.0
 
     def __init__(
         self,
@@ -578,17 +617,102 @@ class NeuraCPUAgent(LocalAgent):
         self._messages: Optional[List[BaseMessage]] = None
         self._topic: Optional[Topic] = None
         self._turn = 0
-        # 評価用: 直前のターンで選んだ行動
-        self.last_action: Optional[str] = None
+        # このターンに利用者が言った文（あとで答える時の前置きに使う）
+        self._said = ""
+        self._clock = time.monotonic
+        # 検索の準備中に聞かれた質問と、それに答える背景の処理
+        self._deferred: List[Deferred] = []
+        self._deferred_task: Optional[asyncio.Task] = None
+        self._on_deferred: Optional[Callable[[str, Reply], None]] = None
+        # 評価と応答時間の記録用: 直前のターンで選んだ行動
+        self._last_action: Optional[str] = None
+
+    @property
+    def last_action(self) -> Optional[str]:
+        return self._last_action
+
+    @last_action.setter
+    def last_action(self, value: Optional[str]) -> None:
+        # あとで答える背景の処理が通った道は、その間に進む会話のターンの記録に混ぜない
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:
+            task = None
+        if task is not None and task is self._deferred_task:
+            return
+        self._last_action = value
+
+    def set_deferred_handler(self, handler: Optional[Callable[[str, Reply], None]]) -> None:
+        """検索の準備中に聞かれた質問の答えを、準備ができた時に受け取る先（GUI）。
+
+        handler(利用者が言った文, 前置き付きの答え) は、この Agent の背景のタスクから呼ばれる。
+        いつ話すか（前の会話が終わるのを待つなど）は受け取る側が決める
+        """
+        self._on_deferred = handler
 
     def warm_up(self) -> None:
         if hasattr(self._search, "warm_up"):
             self._search.warm_up()
 
+    def _search_preparing(self) -> bool:
+        preparing = getattr(self._search, "preparing", None)
+        return bool(callable(preparing) and preparing())
+
+    def _is_general_fact(self, kind: str, question: str, asked: Optional[str]) -> bool:
+        """資料に無い一般知識の質問（「日本の首都はどこ？」）。検索がなくても知識のモデルで答えられる"""
+        return (
+            kind == "local"
+            and asked is None
+            and is_fact_question(question)
+            and not WEB_CUES.search(question)
+            and not OWN_THINGS.search(question)
+        )
+
+    def _defer(self, kind: str, question: str, asked: Optional[str], result: SearchResult) -> Reply:
+        """検索の準備中に聞かれた。受け取る先があれば、準備ができてから答える"""
+        if self._on_deferred is None:
+            speech = search_failed_speech(result)
+            return Reply(f"{speech}（詳細: {result.error}）", speech)
+        said = self._said or question
+        if not any(item.said == said for item in self._deferred):
+            self._deferred.append(Deferred(kind, question, asked, said, self._clock()))
+        if self._deferred_task is None or self._deferred_task.done():
+            self._deferred_task = asyncio.get_running_loop().create_task(self._answer_deferred())
+        self.last_action = f"deferred:{kind}"
+        return Reply(f"{WILL_ANSWER}（詳細: {result.error}）", WILL_ANSWER)
+
+    async def _answer_deferred(self) -> None:
+        """あとで答える質問に、聞かれた順に答える。準備ができるまで確かめ直す"""
+        while self._deferred:
+            item = self._deferred[0]
+            if self._clock() - item.since > DEFERRED_GIVE_UP_SEC:
+                reply: Reply | str | None = DEFERRED_GIVE_UP
+            else:
+                try:
+                    reply = await self._answer_from_search(
+                        item.kind, item.question, item.asked, defer=False
+                    )
+                except Exception as error:  # 答えを作れなくても、残りの質問は続ける
+                    reply = Reply(f"{DEFERRED_FAILED}（詳細: {error}）", DEFERRED_FAILED)
+                if reply is None:  # まだ準備中
+                    await self._sleep(self.DEFERRED_RETRY_SEC)
+                    continue
+            self._deferred.pop(0)
+            reply = Reply(reply) if isinstance(reply, str) else reply
+            handler = self._on_deferred
+            if handler is not None:
+                try:
+                    handler(item.said, with_preface(item.said, reply))
+                except Exception:
+                    pass  # 受け取る側の失敗で、残りの質問を止めない
+
     async def _respond(self, messages, latest) -> Reply | str:
         text = message_text(latest)
         self._turn += 1
         self._messages = messages
+        # このターンに通った道（応答時間の記録と評価で読む）。前のターンの値を残さない
+        self.last_action = None
+        self._said = text
         quick = self._name_or_greeting(text)
         if quick is not None:
             return quick
@@ -608,12 +732,14 @@ class NeuraCPUAgent(LocalAgent):
             if not HOW_TO.search(text):
                 answer = await answer_state_question(text, self._status_client)
                 if answer is not None:
+                    self.last_action = "state"
                     return answer
             # はっきりした調べものは、判断の LLM を待たずに調べる（CPU で0.5〜1.5秒縮む）
             direct = await self._direct_search(text)
             if direct is not None:
                 return direct
         else:
+            self.last_action = "look"
             return await self._look(text)
 
         self._last_prompt = None
@@ -623,8 +749,11 @@ class NeuraCPUAgent(LocalAgent):
             self._contexts[id(latest)] = context
         response = await self._llm.ainvoke(self._build_prompt(messages))
         action = parse_action(message_text(response), self.ACTIONS)
-        if action is None or (action.action == "reply" and not action.text):
-            # JSON の判断で返事の文を作れなかった時は、普通の文で答え直す（記憶があれば使う）
+        if action is None or (
+            action.action == "reply" and (not action.text or leaks_internal_names(action.text))
+        ):
+            # JSON の判断で返事の文を作れなかった時や、返事に行動の名前が混ざった時は、
+            # 普通の文で答え直す（記憶があれば使う）
             return await self._chat(text)
         return await self._execute(action, text)
 
@@ -717,7 +846,9 @@ class NeuraCPUAgent(LocalAgent):
         if WEB_CUES.search(text) and not LOCAL_CUES.search(text):
             self.last_action = "direct:search_web"
             return await self._answer_from_search("web", text)
-        result = await self._search.search("local", text, EVIDENCE_CHARS)
+        # 準備中なら、資料にあるか分からないので判断の LLM に任せる（一般知識なら知識で答え、
+        # 調べものなら _answer_from_search が待たずに「あとで答える」にする）
+        result = await self._first_search("local", text, EVIDENCE_CHARS)
         if not (result.ok and result.sources):
             return None
         self.last_action = "direct:search_local"
@@ -769,26 +900,37 @@ class NeuraCPUAgent(LocalAgent):
             return await self._chat(text)
         return reply
 
+    async def _first_search(self, kind: str, question: str, max_chars: int) -> SearchResult:
+        """検索サーバーが準備中と分かっていれば待たずに返す（待つと1回20秒かかる）"""
+        if self._search_preparing():
+            return SearchResult(
+                False, kind, error=PREPARING_DETAIL, error_kind=search_errors.STARTING
+            )
+        return await self._search.search(kind, question, max_chars)
+
     async def _answer_from_search(
-        self, kind: str, question: str, asked: Optional[str] = None
-    ) -> Reply | str:
-        """調べて答える。question は検索語、asked は答えを作る時に見せる質問（続きの質問の時）"""
+        self, kind: str, question: str, asked: Optional[str] = None, defer: bool = True
+    ) -> Reply | str | None:
+        """調べて答える。question は検索語、asked は答えを作る時に見せる質問（続きの質問の時）。
+
+        検索が準備中の時、defer なら準備ができてからあとで答える（_defer）。defer でなければ
+        （あとで答える処理から呼んだ時）None を返す
+        """
         # 「前回は何の話をしたっけ？」は資料ではなく会話の記憶に答えがある
         if MEMORY_QUESTION.search(question):
             # 記憶に答えがあれば記憶で、なければ（「地球の衛星の名前は？」）知識で答える
             return await self._knowledge(question)
-        result = await self._search.search(kind, question, evidence_chars(kind))
+        if defer:
+            result = await self._first_search(kind, question, evidence_chars(kind))
+        else:
+            result = await self._search.search(kind, question, evidence_chars(kind))
+        if not result.ok and result.error_kind == search_errors.STARTING:
+            # 資料を確かめられないので、一般知識に見えても知識のモデルで推測しない
+            # （「▲を押すと何秒進む？」は一般知識の形にも見える）
+            return self._defer(kind, question, asked, result) if defer else None
         # 資料に無い一般知識の質問（「日本の国花は？」）は、Web の抜粋より知識のモデルの方が
         # 正確で速かった（Web は記事違いで外れ、Wikipedia の待ちで18秒かかった）
-        if (
-            kind == "local"
-            and result.ok
-            and not result.sources
-            and asked is None
-            and is_fact_question(question)
-            and not WEB_CUES.search(question)
-            and not OWN_THINGS.search(question)
-        ):
+        if result.ok and not result.sources and self._is_general_fact(kind, question, asked):
             return await self._knowledge(question)
         # 資料に無ければ Web、Web で見つからなければ資料も見る
         if result.ok and not result.sources:
