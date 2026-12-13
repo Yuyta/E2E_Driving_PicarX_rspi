@@ -1,6 +1,6 @@
 # PiCar-X × NeuraCPU 統合境界の整理計画
 
-更新日: 2026-12-07
+更新日: 2026-12-13
 
 ## 目的
 
@@ -155,7 +155,7 @@ NeuraCPU側の既定値変更より先に、PiCar-Xが自分の検索設定を�
 - 索引ファイルの元の名前をindex_v3.npzからindex.npzにした（手順4の一部）。`--profile`を渡すとNeuraCPUがindex.<設定のID>.npzへ分けて保存し、索引の版もファイルの中で確かめるので、PiCar-XはNeuraCPUのINDEX_VERSIONに合わせた名前を持たない。切り替え後の最初の起動だけ索引を作り直す（実測44秒、2回目からは作り直しなしで約5秒）。古いindex_v3.npzなどは使われなくなる（data/は手で消してよい）。
 - `--profile`に対応していないNeuraCPU（3b059eb より前）では検索サーバーが起動しない。その時は記録から理由を読み、「NeuraCPUが古く、検索の設定（--profile）を受け付けません。NeuraCPUのリポジトリを新しくしてください」と返す。NeuraCPUがプロファイルの値を断った時は、その理由と直すファイル（knowledge_search.toml）を返す。
 - /healthのprofile（NeuraCPUが実際に使っている設定のID、NeuraCPUの/health api 1.1）を読み、ServiceInfo.profileに残す。古いNeuraCPUは返さないので空。
-- 残り: Agentの会話評価（Ollamaを使う）での基準値との比較は未実施。検索結果が同じなのでAgentへの入力は変わらない。確認が済んだことをNeuraCPU側へ伝え、NeuraCPUが自分の既定値を決め直す（NeuraCPU計画の手順1の3段目）。
+- 残り: Agentの会話評価（Ollamaを使う）での基準値との比較は未実施。検索結果が同じなのでAgentへの入力は変わらない。確認が済んだことをNeuraCPU側へ伝え、NeuraCPUが自分の既定値を決め直す（NeuraCPU計画の手順1の3段目）。→ 2026-12-13に済みとした（下の「手順2・5・6の締め」）。
 
 ### 2026-12-07（手順3・4: NeuraCPUの起動コマンド・登録コマンドの後）
 
@@ -235,7 +235,32 @@ NeuraCPUが自分の評価で、「資料に答えなし」の判定は話題の
 
 NeuraCPUが準備の進み具合を`/health`で返すようになれば、「あと何秒」と伝えられる。今は返さないので、PiCar-Xは起動からの秒数だけを画面に出す。
 
-未実施: 手順0の音声P50/P90と、実機の画面・音声での失敗時の動きの記録、手順5の残り、手順7の後戻り経路の削除。手順1のパッケージ名は変えないと決めた（手順1に理由）。
+### 2026-12-13（手順2・5・6の締め。PCだけでできる残り）
+
+**手順2の残り（済み）。** 次の3つから、PiCar-Xの会話評価を検索の設定の前後で測り直す必要はないとした。
+
+- 検索の結果: `--profile`なしと`--profile`ありで、49問×2つの長さの98件がすべて同じだった（12-07）。Agentに渡るのは検索の結果だけなので、Agentへの入力も同じ。
+- 会話の評価: `--profile`を渡した後の2つの起動経路の間で、288件の正誤が同じだった（12-07の表）。
+- NeuraCPU側の決定: NeuraCPUは自分の評価資料で既定値を測り直し、値を変えないと決めた（NeuraCPU計画の12-08、手順1の3段目）。PiCar-Xはプロファイルで6つの値をすべて渡しているので、NeuraCPUの既定値がこの先変わってもPiCar-Xの検索は変わらない。
+
+**手順5（済み）。** NeuraCPUは3つの検査を自分の評価資料（63問、2つのモデル）で測り、どれもNeuraCPUの部品にしないと決めた（NeuraCPU計画の12-09、SPEC.md「7.2 答えの検査」）。なので3つとも、PiCar-Xの発話の方針としてPiCar-Xが持つ。NeuraCPU本体には同じ処理の写しはない（評価スクリプトにだけ写しがある）。
+
+| 処理 | 持ち主 | 評価に使うもの | 引っかかった時に読み上げる言葉 |
+|---|---|---|---|
+| 根拠の検索・順位付け・抜粋 | NeuraCPU（`/search`） | NeuraCPUの`bench_search_profile.py`、PiCar-Xの`eval_agents`（manual・manual_heldout） | 検索の失敗は理由ごとの短い言葉（`SEARCH_FAILED_SPEECH`）。根拠が0件なら「調べましたが、答えは見つかりませんでした。」（`NOT_FOUND`） |
+| `is_broken_answer`（出典の番号だけなど、中身のない答え） | PiCar-X（`neuracpu_agent.py`） | `test_neuracpu_agent.py`の`test_is_broken_answer`・`test_empty_reply_falls_back_to_a_plain_answer`、NeuraCPUの`bench_answer_checks.py` | 根拠の一文があれば「資料には「…」とあります。」、なければ`NOT_FOUND` |
+| `ungrounded_numbers`（資料の答えに、根拠にない数がある） | PiCar-X | `test_ungrounded_numbers_are_detected`・`test_addresses_and_versions_in_the_evidence_are_grounded`・`test_ungrounded_answer_is_replaced_by_the_source_sentence`・`test_ungrounded_number_without_a_quotable_sentence_is_not_spoken`、`eval_agents`のmanual・manual_heldout | 数を含む80文字以内の一文があればその引用、なければ「資料の中に、確かな答えは見つかりませんでした。」（`NO_SURE_ANSWER`）。Webの答えは置き換えない |
+| `best_sentence`（上の2つで使う、引用する一文の選び方） | PiCar-X | `test_best_sentence_prefers_overlap` | 単独では読み上げない。選べなければ上の2つの「なければ」の言葉 |
+| 引用、短い返事、答えがない時の言い方 | PiCar-X | `eval_agents`の全組、`eval_failures` | 上の各行 |
+
+- 置き換えが実際にどれだけ起きているか: 12-07の288件では`NO_SURE_ANSWER`が1件（12-08に直した「127.0.0.1」の誤判定）、引用への置き換えは0件。12-08の49件ではどちらも0件。今はめったに起きない安全網として残す。
+- 答えのない時の言葉（`NOT_FOUND`・`NO_SURE_ANSWER`）は、評価の「資料にないと答えた」の判定（`UNKNOWN_MARKERS`）に入ることをテストで固定した。言葉を変えて評価がずれるのを防ぐ。
+
+**手順6（済み）。** `eval_data.py --write-qa`の形は、NeuraCPUの`bench_qa.py --qa-file`の約束（`[[質問, [期待する語, ...]], ...]`、期待する語が空なら資料に答えがない質問）と同じ。答えがないと判定する言葉（`UNKNOWN_MARKERS`）も、NeuraCPUの`scripts/qa_data.py`と同じ13個。PiCar-X人格の指示は`--write-system`・`--write-agent-system`で書き出す側から渡す（12-07）。書き出した形が`bench_qa.py`の読み方で読めることを、テストで固定した。
+
+**掃除。** `python/data/neuracpu/`の使われなくなった索引（`index.npz`・`index_v2.npz`・`index_v3.npz`）と、11-23・11-26の実験の索引（`python/data/neuracpu_bench/*.npz`）をごみ箱へ移した。`index.<設定のID>.npz`は後戻りの起動（uvがない時）が使うので、手順7まで残す。`data/`はgitに入らない。
+
+未実施: 手順0の音声P50/P90と、実機の画面・音声での失敗時の動きの記録、手順7の統合受け入れと後戻り経路の削除（実機と音声が要る）。手順1のパッケージ名は変えないと決めた（手順1に理由）。
 
 ## 変更しない安全境界
 

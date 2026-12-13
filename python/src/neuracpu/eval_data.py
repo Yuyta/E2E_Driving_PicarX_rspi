@@ -12,7 +12,8 @@ NeuraCPU のベンチマークを PiCar-X の条件で測る時は、質問と P
     uv run python -m src.neuracpu.eval_data --write-qa picarx_qa.json
         --write-system picarx_answer.txt --write-agent-system picarx_agent.txt
 
-- picarx_qa.json: bench_qa.py の --qa-file
+- picarx_qa.json: bench_qa.py の --qa-file。形は NeuraCPU との約束で [[質問, [期待する語, ...]], ...]
+  （期待する語が空なら資料に答えがない質問）。UNKNOWN_MARKERS も NeuraCPU の qa_data.py と同じにする
 - picarx_answer.txt: bench_qa.py の --system-file（Agent が資料で答える時の指示 ANSWER_PROMPT）
 - picarx_agent.txt: bench_speed.py の --agent-system-file（Agent の判断の指示 NEURACPU_PROMPT）
 """
