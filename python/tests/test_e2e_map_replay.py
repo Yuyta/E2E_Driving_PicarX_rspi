@@ -58,6 +58,35 @@ def test_human_corrections_are_aligned_to_the_takeover_start(tmp_path):
     assert steps[3].distance_cm is None  # 反射がない距離は書かない
 
 
+def test_takeovers_are_matched_by_the_clock_not_by_their_number(tmp_path):
+    # PC は触り直すたびに数えるので、Pi の2回目が PC の3回目になる（2026-11-15 の走行で起きた）
+    def hand(takeover, start, seconds):
+        return [
+            {
+                "timestamp": 1000.0 + start + 0.1 * i,
+                "takeover_id": takeover,
+                "command": {"speed": 50, "steering_deg": 10},
+            }
+            for i in range(int(seconds * 10))
+        ]
+
+    auto = [(0.0, 3.0), (20.0, 30.0), (45.0, 50.0)]
+    run = make_run(
+        tmp_path,
+        cycles=[drive(a + 0.1 * i) for a, b in auto for i in range(int((b - a) * 10))],
+        events=[
+            {"kind": "human", "takeover_id": 1, "elapsed_s": 3.0, "time": 1003.0},
+            {"kind": "human", "takeover_id": 2, "elapsed_s": 30.0, "time": 1030.0},
+        ],
+        labels=hand(1, 3.1, 2) + hand(2, 12.1, 3) + hand(3, 30.1, 10),
+    )
+    steps, _, skipped = load_steps(run)
+    human = [s.t for s in steps if s.source == "human"]
+    assert skipped == [] and len(human) == 150
+    assert not any(a <= t < b - 0.15 for t in human for a, b in auto)  # 自律走行とは重ならない
+    assert sum(12.0 <= t < 15.2 for t in human) == 30  # Pi に記録のない触り直しも正しい時刻に入る
+
+
 def test_takeovers_without_a_start_are_skipped(tmp_path):
     run = make_run(
         tmp_path,

@@ -4,9 +4,10 @@
 時刻の順に読み、指令した速度と舵角で推測航法をやり直し、前方の距離を地図に書く。人がパッドで
 引き継いだ区間は、PC が記録した修正操作（`data/interventions/<走行ID>/labels.jsonl`）で埋める。
 
-時刻のそろえ方: Pi の記録は走行の開始からの秒（`t`）。修正操作は PC の時計なので、Pi の時計が
-ずれていてもよいように、引き継ぎごとに Pi が記録した開始の時刻（`interventions.jsonl` の
-`elapsed_s`）へ、その引き継ぎの最初のフレームを合わせる。
+時刻のそろえ方: Pi の記録は走行の開始からの秒（`t`）、修正操作は PC の時計。差は1回の走行の中では
+一定なので、Pi が記録した引き継ぎの開始（`interventions.jsonl` の `elapsed_s`）と PC の引き継ぎの
+最初のフレームが一番多く合う差を、走行ごとに1つ選ぶ。`takeover_id` では合わせない。PC は人がパッドを
+触り直すたびに、Pi は自律走行を止めた時だけ数えるので、同じ番号が別の引き継ぎを指すことがある。
 
 1つの記録の後は、次の記録までか、指令の期限（TTL）までのどちらか短い間だけ、その速度と舵角で
 動いたとみなす。障害物や段差で止まっている周期は動かない。
@@ -15,6 +16,7 @@
 
 限界: 指令を元にした推定で、実際の動きではない。車輪の空転や、舵の中心のずれ（2026-11 の床の走行では
 舵 0 で毎秒約 14° 左へ曲がっていた。`--drift_dps 14` で足せる）の分だけ実際の道とずれる。
+人の操作を Pi の安全装置が断ったかは修正操作の記録に残らないので、断られた分も動いたとみなす。
 
 使い方:
     uv run python -m src.e2e.mapping.replay --run data/runs/20261116_215858
@@ -27,6 +29,7 @@ import json
 import math
 import statistics
 import sys
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -38,6 +41,8 @@ except ImportError:
 
 DEFAULT_TTL_MS = 400
 DEFAULT_OUT_DIR = Path("data") / "maps"
+# PC と Pi の引き継ぎの開始を同じものとみなす差（秒）。実測のばらつきは 0.1 秒以内
+SAME_START_S = 0.5
 
 
 @dataclass
@@ -80,6 +85,39 @@ def _number(value) -> Optional[float]:
     return None
 
 
+def _clock_shift(
+    starts: List[Dict], first_ts: Dict[int, float], moving_ts: List[float], driving_t: List[float]
+) -> Optional[float]:
+    """PC の時刻に足すと Pi の走行の秒になる差。Pi に引き継ぎの開始の記録がなければ None
+
+    開始どうしの組を1つずつ試し、ほかの開始も一番多く合う差を選ぶ。同じなら、人が動かしている間に
+    Pi が自律走行していないもの、それも同じなら、2つの時計の差が小さいものにする"""
+    candidates = []
+    for start in starts:
+        at = _number(start.get("elapsed_s"))
+        if at is None:
+            continue
+        clock = _number(start.get("time"))
+        for ts in first_ts.values():
+            candidates.append((at - ts, abs(ts - clock) if clock is not None else 0.0))
+
+    def score(candidate: Tuple[float, float]) -> Tuple[int, int, float]:
+        shift, clock_gap = candidate
+        matched = sum(
+            any(abs(ts + shift - start["elapsed_s"]) <= SAME_START_S for ts in first_ts.values())
+            for start in starts
+            if _number(start.get("elapsed_s")) is not None
+        )
+        overlap = 0
+        for ts in moving_ts:
+            i = bisect_left(driving_t, ts + shift)
+            if 0 < i < len(driving_t) and driving_t[i] - driving_t[i - 1] <= SAME_START_S:
+                overlap += 1
+        return matched, -overlap, -clock_gap
+
+    return max(candidates, key=score)[0] if candidates else None
+
+
 def load_steps(
     run_dir: Path, corrections_dir: Optional[Path] = None
 ) -> Tuple[List[Step], int, List[int]]:
@@ -112,33 +150,38 @@ def load_steps(
             )
         )
 
-    # 人の修正操作。引き継ぎごとに、Pi が記録した開始の時刻へそろえる
+    # 人の修正操作。PC の時計を、走行ごとに1つの差で Pi の時刻へそろえる
     skipped: List[int] = []
     corrections_dir = corrections_dir or (run_dir.parent.parent / "interventions" / run_dir.name)
     labels = _read_jsonl(Path(corrections_dir) / "labels.jsonl")
     if labels:
-        starts = {
-            row.get("takeover_id"): _number(row.get("elapsed_s"))
+        starts = [
+            row
             for row in _read_jsonl(run_dir / "interventions.jsonl")
             if row.get("kind") == "human" and row.get("takeover_id") is not None
-        }
+        ]
+        labels = [
+            row
+            for row in labels
+            if row.get("takeover_id") is not None and _number(row.get("timestamp")) is not None
+        ]
         first_ts: Dict[int, float] = {}
         for row in labels:
-            takeover = row.get("takeover_id")
-            ts = _number(row.get("timestamp"))
-            if takeover is None or ts is None:
-                continue
-            start = starts.get(takeover)
-            if start is None:
-                if takeover not in skipped:
-                    skipped.append(takeover)
-                continue
-            first_ts.setdefault(takeover, ts)
+            first_ts.setdefault(row["takeover_id"], float(row["timestamp"]))
+        moving_ts = [
+            float(row["timestamp"]) for row in labels if (row.get("command") or {}).get("speed")
+        ]
+        driving_t = sorted(s.t for s in steps if s.speed != 0)
+        shift = _clock_shift(starts, first_ts, moving_ts, driving_t)
+        if shift is None:
+            skipped = list(first_ts)
+            labels = []
+        for row in labels:
             command = row.get("command") or {}
             far = bool(row.get("distance_far"))
             steps.append(
                 Step(
-                    t=start + (ts - first_ts[takeover]),
+                    t=float(row["timestamp"]) + shift,
                     speed=int(command.get("speed") or 0),
                     steer_deg=float(command.get("steering_deg") or 0),
                     distance_cm=None if far else _number(row.get("distance_cm")),

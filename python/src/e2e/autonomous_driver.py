@@ -217,8 +217,14 @@ class RemoteAutonomousDriver:
         # 続きから使う時は、前回の終わりの位置と向きに車を置いてから始める（推測航法なので）
         self.map_file = Path(map_file).with_suffix(".npz") if map_file else None
         if self.enable_mapping:
+            calibration = odometry_calibration()  # 実測の速度とホイールベース（MAP-7）
             if self.map_file and self.map_file.is_file():
                 self.grid_map = OccupancyGridMap.load(self.map_file)
+                # これから走る分は、保存した時ではなく今の校正で書く（装備を替えると変わる）
+                self.grid_map.speed_scale = calibration.get(
+                    "speed_scale", self.grid_map.speed_scale
+                )
+                self.grid_map.wheelbase = calibration.get("wheelbase_m", self.grid_map.wheelbase)
                 print(f"Loaded map: {self.map_file}")
             else:
                 self.grid_map = OccupancyGridMap(
@@ -226,7 +232,7 @@ class RemoteAutonomousDriver:
                     grid_height=grid_size,
                     cell_size_m=cell_size_m,
                     decay_rate=decay_rate,
-                    **odometry_calibration(),  # 実測の速度とホイールベース（MAP-7）
+                    **calibration,
                 )
             self.visualizer = MapVisualizer(self.grid_map, display_scale=3)
 
