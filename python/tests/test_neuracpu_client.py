@@ -281,6 +281,7 @@ async def test_question_does_not_wait_for_a_slow_first_start(respx_mock):
     # 準備ができたら、起動し直さずに使う
     respx_mock.get("/health").respond(json=HEALTH_NOW)
     respx_mock.post("/search").respond(json=SEARCH_NOW)
+    client.ask_wait = 5.0  # 最初の検索（_warm）が終わればすぐ返る
     second = await client.search("local", "x")
     assert second.ok and launcher.started == 1
     assert not client.preparing()
