@@ -36,7 +36,14 @@ from src.gui.theme import APP_STYLE
 from src.memory.events import EventRecorder
 from src.memory.store import get_memory_store
 from src.metrics import turn_timing
-from src.metrics.turn_timing import ACK_AUDIO, REPLY_AUDIO, REPLY_READY, STOPPED, TurnTiming
+from src.metrics.turn_timing import (
+    ACK_AUDIO,
+    REPLY_AUDIO,
+    REPLY_READY,
+    STOPPED,
+    TurnTiming,
+    track_route,
+)
 from src.models import DriveDirection
 from src.picarx_client.client import PicarxClient
 from src.vision.local_vlm import ACKNOWLEDGEMENT, is_look_question, shared_vision
@@ -586,6 +593,8 @@ class PicarxMainWindow(QMainWindow):
                 self._last_activity = time.monotonic()
 
         async def run_turn():
+            # このターンの道だけを受け取る（並行する別のターンの道と混ざらない）
+            route = track_route()
             try:
                 speech_text = self._speech_text_from_command(text)
                 if speech_text is not None:
@@ -611,8 +620,7 @@ class PicarxMainWindow(QMainWindow):
                 timing.mark(REPLY_READY)
                 # 切り替えた時は、実際に答えたモデルを記録する
                 timing.model = self._agent_model.value if self._agent_model else None
-                route = getattr(self._agent_graph, "last_action", None)
-                timing.route = route if isinstance(route, str) else None
+                timing.route = route.value
                 messages = result.get("messages", [])
                 response, speech = self._reply_from_messages(messages)
                 self._chat_messages.extend(messages[len(self._chat_messages) :])

@@ -21,12 +21,13 @@ from src.neuracpu import errors, search_profile, service_command
 from src.neuracpu import launcher as launcher_module
 from src.neuracpu.client import (
     API_MAJOR,
+    WARM_QUERY,
     NeuraCPUClient,
     SearchClient,
     client_from_settings,
 )
 from src.neuracpu.errors import SearchServiceError
-from src.neuracpu.launcher import LEGACY_INDEX_CACHE, LocalLauncher
+from src.neuracpu.launcher import LocalLauncher
 from src.neuracpu.search_profile import DEFAULT_PROFILE
 
 BASE = "http://127.0.0.1:18765"
@@ -285,6 +286,62 @@ async def test_question_does_not_wait_for_a_slow_first_start(respx_mock):
     assert not client.preparing()
 
 
+def searches_with_a_slow_warm_up(respx_mock):
+    """最初の検索（WARM_QUERY）だけ release まで返らない /search。届いた語を順に残す"""
+    release = threading.Event()
+    queries = []
+
+    def search(request):
+        query = json.loads(request.content)["query"]
+        queries.append(query)
+        if query == WARM_QUERY:
+            release.wait(5)
+        return httpx.Response(200, json=SEARCH_NOW)
+
+    respx_mock.post("/search").mock(side_effect=search)
+    return release, queries
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_started_server_is_used_only_after_its_first_search(respx_mock):
+    """NeuraCPU は最初の検索で埋め込みモデルを読む（2026-12-13 の実機で15秒を超えた）。
+    起動した検索サーバーには一度検索させ、その間の質問は「準備中」で返す"""
+    down(respx_mock)
+    release, queries = searches_with_a_slow_warm_up(respx_mock)
+    launcher = FakeLauncher(respx_mock)
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=0.05)
+
+    first = await client.search("local", "x")
+    assert first.error_kind == errors.STARTING
+    assert client.preparing()
+
+    release.set()
+    second = await client.search("local", "x")
+    assert second.ok and not client.preparing()
+    assert queries == [WARM_QUERY, "x"] and launcher.started == 1
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_failed_first_search_does_not_keep_the_server_preparing(respx_mock):
+    down(respx_mock)
+    launcher = FakeLauncher(respx_mock)
+    respx_mock.post("/search").mock(
+        side_effect=[httpx.ReadTimeout("slow"), httpx.Response(200, json=SEARCH_NOW)]
+    )
+    client = NeuraCPUClient(BASE, launcher=launcher, poll_interval=0.01, ask_wait=1)
+    assert (await client.search("local", "x")).ok
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_server_already_running_is_not_searched_first(respx_mock):
+    """自分で起動していない（前から動いている、URL だけの）検索サーバーには余計な検索をしない"""
+    respx_mock.get("/health").respond(json=HEALTH_NOW)
+    _, queries = searches_with_a_slow_warm_up(respx_mock)
+    client = NeuraCPUClient(BASE, launcher=FakeLauncher(respx_mock))
+    assert (await client.search("local", "x")).ok
+    assert queries == ["x"]
+
+
 @pytest.mark.respx(base_url=BASE)
 async def test_still_starting_turns_into_failure_after_the_limit(respx_mock):
     down(respx_mock)
@@ -462,21 +519,10 @@ def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
     assert "terminate" in calls and not launcher.running()
 
 
-def test_launcher_falls_back_to_the_old_start_only_without_uv(tmp_path, monkeypatch):
+def test_launcher_without_uv_is_a_start_failure(tmp_path, monkeypatch):
+    # 従来の起動（.venv の Python で search_server.py）へは戻らない
     monkeypatch.setattr(service_command, "find_uv", lambda: None)
-    root = fake_neuracpu(tmp_path)
-    launcher = LocalLauncher(root, 18800, write_profile(tmp_path))
-    command, _ = run_launcher(launcher, uv=None)[0]
-    assert command[0] == str(launcher.legacy_python)
-    assert command[3] == str(root / "search_server.py")
-    assert command[command.index("--cache-file") + 1] == str(LEGACY_INDEX_CACHE)
-    assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
-
-
-def test_launcher_without_uv_or_the_venv_is_a_start_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(service_command, "find_uv", lambda: None)
-    (tmp_path / "NeuraCPU").mkdir()
-    launcher = LocalLauncher(tmp_path / "NeuraCPU", 18765, write_profile(tmp_path))
+    launcher = LocalLauncher(fake_neuracpu(tmp_path), 18765, write_profile(tmp_path))
     with pytest.raises(SearchServiceError) as error:
         run_launcher(launcher, uv=None)
     assert error.value.kind == errors.START_FAILED and "uv sync" in str(error.value)
@@ -613,11 +659,6 @@ def test_exit_reason_ignores_earlier_runs(tmp_path):
     launcher = started_launcher(tmp_path, log_before=old)
     write_log("Traceback (most recent call last):\nMemoryError\n")
     assert launcher.exit_reason() == ""
-
-
-def test_index_file_name_does_not_follow_neuracpu_index_version():
-    # 索引の版と設定ごとの名前は NeuraCPU が決める（index.<設定の ID>.npz）
-    assert LEGACY_INDEX_CACHE.name == "index.npz"
 
 
 def test_old_neuracpu_without_serve_is_explained(tmp_path):

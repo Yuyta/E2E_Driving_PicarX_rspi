@@ -42,6 +42,11 @@ ASK_WAIT_SEC = 20.0
 SEARCH_TIMEOUT_SEC = 15.0
 HEALTH_TIMEOUT_SEC = 1.0
 START_POLL_SEC = 0.5
+# 索引があっても、NeuraCPU は埋め込みモデルを最初の検索で読み込む。CPU が混んでいると
+# 最初の検索が SEARCH_TIMEOUT_SEC を超え、質問が検索なしで答えられた（2026-12-13 の実機）。
+# 起動した検索サーバーには、使う前に一度この語で検索させる。待つ上限は長めにする
+WARM_QUERY = "PiCar-X"
+WARM_SEARCH_TIMEOUT_SEC = 180.0
 
 
 @dataclass
@@ -163,6 +168,14 @@ class SearchClient:
             ) from error
         return parse_health(response.status_code, _json(response))
 
+    def warm(self, timeout: float = WARM_SEARCH_TIMEOUT_SEC) -> None:
+        """結果を使わない検索で、検索に使うモデルを読み込ませる（同期。失敗は呼び出し元へ）"""
+        httpx.post(
+            f"{self.base_url}/search",
+            json={"kind": "local", "query": WARM_QUERY, "max_chars": 50},
+            timeout=timeout,
+        )
+
     async def search(self, kind: str, query: str, max_chars: int = 700) -> SearchResult:
         try:
             async with httpx.AsyncClient(timeout=self.search_timeout) as client:
@@ -207,8 +220,12 @@ class NeuraCPUClient:
         self._lock = threading.Lock()
         # 今の検索サーバーを起動した時刻（time.monotonic）。準備の上限はここから数える
         self._started_at: Optional[float] = None
-        # 起動した検索サーバーが一度でも /health に答えたか
+        # 起動した検索サーバーが /health に答え、最初の検索（_warm）も終えたか
         self._ready = False
+        # 起動した検索サーバーへの最初の検索。1回だけ背景で行い、終われば（失敗しても）set
+        self._warm_lock = threading.Lock()
+        self._warm_thread: Optional[threading.Thread] = None
+        self._warmed = threading.Event()
 
     @property
     def base_url(self) -> str:
@@ -226,20 +243,44 @@ class NeuraCPUClient:
         # 質問の側は自分の wait で返れるように）
         with self._lock:
             try:
-                self.info = self.http.health()
-                self._ready = True
-                return self.info
+                info = self.http.health()
             except SearchServiceError as error:
                 if error.kind != UNAVAILABLE or self.launcher is None:
                     raise
-            if not self.launcher.running():
+                info = None
+            if info is not None and not self._needs_warm():
+                self.info = info
+                self._ready = True
+                return self.info
+            if info is None and not self.launcher.running():
                 self.launcher.start()
                 self._started_at = time.monotonic()
                 self._ready = False
+                self._warm_thread = None
+                self._warmed.clear()
             elif self._started_at is None:
                 self._started_at = time.monotonic()
             started_at = self._started_at
         return self._wait_until_ready(started_at, wait)
+
+    def _needs_warm(self) -> bool:
+        """自分で起動した検索サーバーの最初の検索が、まだ終わっていないか"""
+        return self._started_at is not None and not self._warmed.is_set()
+
+    def _warm_once(self) -> None:
+        with self._warm_lock:
+            if self._warm_thread is not None:
+                return
+            self._warm_thread = threading.Thread(target=self._warm, daemon=True)
+            self._warm_thread.start()
+
+    def _warm(self) -> None:
+        try:
+            self.http.warm()
+        except Exception:
+            pass  # 間に合わなくても、最初の質問の検索で読み込む（今までどおり）
+        finally:
+            self._warmed.set()
 
     def _wait_until_ready(self, started_at: float, wait: Optional[float]) -> ServiceInfo:
         log = self.launcher.log_file
@@ -254,8 +295,11 @@ class NeuraCPUClient:
                 )
             try:
                 self.info = self.http.health()
-                self._ready = True
-                return self.info
+                # 最初の検索が終わるまでは準備中のまま（この質問の待ち時間だけ待つ）
+                self._warm_once()
+                if self._warmed.wait(max(0.0, give_up - time.monotonic())):
+                    self._ready = True
+                    return self.info
             except SearchServiceError as error:
                 if error.kind != UNAVAILABLE:
                     raise
@@ -275,7 +319,8 @@ class NeuraCPUClient:
             threading.Event().wait(self.poll_interval)
 
     def preparing(self) -> bool:
-        """自分で起動した検索サーバーが、まだ一度も答えていない（索引を作っている途中など）か。
+        """自分で起動した検索サーバーが、まだ使える状態でない（索引を作っている途中や、
+        最初の検索でモデルを読み込んでいる途中）か。
 
         待たずに返す。準備ができたかどうかは ensure_started（背景の準備や検索）が確かめる
         """

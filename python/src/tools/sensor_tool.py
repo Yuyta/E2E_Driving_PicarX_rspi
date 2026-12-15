@@ -1,6 +1,7 @@
 from langchain_core.tools import tool
 
 from src.picarx_client.client import PicarxClient
+from src.tools.errors import describe_error
 
 _client = PicarxClient()
 
@@ -12,7 +13,7 @@ async def read_distance() -> str:
         distance = await _client.get_ultrasonic()
         return f"前方障害物までの距離: {distance:.1f}cm"
     except Exception as e:
-        return f"距離測定エラー: {str(e)}"
+        return f"距離測定エラー: {describe_error(e)}"
 
 
 @tool
@@ -22,4 +23,4 @@ async def read_grayscale() -> str:
         values = await _client.get_grayscale()
         return f"床面センサー値: [左:{values[0]}, 中央:{values[1]}, 右:{values[2]}]"
     except Exception as e:
-        return f"センサー測定エラー: {str(e)}"
+        return f"センサー測定エラー: {describe_error(e)}"
