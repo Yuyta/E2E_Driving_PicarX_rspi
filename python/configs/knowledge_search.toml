@@ -1,5 +1,5 @@
 # 会話で調べる手元の資料と、その検索の設定（PiCar-X が持つ検索プロファイル）
-# NEURACPU_INTEGRATION_PLAN.md の手順2。NeuraCPU の検索サーバーを起動する時に読む。
+# NeuraCPU の検索サーバーを起動する時に読む。
 # 値は PiCar-X の操作マニュアルで測って決めたもの。NeuraCPU の既定値が変わっても、
 # PiCar-X の検索はこの値で動く。値を変えたら PiCar-X の資料の評価を測り直す。
 

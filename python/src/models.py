@@ -74,10 +74,6 @@ class SpeakCommand(BaseModel):
     text: str = Field(description="発話するテキスト（音声データではなく文字列）")
 
 
-class ListenResponse(BaseModel):
-    text: str = Field(description="音声認識されたテキスト")
-
-
 class CameraSnapshotResponse(BaseModel):
     image_base64: str = Field(description="JPEGエンコードされたBase64画像文字列")
     width: int

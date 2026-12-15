@@ -637,7 +637,7 @@ class E2ECollectorWindow(QMainWindow):
             "timestamp": now,
             "frame": filename,
             "steering": round(steering_norm, 4),
-            # 指令の期限が切れて止まった後は 0 にする（LRN-6）。後退は負（学習には使わない）
+            # 指令の期限が切れて止まった後は 0 にする。後退は負（学習には使わない）
             "throttle": 0.5 if command.speed > 0 else (-0.5 if command.speed < 0 else 0.0),
             # 行きたい向き（any / left / right）。モデルは画像とこれから舵角を出す
             "intent": self.current_intent(),

@@ -1,4 +1,4 @@
-"""PiCar-X の評価と NeuraCPU のベンチマークの間の約束（NEURACPU_INTEGRATION_PLAN.md の手順5・6）"""
+"""PiCar-X の評価と NeuraCPU のベンチマークの間の約束"""
 
 import json
 import sys

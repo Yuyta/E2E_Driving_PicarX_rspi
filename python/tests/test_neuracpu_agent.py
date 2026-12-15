@@ -5,6 +5,13 @@ from unittest.mock import AsyncMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from src.agents.answer_checks import (
+    best_sentence,
+    is_broken_answer,
+    leaks_internal_names,
+    spoken,
+    ungrounded_numbers,
+)
 from src.agents.graph import create_agent_graph
 from src.agents.local_agent import Motion, Reply
 from src.agents.neuracpu_agent import (
@@ -17,20 +24,17 @@ from src.agents.neuracpu_agent import (
     SEARCH_FAILED_SPEECH,
     WILL_ANSWER,
     NeuraCPUAgent,
-    best_sentence,
+    profile_section,
+    warm_up_models,
+    with_preface,
+)
+from src.agents.utterance_rules import (
     correct_route,
     fast_motion,
     greeting_reply,
-    is_broken_answer,
     is_direct_question,
     is_follow_up,
-    leaks_internal_names,
     naming,
-    profile_section,
-    spoken,
-    ungrounded_numbers,
-    warm_up_models,
-    with_preface,
 )
 from src.config import ModelPreset
 from src.llm_factory import LLMFactory
@@ -78,11 +82,8 @@ def make_agent(
 ):
     answer_llm = AsyncMock()
     answer_llm.ainvoke = AsyncMock(return_value=AIMessage(content=answer))
-    # answer_in_context の時は、判断と同じ LLM が続けて JSON で答える
-    # 判断の後、同じ LLM が同じ会話の続きで答えを JSON で返す
-    answer_reply = {"action": "reply", "text": answer}
     return NeuraCPUAgent(
-        llm=make_llm(*replies, answer_reply),
+        llm=make_llm(*replies),
         answer_llm=answer_llm,
         knowledge_llm=answer_llm,
         search_client=search or FakeSearch({"local": MANUAL, "web": WIKI}),
@@ -108,18 +109,6 @@ async def test_local_search_answers_with_sources_and_speaks_without_markers():
     assert reply.additional_kwargs["speech"] == "0.4秒です。"
     evidence = agent._answer_llm.ainvoke.await_args.args[0][-1].content
     assert "<資料>" in evidence and "0.4 秒" in evidence
-
-
-async def test_answer_in_context_reuses_the_routing_prompt():
-    agent = make_agent({"action": "search_local"})
-    agent._answer_in_context = True
-    await say(agent, "▲を押すと何秒進む？")
-
-    routing = agent._llm.ainvoke.await_args.args[0]
-    answer = agent._answer_llm.ainvoke.await_args.args[0]
-    # 判断と同じプロンプトの続きで、普通の文の答えを作る（先頭を読み直さない）
-    assert answer[: len(routing)] == routing
-    assert "<資料>" in answer[-1].content and "0.4 秒" in answer[-1].content
 
 
 async def test_web_search_cites_wikipedia_title():
@@ -415,14 +404,6 @@ async def test_web_answers_are_not_replaced_by_quotes():
     agent = make_agent({"action": "search_web"}, answer="333メートルです。")
     reply = await say(agent, "東京タワーの高さをネットで調べて")
     assert reply.additional_kwargs["speech"] == "333メートルです。"
-
-
-async def test_unparseable_answer_uses_the_separate_answer_prompt():
-    agent = make_agent({"action": "search_local"}, answer="")
-    agent._answer_in_context = True
-    agent._answer_llm.ainvoke.return_value = AIMessage(content="0.4秒です。")
-    reply = await say(agent, "▲を押すと何秒進む？")
-    assert reply.additional_kwargs["speech"] == "0.4秒です。"
 
 
 async def test_clear_document_question_skips_the_routing_llm():

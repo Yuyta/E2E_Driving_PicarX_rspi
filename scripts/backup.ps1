@@ -9,10 +9,10 @@
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\backup.ps1
-    powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -RestoreTo D:\picarx-restore-test
+    powershell -ExecutionPolicy Bypass -File scripts\backup.ps1 -RestoreTo <復元先のフォルダ>
 
     複製先は -Destination、環境変数 PICARX_BACKUP_DIR、python\.env の PICARX_BACKUP_DIR
-    （Control Center の「設定」で決める）、D:\PiCarX-backup の順に決める。
+    （Control Center の「設定」の「バックアップ先」）の順に決める。どれもなければ複製せずに止まる。
 #>
 param(
     [string]$Destination,
@@ -26,7 +26,10 @@ function Get-DotenvValue([string]$path, [string]$name) {
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     foreach ($line in Get-Content -LiteralPath $path -Encoding UTF8) {
         if ($line -match "^\s*$name\s*=\s*(.*)$") {
-            return $Matches[1].Trim().Trim("'").Trim('"')
+            $value = $Matches[1].Trim()
+            # 「設定」の画面は値を ' で囲み、\ を \\ と書く（python-dotenv の書き方）
+            if ($value -match "^'(.*)'$") { return $Matches[1].Replace('\\', '\').Replace("\'", "'") }
+            return $value.Trim('"')
         }
     }
     return $null
@@ -34,7 +37,9 @@ function Get-DotenvValue([string]$path, [string]$name) {
 
 if (-not $Destination) { $Destination = $env:PICARX_BACKUP_DIR }
 if (-not $Destination) { $Destination = Get-DotenvValue (Join-Path $repo 'python\.env') 'PICARX_BACKUP_DIR' }
-if (-not $Destination) { $Destination = 'D:\PiCarX-backup' }
+if (-not $Destination) {
+    throw 'バックアップ先が決まっていません。Control Center の「設定」の「バックアップ先」か、-Destination で指定してください。'
+}
 
 # 複製する対象（リポジトリからの相対パス）。いずれも git の管理外か、個人データを含む
 $targets = @('python\data', 'python\models', 'data')

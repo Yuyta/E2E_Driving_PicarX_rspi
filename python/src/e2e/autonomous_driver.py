@@ -213,11 +213,11 @@ class RemoteAutonomousDriver:
         # Phase 3.5: 動的オキュパンシーグリッド地図 & 可視化ダッシュボード
         self.grid_map: Optional[OccupancyGridMap] = None
         self.visualizer: Optional[MapVisualizer] = None
-        # 地図を残すファイル（MAP-5）。あれば続きから使い、終わる時に保存する
+        # 地図を残すファイル。あれば続きから使い、終わる時に保存する
         # 続きから使う時は、前回の終わりの位置と向きに車を置いてから始める（推測航法なので）
         self.map_file = Path(map_file).with_suffix(".npz") if map_file else None
         if self.enable_mapping:
-            calibration = odometry_calibration()  # 実測の速度とホイールベース（MAP-7）
+            calibration = odometry_calibration()  # 実測の速度とホイールベース
             if self.map_file and self.map_file.is_file():
                 self.grid_map = OccupancyGridMap.load(self.map_file)
                 # これから走る分は、保存した時ではなく今の校正で書く（装備を替えると変わる）

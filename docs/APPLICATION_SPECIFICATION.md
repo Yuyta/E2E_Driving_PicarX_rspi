@@ -86,6 +86,7 @@ flowchart TD
 - `python/src/picarx_client/client.py`
 - `python/src/agents/graph.py`（Gemini の Agent）
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）
+- `python/src/agents/neuracpu_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
 - `python/src/memory/store.py`、`python/src/memory/events.py`（記憶）
 - `python/src/voice/speaker.py`（発話）、`python/src/voice/breath.py`（読点の追加）、`python/src/voice/listener.py`（音声入力）
 - `python/src/vision/local_vlm.py`、`python/src/tools/vision_tool.py`（カメラ画像の認識）
@@ -143,6 +144,7 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 | Gemini Flash-Lite | `gemini-3.5-flash-lite` | デフォルト。低コスト・低遅延 |
 | Gemini Pro | `gemini-3.1-pro-preview` | 高度な推論 |
 | Ollama Local | `ollama/qwen3.5:4b-text` | ローカルLLM（PC の CPU で実行）。Gemini が使えない時の代替。`qwen3.5:4b` を取得後、`uv run python -m src.llm_setup` で作成する |
+| NeuraCPU | `neuracpu/qwen2.5-3b` | PC の CPU だけで動き、手元の資料と Web を自動で検索して答える（§3.10） |
 
 モデル変更時はLangGraphを再生成する。起動時の選択欄には、既定のモデル（Flash-Lite）を表示する。
 
@@ -267,6 +269,51 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 - 場所の名前は Gemini へ送らない（ROADMAP の D-10）。場所の話とその返事は、Gemini へ渡す履歴と記憶 DB から外す。決まった形に当たらない発言は、普通の会話としてそのまま Gemini へ送られる
 - 場所グラフのファイルが壊れている時は、読み書きできないと伝え、ファイルは書き換えない
 
+### 3.10 資料と Web の検索（NeuraCPU）
+
+モデルに「NeuraCPU」を選ぶと、`NeuraCPUAgent`（`src/agents/neuracpu_agent.py`）が PC の CPU だけで答える。発言ごとに、走行・記憶・カメラ・雑談・手元の資料の検索・Web 検索のどれにするかを自分で決める。
+
+**NeuraCPU との境界**: NeuraCPU は別のリポジトリで、検索と根拠の抽出を受け持つ。PiCar-X はそのモジュールを読み込まず、次の約束だけで使う。会話の流れ、人格、記憶、音声、走行の判断は PiCar-X が持つ。
+
+| 約束 | 内容 | PiCar-X 側 |
+|---|---|---|
+| 検索 | `GET /health`、`POST /search`。127.0.0.1 だけ | `src/neuracpu/client.py` |
+| 起動 | `uv run --project <NeuraCPU> --no-sync python -m neuracpu serve`。必要な時に起動し、PiCar-X が終われば止まる。`NEURACPU_URL` があれば接続だけする | `src/neuracpu/launcher.py` |
+| モデルの登録 | `python -m neuracpu ollama-register`。Ollama に判断のモデルがない時だけ呼ぶ | `src/neuracpu/ollama_model.py` |
+| 検索の設定 | 調べる資料、チャンク、しきい値。起動時に `--profile` で渡す | `configs/knowledge_search.toml` |
+
+**答え方**:
+
+- はっきりした走行の指示、あいさつ、名前の話は LLM を呼ばずに処理する。明らかな資料の質問は、判断の LLM を待たずに調べる
+- 判断と資料の答えは `neuracpu-qwen2.5-3b`、一般知識と会話は `qwen3.5:4b`（画像認識と同じモデルにして、読み込み直しを避ける）
+- 資料の答えに根拠にない数があれば、根拠の一文の引用に置き換えるか「確かな答えは見つかりませんでした」と答える
+- 天気やニュースなど調べないと分からないことは、Web で調べられなければモデルの知識で答えない
+- 外へ送るのは Web 検索の検索語だけ。資料の中身と会話の履歴は送らない
+
+**検索が使えない時**: 走行、停止、一般知識、あいさつはふだんどおり動く。資料と Web の質問には、理由ごとの短い言葉を読み上げ、詳しい理由は画面にだけ出す。
+
+| 種類（`src/neuracpu/errors.py`） | 状態 | 読み上げ |
+|---|---|---|
+| `not_configured` | 場所や URL の設定がない、使えない | 検索の設定がないので、調べられませんでした。 |
+| `start_failed` | 起動できない、600秒以内に準備できない | 検索の準備ができず、調べられませんでした。 |
+| `starting` | 準備中（索引作りなど） | 検索の準備ができたら、お答えします。（準備ができてから答える） |
+| `unavailable` | つながらない | 検索につながらず、調べられませんでした。 |
+| `timeout` | 15秒以内に返らない | 検索に時間がかかりすぎたので、調べられませんでした。 |
+| `incompatible` | API の版が合わない | 検索の仕組みの版が合わず、調べられませんでした。 |
+| `server_error` | 検索の処理で失敗した | 調べられませんでした。 |
+
+**評価**: `python/` で実行する。車は動かさない。結果は `data/neuracpu_bench/`（git に入らない）に残る。測る時は、CPU を使う別の作業を止める。
+
+| コマンド | 測るもの |
+|---|---|
+| `uv run python -m src.neuracpu.eval_agents --agents local,neuracpu` | 答えの正しさと応答時間（従来のローカル LLM との比較） |
+| `uv run python -m src.neuracpu.eval_routing --conversation` | 行動の判断の正しさ |
+| `uv run python -m src.neuracpu.eval_evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
+| `uv run python -m src.neuracpu.eval_failures` | 検索が使えない時の表示、読み上げ、走行 |
+| `uv run python -m src.neuracpu.eval_data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |
+
+`knowledge_search.toml` の値、操作マニュアル（`manual.html`）、`src/neuracpu/knowledge/` を変えると、索引の区切りが変わって答えも変わるので、`eval_evidence` で測り直す。
+
 ## 4. カメラ仕様
 
 ### 4.1 現在の方式
@@ -346,6 +393,8 @@ GUIから以下の操作を実行できる。
 | POST | `/api/audio/stop` | 再生中とキューの発話を止める。生成中の文も再生しない |
 | GET | `/api/audio/listen` | **スタブ**。常に固定文字列を返す |
 | POST | `/api/camera/pan` | カメラを左右に向ける。`angle` は -60〜60（正が右、0 が正面）、`hold_ms` は 600〜10000（既定 5000）。`hold_ms` 以内に次の指示がなければ Pi が正面へ戻す。応答の `settle_ms` は画像が落ち着くまでの時間。範囲外は 400。走行中、自律走行中、緊急停止中は 409（0 へ戻すことはいつでもできる）。横を向いている間、走行は 409 `camera_turned` になる |
+| POST | `/api/autopilot/start`、`/stop`、`/intent` | Pi の自律走行の開始、終了、行きたい向きの変更（本文と動きは [E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §4.5.1） |
+| GET | `/api/autopilot/status`、`/model` | 自律走行の状態、使用中のモデルの版とハッシュの確認結果 |
 | GET | `/api/camera/snapshot` | 最新フレームを JPEG Base64 で取得（320×240 固定） |
 | GET | `/api/camera/stream` | MJPEG の常時配信（`multipart/x-mixed-replace`、320×240、15fps） |
 
@@ -410,7 +459,19 @@ Python側の主な環境変数:
 | `GEMINI_API_KEY` | Gemini使用時必須 | 空文字 |
 | `ROBOT_BASE_URL` | 任意 | `http://raspberrypi.local:8080` |
 | `ROBOT_API_TOKEN` | 必須 | 空文字。Pi 側の `PICARX_API_TOKEN` と同じ値 |
-| `OLLAMA_BASE_URL` | Ollama使用時 | `http://localhost:11434` |
+| `OLLAMA_BASE_URL` | Ollama使用時 | `http://127.0.0.1:11434` |
+| `NEURACPU_ROOT` | 任意 | PiCarX の隣の `NeuraCPU` フォルダ |
+| `NEURACPU_URL` | 任意 | 空文字。動いている検索サーバーへ接続だけする時の URL（PC の中だけ） |
+| `NEURACPU_PORT` | 任意 | `18765` |
+| `NEURACPU_PROFILE` | 任意 | `python/configs/knowledge_search.toml` |
+| `NEURACPU_SOURCES` | 任意 | 空文字。調べる資料を `;` 区切りで置き換える |
+| `NEURACPU_MODEL`、`NEURACPU_MODEL_KEY` | 任意 | `neuracpu-qwen2.5-3b`、`qwen-3b` |
+| `NEURACPU_KNOWLEDGE_MODEL` | 任意 | `qwen3.5:4b` |
+| `BRAVE_SEARCH_API_KEY` | 任意 | 空文字。なければ Web 検索は Wikipedia を使う |
+| `PICARX_SSH_HOST` | Pi の操作に必要 | なし。モデルの配置、走行サーバーの起動と停止に使う |
+| `PICARX_BACKUP_DIR` | バックアップに必要 | なし。`scripts/backup.ps1` の複製先 |
+
+PC ごとに違う値はリポジトリに入れず、Control Center の「設定」で決める。ふつうの値は `python/.env`、API キーとトークンは OS の資格情報の保管庫に入る（`python/src/local_settings.py`）。
 
 PC側のHTTPタイムアウトは5秒。
 
@@ -424,6 +485,8 @@ Raspberry Pi側の環境変数（実行時のカレントディレクトリの `
 | `PORT` | 任意 | 待受ポート。既定は `8080` |
 | `DIR_SERVO_OFFSET` | 任意 | 前輪の舵の中心の補正（度、正が右）。`CAM_PAN_OFFSET` と `CAM_TILT_OFFSET` も同様に、校正ファイルの値を上書きする |
 | `MOTOR_BALANCE` | 任意 | 左右の後輪の速さの差の補正（%、±30まで、既定0）。正なら右輪を、負なら左輪を遅くする。舵0でも左へ寄る車は正にする（2026-11-11 から） |
+| `PICARX_MODELS_DIR` | 任意 | 自律走行のモデルのフォルダ（`versions/<版>` と `current`）。既定は `~/picarx/models` |
+| `PICARX_RUNS_DIR` | 任意 | 自律走行の記録のフォルダ。既定は `~/picarx/runs` |
 
 トークンは次のように生成し、PC の `python/.env` と Pi の `.env` の両方に設定する。
 
@@ -466,6 +529,14 @@ Raspberry Pi に SSH 接続し、送信されたバイナリを実行します�
 ./picar-x-rust
 ```
 起動時に `/opt/picar-x/picar-x.conf` からサーボ校正オフセットが自動適用されます。
+
+走行モデルの版は、同じ実行ファイルで管理します。PC からは `src.e2e.deploy.pi`（[E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §7）で操作できます。
+```bash
+picar-x-rust model install /tmp/v006 --activate  # 確かめてから版として加え、使用中にする
+picar-x-rust model list                          # * が使用中
+picar-x-rust model rollback                      # 1つ前に使っていた版へ戻す
+picar-x-rust model verify                        # 使用中の版のハッシュを確かめる
+```
 
 ### 10.2 PC
 
@@ -530,6 +601,8 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo nextest run --locked --release --profile ci
 ```
+
+ローカルでは `rust/build` の `make fmt`、`make lint MODEL=5`、`make test MODEL=5` でも確かめられる（`rppal` が Linux 専用なので、Windows ではビルド用の Docker イメージの中で動かす）。
 
 ## 12. 既知の制約・今後の拡張
 
@@ -602,7 +675,7 @@ cargo nextest run --locked --release --profile ci
 ### 13.7 LLM
 
 - Gemini Flash-Lite を既定とし、使えない時は PC のローカル LLM で応答する。Flash を選んだ時は、混雑、応答なし（20秒）、無料枠の上限で Flash-Lite へ切り替える。無料枠の上限はモデルごとで、`gemini-3.8-flash` は1日20回
-- PC は GPU なしの Core i7-1255U、メモリ 16GB。ローカルのモデルと量子化レベルは応答時間の実測で選ぶ
+- PC は GPU なし、メモリ 16GB のノート PC を前提にする。ローカルのモデルと量子化レベルは応答時間の実測で選ぶ
 - 小さなモデルに対応するため、応答形式は最小限にする
 - 応答を文単位で音声合成し、待ち時間を短く感じさせる
 

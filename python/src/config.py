@@ -25,7 +25,7 @@ class ModelPreset(str, Enum):
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# NeuraCPU は別のリポジトリ。既定は PiCarX の隣のフォルダ（例: Dev/PiCarX と Dev/NeuraCPU）
+# NeuraCPU は別のリポジトリ。既定は PiCarX の隣のフォルダ
 NEURACPU_DEFAULT_ROOT = PROJECT_ROOT.parent / "NeuraCPU"
 # 会話で調べる資料と検索の設定（チャンク・しきい値）。PiCar-X が持ち、NeuraCPU の起動時に渡す
 NEURACPU_DEFAULT_PROFILE = PROJECT_ROOT / "python" / "configs" / "knowledge_search.toml"
@@ -91,10 +91,6 @@ class Settings(BaseModel):
     request_timeout_sec: float = Field(default=5.0)
 
     # トークン節約設定
-    enable_sensor_diff_filter: bool = Field(
-        default=True, description="センサー値の変化が小さい場合にプロンプトから除外してトークン節約"
-    )
-    sensor_diff_threshold_cm: float = Field(default=2.0, description="距離センサーの変化閾値(cm)")
     max_history_turns: int = Field(default=10, description="要約を実行する最大会話ターン数")
 
 

@@ -24,7 +24,8 @@ from unittest.mock import AsyncMock
 
 from langchain_core.messages import HumanMessage
 
-from src.agents.neuracpu_agent import NeuraCPUAgent, correct_route
+from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.agents.utterance_rules import correct_route
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
 from src.models import RobotStatus

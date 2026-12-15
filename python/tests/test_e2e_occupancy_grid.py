@@ -103,7 +103,7 @@ def test_visualizer_render():
     assert canvas.dtype == np.uint8
 
 
-# ----------------------------------------------------------------------------- MAP-1、4、5
+# ------------------------------------------------------- 座標の向き、不明な距離、保存
 
 
 def test_right_steering_turns_right_and_left_turns_left():

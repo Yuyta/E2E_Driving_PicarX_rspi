@@ -16,10 +16,11 @@ PiCar-X は NeuraCPU のモジュールを読まず、次の約束だけで使�
 - search_profile.py: PiCar-X の検索プロファイル（configs/knowledge_search.toml）を読む
 - errors.py: 検索が使えなかった理由の種類
 - ollama_model.py: 会話のモデルの登録（NeuraCPU の登録コマンドを呼ぶ）と先読み
-- eval_routing.py / eval_agents.py: PiCar-X の Agent の評価
-- eval_data.py: 評価の質問
+- eval_agents.py / eval_routing.py / eval_failures.py: Agent の答え、行動の判断、検索が使えない時の評価
+- eval_evidence.py: 期待する語が根拠に残る割合の評価
+- eval_data.py: 評価の質問と、NeuraCPU のベンチマークへの書き出し
 - knowledge/: PiCar-X について答えるための資料（検索サーバーに渡す）
 
-NeuraCPU との境界の整理は、リポジトリ直下の NEURACPU_INTEGRATION_PLAN.md を参照。
+境界と評価の説明は、docs/APPLICATION_SPECIFICATION.md の §3.10 を参照。
 NeuraCPU 単体の評価（bench_speed.py、bench_qa.py）は NeuraCPU のリポジトリにある。
 """

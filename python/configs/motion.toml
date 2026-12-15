@@ -29,7 +29,7 @@ speed_cm_s_per_unit = 0.227   # 2026-11-09、速度50で 11.3cm/s（壁への接
 # wheelbase_cm = 0.0
 
 [map]
-# 地図の推測航法（src/e2e/mapping、REVIEW_FINDINGS の MAP-7）。速度の係数は [checker] の
+# 地図の推測航法（src/e2e/mapping）。速度の係数は [checker] の
 # speed_cm_s_per_unit を使う。ホイールベースは実寸（約14cm）ではなく、旋回の実測に合う値:
 # 2026-11-09、速度50（11.3cm/s）、舵 ±30° で 右 +17.5°/s、左 -15.6°/s →
 # 11.3 × tan30° ÷ 角速度 = 21〜24cm（車輪の滑りの分も含む）。向きはカメラから推定した値

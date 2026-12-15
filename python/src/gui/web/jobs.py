@@ -211,10 +211,6 @@ class JobManager:
         self._save(job)
         return job
 
-    def stop_all(self) -> None:
-        for job_id in [j.id for j in self.list() if j.status == "running"]:
-            self.stop(job_id)
-
     # ------------------------------------------------------------------ query
 
     def list(self) -> List[Job]:

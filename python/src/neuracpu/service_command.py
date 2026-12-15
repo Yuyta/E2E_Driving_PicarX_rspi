@@ -4,8 +4,8 @@
 
     uv run --project <NeuraCPU の場所> --no-sync python -X utf8 -m neuracpu <コマンド> ...
 
-PiCar-X が知るのは NeuraCPU の場所とこの形だけ。.venv の Python や search_server.py の置き場所、
-GGUF のパスは知らない。--no-sync なので、起動の時に依存の入れ直しやネットワークへの接続はしない。
+PiCar-X が知るのは NeuraCPU の場所とこの形だけ。.venv や GGUF のパスは知らない。--no-sync なので、
+起動の時に依存の入れ直しやネットワークへの接続はしない。
 """
 
 import os
@@ -53,6 +53,23 @@ def child_env() -> Dict[str, str]:
     env = dict(os.environ)
     env.pop("VIRTUAL_ENV", None)
     return env
+
+
+def is_too_old(output: str) -> bool:
+    """頼んだコマンドがない、古い NeuraCPU の出力か"""
+    return TOO_OLD in output or UNKNOWN_COMMAND in output
+
+
+def setup_problem(output: str, command: str) -> str:
+    """コマンドの出力から、NeuraCPU の側の準備不足を見つけて案内の文にする。分からなければ空文字"""
+    if is_too_old(output):
+        return (
+            f"NeuraCPU が古く、コマンド（python -m neuracpu {command}）がありません。"
+            "NeuraCPU のリポジトリを新しくしてください"
+        )
+    if NOT_SYNCED in output:
+        return "NeuraCPU の依存が入っていません。NeuraCPU のフォルダで uv sync を実行してください"
+    return ""
 
 
 def popen_options() -> dict:

@@ -1,21 +1,21 @@
 """
-Phase 3.6: Stuck Detector & Auto-Unstuck Behavior
+Phase 3.6: Stuck Detector
 カメラ画像のオプティカル/視覚変化（フレーム間差分）およびモーター動作状態から
-車輪の空転・ラグや家具の脚への引っかかり（スタック状態）を自動検知し、
-バックや左右の車体振り（Wiggle）を組み合わせて自動脱出するモジュール。
+車輪の空転・ラグや家具の脚への引っかかり（スタック状態）を自動検知するモジュール。
+脱出の動き（後退と左右の車体振り）は autonomous_driver.py が行う。
 """
 
 from collections import deque
-from typing import Deque, List, Tuple
+from typing import Deque
 
 import cv2
 import numpy as np
 
-from src.models import DRIVE_SPEED, MIN_MOVING_SPEED
+from src.models import MIN_MOVING_SPEED
 
 
 class StuckDetector:
-    """視覚的変化量に基づくスタック（引っかかり・空転）検知および脱出制御器"""
+    """視覚的変化量に基づくスタック（引っかかり・空転）の検知器"""
 
     def __init__(
         self,
@@ -113,30 +113,3 @@ class StuckDetector:
     @property
     def is_stuck(self) -> bool:
         return self.is_stuck_flag
-
-    def get_unstuck_plan(self, escape_speed: int = DRIVE_SPEED) -> List[Tuple[str, int, int, int]]:
-        """
-        引っかかり・スタックから脱出するための複合アクションシーケンスを生成。
-        1. 直前軌跡の逆再生バック (障害物から離れる)
-        2. 左右の車体振り (Wiggle / 乗り上げや車輪の引っ掛かりを外す)
-        3. 迂回ターン (引っかかったポイントを回避して前進)
-
-        Returns:
-            List of (action_type, steer_angle, speed, duration_ms)
-            action_type: "reverse" | "forward"
-        """
-        spd = max(MIN_MOVING_SPEED, min(100, int(escape_speed)))
-
-        plan: List[Tuple[str, int, int, int]] = [
-            # 1. まずしっかり直線〜緩やかにバック (1000ms)
-            ("reverse", 0, spd, 1000),
-            # 2. 車体を左に振る (左ステアリング前進 300ms)
-            ("forward", -35, spd, 350),
-            # 3. 車体を右に振る (右ステアリング前進 300ms)
-            ("forward", 35, spd, 350),
-            # 4. 少しバックして体勢を整える (500ms)
-            ("reverse", 0, spd, 500),
-            # 5. 障害物を避ける方向に大きくハンドルを切って脱出 (400ms)
-            ("forward", 35, spd, 450),
-        ]
-        return plan

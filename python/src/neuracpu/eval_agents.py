@@ -213,10 +213,7 @@ def make_agent(kind: str, memory, tools) -> object:
         return LocalAgent(**common)
     if kind == "gemini":
         return GeminiEvalAgent(memory, tools)
-    # neuracpu-ctx: 判断と同じプロンプトの続きで答える方式（比較用）
-    return NeuraCPUAgent(
-        search_client=shared_client(), answer_in_context=kind == "neuracpu-ctx", **common
-    )
+    return NeuraCPUAgent(search_client=shared_client(), **common)
 
 
 def recording(memory, calls: List[Tuple[str, dict]]):

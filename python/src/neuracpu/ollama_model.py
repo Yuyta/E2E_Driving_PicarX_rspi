@@ -1,8 +1,7 @@
 """会話に使う Ollama のモデルの準備。
 
 判断と資料の回答に使うモデル（NEURACPU_MODEL、既定 neuracpu-qwen2.5-3b）は NeuraCPU の GGUF から
-Ollama へ登録したもの。GGUF は NeuraCPU が持つので、登録は NeuraCPU の登録コマンドに任せる
-（NEURACPU_INTEGRATION_PLAN.md の手順4）:
+Ollama へ登録したもの。GGUF は NeuraCPU が持つので、登録は NeuraCPU の登録コマンドに任せる:
 
     uv run --project <NeuraCPU> --no-sync python -X utf8 -m neuracpu ollama-register
         --model <NeuraCPU のモデルキー> --name <Ollama での名前> --ollama-url <Ollama の URL>
@@ -69,19 +68,10 @@ def parse_register_output(returncode: int, stdout: str, stderr: str = "") -> Reg
             )
         break
     text = f"{stdout}\n{stderr}"
-    if service_command.TOO_OLD in text or service_command.UNKNOWN_COMMAND in text:
-        return RegisterResult(
-            False,
-            "too_old",
-            "NeuraCPU が古く、登録コマンド（python -m neuracpu ollama-register）がありません。"
-            "NeuraCPU のリポジトリを新しくしてください",
-        )
-    if service_command.NOT_SYNCED in text:
-        return RegisterResult(
-            False,
-            "failed",
-            "NeuraCPU の依存が入っていません。NeuraCPU のフォルダで uv sync を実行してください",
-        )
+    problem = service_command.setup_problem(text, "ollama-register")
+    if problem:
+        status = "too_old" if service_command.is_too_old(text) else "failed"
+        return RegisterResult(False, status, problem)
     tail = (stderr or stdout).strip().splitlines()[-1:] or [f"終了コード {returncode}"]
     return RegisterResult(False, "failed", f"NeuraCPU の登録コマンドが失敗しました: {tail[0]}")
 
