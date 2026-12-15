@@ -2,6 +2,7 @@ from langchain_core.tools import tool
 
 from src.models import DRIVE_SPEED, MIN_MOVING_SPEED, DriveDirection
 from src.picarx_client.client import PicarxClient
+from src.tools.errors import describe_error
 
 _client = PicarxClient()
 
@@ -21,7 +22,7 @@ async def drive_forward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> str
         ok = await _client.drive_for(DriveDirection.FORWARD, speed, duration_ms)
         return f"前進成功 (速度:{speed}, 時間:{duration_ms}ms)" if ok else "前進失敗"
     except Exception as e:
-        return f"前進エラー: {str(e)}"
+        return f"前進エラー: {describe_error(e)}"
 
 
 @tool
@@ -32,7 +33,7 @@ async def drive_backward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> st
         ok = await _client.drive_for(DriveDirection.BACKWARD, speed, duration_ms)
         return f"後退成功 (速度:{speed}, 時間:{duration_ms}ms)" if ok else "後退失敗"
     except Exception as e:
-        return f"後退エラー: {str(e)}"
+        return f"後退エラー: {describe_error(e)}"
 
 
 @tool
@@ -42,7 +43,7 @@ async def steer_wheels(angle: int) -> str:
         ok = await _client.steer(angle=angle)
         return f"ステアリング設定完了: {angle}度" if ok else "ステアリング設定失敗"
     except Exception as e:
-        return f"ステアリングエラー: {str(e)}"
+        return f"ステアリングエラー: {describe_error(e)}"
 
 
 @tool
@@ -52,4 +53,4 @@ async def stop_moving() -> str:
         ok = await _client.stop()
         return "停止完了" if ok else "停止失敗"
     except Exception as e:
-        return f"停止エラー: {str(e)}"
+        return f"停止エラー: {describe_error(e)}"

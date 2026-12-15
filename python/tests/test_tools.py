@@ -31,3 +31,18 @@ async def test_tools_execution():
     # 3. Sensor tool
     res_sensor = await read_distance.ainvoke({})
     assert "25.0cm" in res_sensor
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_unreachable_pi_is_reported_with_a_reason():
+    # PC の Wi-Fi が切れた時の ConnectTimeout は本文が空なので、種類の名前で理由を伝える
+    respx.post(f"{settings.robot_base_url}/api/drive/move").mock(
+        side_effect=httpx.ConnectTimeout("")
+    )
+    respx.get(f"{settings.robot_base_url}/api/sensor/ultrasonic").mock(
+        side_effect=httpx.ConnectTimeout("")
+    )
+
+    assert await drive_forward.ainvoke({"duration_ms": 500}) == "前進エラー: ConnectTimeout"
+    assert await read_distance.ainvoke({}) == "距離測定エラー: ConnectTimeout"
