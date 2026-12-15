@@ -2,7 +2,7 @@
 
 プロファイルには、会話で調べる資料（sources）と、NeuraCPU の検索サーバーへ渡す設定（[search]）を
 書く。チャンクの長さや「資料に答えがあるか」のしきい値は PiCar-X の資料で決めた値なので、
-NeuraCPU のソースの定数ではなく、ここから明示して渡す（NEURACPU_INTEGRATION_PLAN.md の手順2）。
+NeuraCPU のソースの定数ではなく、ここから明示して渡す。
 
 [search] の項目の意味と検査は NeuraCPU が受け持つ。ここでは形（値が文字・数・真偽か）だけを見て、
 NeuraCPU の --profile に渡す TOML を書き出す。未対応の項目は NeuraCPU が起動時に断る。

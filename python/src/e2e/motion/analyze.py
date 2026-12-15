@@ -36,7 +36,7 @@ def command_from_record(record: dict) -> Tuple[int, float, bool]:
     command = record.get("command")
     if command:
         return int(command.get("speed", 0)), float(command.get("steering_deg", 0.0)), False
-    # 旧形式: throttle は前進の指令後に止まっても 0.5 のまま（LRN-6）なので信用できない
+    # 旧形式: throttle は前進の指令後に止まっても 0.5 のままなので信用できない
     speed = LEGACY_SPEED if float(record.get("throttle", 0.0)) > 0 else 0
     return speed, float(record.get("steering", 0.0)) * MAX_STEERING_DEG, True
 
@@ -115,7 +115,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f.write(json.dumps(item, ensure_ascii=False) + "\n")
         print(f"{session.name}: {counts}")
         if counts.get("legacy_commands"):
-            print("  note: old records without commands; no_motion is overcounted (LRN-6)")
+            print("  note: old records without commands; no_motion is overcounted")
         print(f"  -> {out_file}")
     return 0
 

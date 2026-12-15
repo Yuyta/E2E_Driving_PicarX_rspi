@@ -1,12 +1,12 @@
 """NeuraCPU の検索サーバーを、この PC で必要な時に起動する。
 
-起動の約束は NeuraCPU が定める起動コマンド（NEURACPU_INTEGRATION_PLAN.md の手順3）:
+起動の約束は NeuraCPU が定める起動コマンド（NeuraCPU の SPEC.md「4.3」）:
 
     uv run --project <NeuraCPU> --no-sync python -X utf8 -m neuracpu serve --port <port>
         --instance picarx --profile <書き出した設定> --owner-pid <PiCar-X の PID> --source <資料> ...
 
 --profile には PiCar-X の検索プロファイル（configs/knowledge_search.toml）の [search] を書き出して
-渡す（手順2）。索引は NeuraCPU が自分の実行データの場所（<NeuraCPU>/data/search/picarx/）に置き、
+渡す。索引は NeuraCPU が自分の実行データの場所（<NeuraCPU>/data/search/picarx/）に置き、
 PiCar-X は索引の場所も名前も知らない。--owner-pid により、PiCar-X が落ちても検索サーバーは止まる。
 
 uv が PATH にない時は起動できない（uv を入れるよう案内する）。serve を知らない古い NeuraCPU では、
@@ -147,20 +147,9 @@ class LocalLauncher:
                 text = log.read()
         except OSError:
             return ""
-        if service_command.TOO_OLD in text or service_command.UNKNOWN_COMMAND in text:
-            return (
-                "NeuraCPU が古く、起動コマンド（python -m neuracpu serve）がありません。"
-                "NeuraCPU のリポジトリを新しくしてください"
-            )
-        if service_command.NOT_SYNCED in text:
-            return (
-                "NeuraCPU の依存が入っていません。NeuraCPU のフォルダで uv sync を実行してください"
-            )
-        if "unrecognized arguments" in text and "--profile" in text:
-            return (
-                "NeuraCPU が古く、検索の設定（--profile）を受け付けません。"
-                "NeuraCPU のリポジトリを新しくしてください"
-            )
+        problem = service_command.setup_problem(text, "serve")
+        if problem:
+            return problem
         for line in reversed(text.splitlines()):
             if "検索プロファイルを読み込めません" in line:
                 reason = line.split("error:", 1)[-1].strip()

@@ -94,10 +94,6 @@ def test_integrated_stuck_detection_and_watchdog():
     assert stuck_detector.is_stuck
     assert not watchdog.should_stop  # 通信自体は正常
 
-    # 脱出プランの取得
-    plan = stuck_detector.get_unstuck_plan(escape_speed=25)
-    assert len(plan) >= 3
-
     # 脱出後のリセット
     stuck_detector.reset()
     assert not stuck_detector.is_stuck

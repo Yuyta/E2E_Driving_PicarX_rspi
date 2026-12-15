@@ -14,7 +14,6 @@ from src.models import (
     DriveDirection,
     EventsResponse,
     GrayscaleResponse,
-    ListenResponse,
     MoveCommand,
     PanCommand,
     RobotStatus,
@@ -168,23 +167,6 @@ class PicarxClient:
             resp.raise_for_status()
             return resp.status_code == 200
 
-    async def stop_speech(self) -> bool:
-        """Pi で再生中と生成中の発話を止める"""
-        async with httpx.AsyncClient(timeout=self.timeout, headers=self._headers) as client:
-            resp = await client.post(f"{self.base_url}/api/audio/stop")
-            resp.raise_for_status()
-            return True
-
-    async def listen(self) -> str:
-        """
-        Raspberry Pi 側でマイク録音・STTされたテキストを取得。
-        """
-        async with httpx.AsyncClient(timeout=self.timeout, headers=self._headers) as client:
-            resp = await client.get(f"{self.base_url}/api/audio/listen")
-            resp.raise_for_status()
-            data = ListenResponse.model_validate(resp.json())
-            return data.text
-
     async def pan_camera(self, angle: int, hold_ms: int = DEFAULT_PAN_HOLD_MS) -> float:
         """カメラを左右に向ける（正が右）。車輪は動かさない。画像が落ち着くまでの秒数を返す。
 
@@ -324,17 +306,6 @@ class PicarxClient:
         resp = self._sync().get(f"{self.base_url}/api/sensor/ultrasonic")
         resp.raise_for_status()
         return UltrasonicResponse.model_validate(resp.json()).distance_cm
-
-    def get_grayscale_sync(self) -> List[int]:
-        resp = self._sync().get(f"{self.base_url}/api/sensor/grayscale")
-        resp.raise_for_status()
-        data = GrayscaleResponse.model_validate(resp.json())
-        return [data.left, data.middle, data.right]
-
-    def get_camera_snapshot_sync(self) -> CameraSnapshotResponse:
-        resp = self._sync().get(f"{self.base_url}/api/camera/snapshot")
-        resp.raise_for_status()
-        return CameraSnapshotResponse.model_validate(resp.json())
 
     def _iter_camera_chunks(self) -> Iterator[bytes]:
         timeout = httpx.Timeout(self.timeout, read=STREAM_READ_TIMEOUT_SEC)

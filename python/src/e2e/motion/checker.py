@@ -83,10 +83,6 @@ class CheckResult:
     details: Dict[str, str] = field(default_factory=dict)
     sustained: Optional[str] = None  # sustain_s 以上続いている食い違い
 
-    @property
-    def mismatch(self) -> bool:
-        return bool(self.flags)
-
     def to_record(self) -> dict:
         record: dict = {"flags": list(self.flags)}
         if self.unknown:

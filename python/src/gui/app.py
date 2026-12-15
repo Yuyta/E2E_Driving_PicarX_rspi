@@ -655,7 +655,7 @@ class PicarxMainWindow(QMainWindow):
         if not is_look_question(text):
             return False
         if self.current_model == ModelPreset.NEURACPU:
-            from src.agents.neuracpu_agent import LOCAL_CUES
+            from src.agents.utterance_rules import LOCAL_CUES
 
             return not LOCAL_CUES.search(text)
         return True

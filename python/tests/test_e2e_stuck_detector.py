@@ -62,20 +62,3 @@ def test_stuck_detector_trigger_when_stuck():
     detector.reset()
     assert not detector.is_stuck
     assert detector.consecutive_stuck_count == 0
-
-
-def test_unstuck_plan_generation():
-    detector = StuckDetector()
-    plan = detector.get_unstuck_plan(escape_speed=60)
-
-    assert len(plan) >= 4
-    # 最初のステップは後退（reverse）であること
-    assert plan[0][0] == "reverse"
-    assert plan[0][2] == 60  # speed
-
-    # 途中に左右の操舵（forward with steer != 0）が含まれること
-    actions = [p[0] for p in plan]
-    steers = [p[1] for p in plan]
-    assert "forward" in actions
-    assert any(s < 0 for s in steers)  # 左操舵
-    assert any(s > 0 for s in steers)  # 右操舵

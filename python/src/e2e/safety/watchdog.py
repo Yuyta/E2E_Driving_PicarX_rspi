@@ -63,10 +63,6 @@ class CommunicationWatchdog:
     def consecutive_errors(self) -> int:
         return self._consecutive_errors
 
-    @property
-    def last_heartbeat(self) -> float:
-        return self._last_heartbeat
-
     def reset(self) -> None:
         """状態を初期化"""
         self._last_heartbeat = time.time()

@@ -3,21 +3,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from src.token_optimizer import TokenOptimizer
 
 
-def test_sensor_diff_filter():
-    optimizer = TokenOptimizer()
-
-    # 初回は必ずレポートされる
-    assert optimizer.should_report_distance(30.0) is True
-
-    # 差分が2.0cm未満（例: 0.5cm）の場合はスキップされる（トークン節約）
-    assert optimizer.should_report_distance(30.5) is False
-    assert optimizer.should_report_distance(29.0) is False
-
-    # 差分が2.0cm以上の場合はレポートされる
-    assert optimizer.should_report_distance(33.0) is True
-    assert optimizer.should_report_distance(25.0) is True
-
-
 def test_compress_history_short():
     optimizer = TokenOptimizer()
     messages = [

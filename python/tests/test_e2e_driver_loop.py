@@ -363,7 +363,7 @@ def test_gamepad_home_stops_the_run(monkeypatch, tmp_path):
 
 
 def test_map_file_is_loaded_at_start_and_saved_at_the_end(monkeypatch, tmp_path):
-    """MAP-5: 地図を続きから使い、走り終えたら保存する"""
+    """地図を続きから使い、走り終えたら保存する"""
     monkeypatch.setattr(autonomous_driver.ort, "InferenceSession", FakeSession)
     monkeypatch.setattr(autonomous_driver.time, "sleep", lambda _sec: None)
     earlier = OccupancyGridMap(grid_width=60, grid_height=60, speed_scale=0.008, wheelbase_m=0.14)

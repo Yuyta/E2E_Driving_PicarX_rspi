@@ -2,7 +2,6 @@
 name = "picarx-agent"
 version = "0.1.0"
 description = "PiCar-X Agentic AI (LangGraph Multi-Agent, GUI, and Token Optimization)"
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27.0",

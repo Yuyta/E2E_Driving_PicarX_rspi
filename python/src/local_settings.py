@@ -126,7 +126,7 @@ SPECS: List[Spec] = [
         "PC のローカル LLM と音声",
         "NeuraCPU のリポジトリのフォルダ。空なら PiCarX の隣の NeuraCPU",
         kind="path",
-        placeholder="~/Dev/NeuraCPU",
+        placeholder="../NeuraCPU",
     ),
     Spec(
         "NEURACPU_PORT",
@@ -158,9 +158,9 @@ SPECS: List[Spec] = [
         "PICARX_BACKUP_DIR",
         "バックアップ先",
         "保存先",
-        "scripts/backup.ps1 の複製先。リポジトリと別のドライブにする",
+        "scripts/backup.ps1 の複製先。リポジトリと別のドライブにする。空ならバックアップできない",
         kind="path",
-        placeholder=r"D:\PiCarX-backup",
+        placeholder=r"<別のドライブ>\PiCarX-backup",
     ),
 ]
 SPECS_BY_KEY = {spec.key: spec for spec in SPECS}

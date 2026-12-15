@@ -1403,11 +1403,6 @@ class DataViewer(QMainWindow):
         self.model.apply()
         self._after_filter()
 
-    def remove_condition(self) -> None:
-        item = self.condition_list.currentItem()
-        if item is not None:
-            self._remove_condition_item(item)
-
     def clear_conditions(self) -> None:
         self.condition_list.clear()
         self.model.conditions.clear()

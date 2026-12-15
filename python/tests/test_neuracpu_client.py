@@ -441,7 +441,6 @@ def fake_neuracpu(tmp_path) -> Path:
     python = "python.exe" if sys.platform == "win32" else "python"
     (root / ".venv" / scripts).mkdir(parents=True)
     (root / ".venv" / scripts / python).write_text("")
-    (root / "search_server.py").write_text("")
     return root
 
 
@@ -485,7 +484,7 @@ def sources_in(command) -> list:
 
 
 def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
-    """NeuraCPU の SPEC.md 4.3 の起動コマンド。.venv や search_server.py の場所は渡さない"""
+    """NeuraCPU の SPEC.md 4.3 の起動コマンド。.venv の場所は渡さない"""
     monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "picarx-venv"))
     root = fake_neuracpu(tmp_path)
     launcher = LocalLauncher(
@@ -511,7 +510,7 @@ def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
     assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
     assert command[command.index("--owner-pid") + 1] == str(os.getpid())
     assert "--cache-file" not in command
-    assert not any(".venv" in part or "search_server.py" in part for part in command)
+    assert not any(".venv" in part for part in command)
     assert sources_in(command) == [str(tmp_path / "a.md"), str(tmp_path / "docs")]
     assert kwargs["cwd"] == str(root) and kwargs["stderr"] == subprocess.STDOUT
     assert "VIRTUAL_ENV" not in kwargs["env"]
@@ -603,7 +602,7 @@ def test_launcher_without_the_profile_is_not_configured(tmp_path):
 
 
 def test_picarx_profile_keeps_the_measured_search_settings():
-    """PiCar-X の資料で決めた値を、NeuraCPU の既定値に頼らず明示している（計画の手順2）"""
+    """PiCar-X の資料で決めた値を、NeuraCPU の既定値に頼らず明示している"""
     profile = search_profile.load_profile(DEFAULT_PROFILE)
     assert profile.search == {
         "chunk_chars": 250,
@@ -636,19 +635,10 @@ def write_log(text):
         log.write(text)
 
 
-def test_old_neuracpu_without_profile_support_is_explained(tmp_path):
-    launcher = started_launcher(tmp_path)
-    write_log(
-        "usage: search_server.py [-h] [--source SOURCE]\n"
-        "search_server.py: error: unrecognized arguments: --profile C:/x/search_profile.toml\n"
-    )
-    assert "NeuraCPU のリポジトリを新しく" in launcher.exit_reason()
-
-
 def test_profile_refused_by_neuracpu_points_at_picarx_profile(tmp_path):
     launcher = started_launcher(tmp_path)
     write_log(
-        "search_server.py: error: 検索プロファイルを読み込めません: "
+        "[neuracpu] error: 検索プロファイルを読み込めません: "
         "min_dense は0〜1で指定してください\n"
     )
     reason = launcher.exit_reason()
@@ -656,7 +646,7 @@ def test_profile_refused_by_neuracpu_points_at_picarx_profile(tmp_path):
 
 
 def test_exit_reason_ignores_earlier_runs(tmp_path):
-    old = "search_server.py: error: unrecognized arguments: --profile x\n"
+    old = "No module named neuracpu.__main__\n"
     launcher = started_launcher(tmp_path, log_before=old)
     write_log("Traceback (most recent call last):\nMemoryError\n")
     assert launcher.exit_reason() == ""
