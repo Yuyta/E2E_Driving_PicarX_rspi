@@ -27,7 +27,7 @@ from src.neuracpu.client import (
     client_from_settings,
 )
 from src.neuracpu.errors import SearchServiceError
-from src.neuracpu.launcher import LEGACY_INDEX_CACHE, LocalLauncher
+from src.neuracpu.launcher import LocalLauncher
 from src.neuracpu.search_profile import DEFAULT_PROFILE
 
 BASE = "http://127.0.0.1:18765"
@@ -519,21 +519,10 @@ def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
     assert "terminate" in calls and not launcher.running()
 
 
-def test_launcher_falls_back_to_the_old_start_only_without_uv(tmp_path, monkeypatch):
+def test_launcher_without_uv_is_a_start_failure(tmp_path, monkeypatch):
+    # 従来の起動（.venv の Python で search_server.py）へは戻らない
     monkeypatch.setattr(service_command, "find_uv", lambda: None)
-    root = fake_neuracpu(tmp_path)
-    launcher = LocalLauncher(root, 18800, write_profile(tmp_path))
-    command, _ = run_launcher(launcher, uv=None)[0]
-    assert command[0] == str(launcher.legacy_python)
-    assert command[3] == str(root / "search_server.py")
-    assert command[command.index("--cache-file") + 1] == str(LEGACY_INDEX_CACHE)
-    assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
-
-
-def test_launcher_without_uv_or_the_venv_is_a_start_failure(tmp_path, monkeypatch):
-    monkeypatch.setattr(service_command, "find_uv", lambda: None)
-    (tmp_path / "NeuraCPU").mkdir()
-    launcher = LocalLauncher(tmp_path / "NeuraCPU", 18765, write_profile(tmp_path))
+    launcher = LocalLauncher(fake_neuracpu(tmp_path), 18765, write_profile(tmp_path))
     with pytest.raises(SearchServiceError) as error:
         run_launcher(launcher, uv=None)
     assert error.value.kind == errors.START_FAILED and "uv sync" in str(error.value)
@@ -670,11 +659,6 @@ def test_exit_reason_ignores_earlier_runs(tmp_path):
     launcher = started_launcher(tmp_path, log_before=old)
     write_log("Traceback (most recent call last):\nMemoryError\n")
     assert launcher.exit_reason() == ""
-
-
-def test_index_file_name_does_not_follow_neuracpu_index_version():
-    # 索引の版と設定ごとの名前は NeuraCPU が決める（index.<設定の ID>.npz）
-    assert LEGACY_INDEX_CACHE.name == "index.npz"
 
 
 def test_old_neuracpu_without_serve_is_explained(tmp_path):

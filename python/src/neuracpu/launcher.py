@@ -9,15 +9,13 @@
 渡す（手順2）。索引は NeuraCPU が自分の実行データの場所（<NeuraCPU>/data/search/picarx/）に置き、
 PiCar-X は索引の場所も名前も知らない。--owner-pid により、PiCar-X が落ちても検索サーバーは止まる。
 
-uv が PATH にない時だけ、移行期間の後戻りとして従来の起動（.venv の Python で search_server.py）
-を使う。serve を知らない古い NeuraCPU では後戻りせず、新しくするよう案内する。
-HTTP の呼び出し（client.py）と会話の Agent は、このファイルの中身を知らない。
+uv が PATH にない時は起動できない（uv を入れるよう案内する）。serve を知らない古い NeuraCPU では、
+新しくするよう案内する。HTTP の呼び出し（client.py）と会話の Agent は、このファイルの中身を知らない。
 """
 
 import atexit
 import os
 import subprocess
-import sys
 from pathlib import Path
 from typing import IO, Iterable, List, Optional
 
@@ -38,11 +36,6 @@ DATA_DIR = PROJECT_ROOT / "python" / "data" / "neuracpu"
 LOG_FILE = DATA_DIR / "sidecar.log"
 # プロファイルの [search] を書き出した、NeuraCPU へ渡すファイル（起動のたびに書き直す）
 SERVER_PROFILE = DATA_DIR / "search_profile.toml"
-
-# ---- 移行期間の後戻り（uv がない時だけ）。全基準を満たしたら消す（計画の手順7）
-LEGACY_SERVER_SCRIPT = "search_server.py"  # NeuraCPU のフォルダの直下
-# 索引の保存先の元の名前。NeuraCPU が検索設定の ID を足した名前（index.<ID>.npz）で保存する
-LEGACY_INDEX_CACHE = DATA_DIR / "index.npz"
 
 
 class LocalLauncher:
@@ -82,7 +75,7 @@ class LocalLauncher:
         return self.source_override or list(profile.sources)
 
     def command(self, profile: SearchProfile, uv: Optional[str] = None) -> List[str]:
-        """起動コマンド。uv がなければ従来の起動（後戻り）"""
+        """起動コマンド。uv がなければ起動できない"""
         command = service_command.neuracpu_command(
             self.root,
             "serve",
@@ -97,31 +90,13 @@ class LocalLauncher:
             uv=uv,
         )
         if command is None:
-            command = self.legacy_command()
+            raise SearchServiceError(
+                START_FAILED,
+                "uv が見つかりません（uv を入れて、NeuraCPU のフォルダで uv sync を実行してください）",
+            )
         for source in self.sources(profile):
             command += ["--source", str(source)]
         return command
-
-    # ---- 移行期間の後戻り
-    @property
-    def legacy_python(self) -> Path:
-        scripts = "Scripts" if sys.platform == "win32" else "bin"
-        name = "python.exe" if sys.platform == "win32" else "python"
-        return self.root / ".venv" / scripts / name
-
-    def legacy_command(self) -> List[str]:
-        return [
-            str(self.legacy_python),
-            "-X",
-            "utf8",
-            str(self.root / LEGACY_SERVER_SCRIPT),
-            "--port",
-            str(self.port),
-            "--cache-file",
-            str(LEGACY_INDEX_CACHE),
-            "--profile",
-            str(SERVER_PROFILE),
-        ]
 
     def running(self) -> bool:
         """自分で起動したプロセスが動いているか"""
@@ -139,12 +114,6 @@ class LocalLauncher:
             )
         profile = self.load_profile()
         command = self.command(profile, uv=uv)
-        if command[0] == str(self.legacy_python) and not self.legacy_python.exists():
-            raise SearchServiceError(
-                START_FAILED,
-                "uv が見つからず、NeuraCPU の Python もありません"
-                "（uv を入れて、NeuraCPU のフォルダで uv sync を実行してください）",
-            )
         self.close()
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         write_server_profile(profile, SERVER_PROFILE)

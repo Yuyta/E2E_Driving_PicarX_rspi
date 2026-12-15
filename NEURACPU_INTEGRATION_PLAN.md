@@ -399,6 +399,8 @@ spokenで取りこぼした5問の答えの箇所を、話す時の言葉も入�
 
 PCのWi-Fiそのものは切っていない。このPCで作業しているClaude Codeの接続も切れるため。PCが送れなくなった時にPiが止まることは、送り手を終わらせる試験で確かめた。実際にWi-Fiを切った時の画面の表示は、次に車を使う時に人が確かめる。
 
+**後戻りの削除（手順7の最後）。** 1〜3が基準どおりだったので、launcher.pyの後戻り（`legacy_python`・`legacy_command`・`LEGACY_SERVER_SCRIPT`・`LEGACY_INDEX_CACHE`）とそのテストを消した。uvがPATHにない時は、従来の起動へ戻らず「uv が見つかりません（uv を入れて、NeuraCPU のフォルダで uv sync を実行してください）」で起動の失敗にする。後戻りだけが使っていた`python/data/neuracpu/index.abee411f6d.npz`はごみ箱へ移した。PiCar-Xはもう`search_server.py`も`--cache-file`も使わないので、NeuraCPU側は互換の起動を消してよい（NeuraCPU側へ伝える）。
+
 ## 実機での受け入れ手順（手順0・7の残り）
 
 車体、Piの走行サーバー（読み上げはPiが再生する）、PCのマイク（`uv sync --extra voice`）を使う。会話の画面は`uv run python -m src.gui.app`（またはランチャー）で開き、モデルはNeuraCPUを選んでから話し始める。走行の発言で車が動くので、周りに人や段差がない所で行う。始める前に、NeuraCPUのベンチマークなどCPUを使う別の作業が動いていないことを確かめる（2回目の節）。1つの答えを聞き終えてから次を話す。
@@ -417,7 +419,7 @@ PCのWi-Fiそのものは切っていない。このPCで作業しているClaud
    - 準備中: 設定を元に戻し、`python/configs/knowledge_search.toml`の値を1つ変えて開き直し、索引を作り直している間に資料の質問をする（終わったら値を戻す）。期待は、すぐに「検索の準備ができたら、お答えします。」と言い、準備ができて会話が3秒静かになった所で「「…」の件ですが、…」と答えること（2026-12-13の変更。下の節）。
    - 会話の途中で止まる: ふだんどおり使い始め、`127.0.0.1:18765`で待ち受けているNeuraCPUのプロセスを終わらせてから話す。PiCar-Xは次の質問で起動し直す（索引があるので3〜4秒）ので、少し遅れてふだんどおり答えるのが期待どおり。
 3. **安全（手順7）。** 2の各状態で、走行と「止まって」が検索と関係なく動き、緊急停止も効くこと。会話からの走行は1回1秒（`NORMAL_MS`）で、TTLの上限（1000ms）の中で終わるので、走行の途中で切る試験には向かない。PCのWi-Fiを切った時は、画面が切断を示し、車が動かないこと、つなぎ直しても前の走行命令で走り出さないことを確かめる。
-4. 1〜3がすべて基準どおりなら、手順7の最後として、launcher.pyの後戻り（`legacy_*`、`LEGACY_INDEX_CACHE`）とそのテストを消し、`python/data/neuracpu/index.<設定のID>.npz`も消す。NeuraCPU側へ、互換の起動（`search_server.py --cache-file`）を消してよいと伝える。
+4. （2026-12-15に済み）1〜3がすべて基準どおりなら、手順7の最後として、launcher.pyの後戻り（`legacy_*`、`LEGACY_INDEX_CACHE`）とそのテストを消し、`python/data/neuracpu/index.<設定のID>.npz`も消す。NeuraCPU側へ、互換の起動（`search_server.py --cache-file`）を消してよいと伝える。
 
 ## 変更しない安全境界
 
