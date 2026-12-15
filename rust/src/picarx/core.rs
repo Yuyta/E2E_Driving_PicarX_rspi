@@ -332,6 +332,16 @@ impl Picarx {
     }
 
     fn set_servo_angle(&mut self, reg: u8, angle: i32) {
+        if let Err(e) = self.try_set_servo_angle(reg, angle) {
+            eprintln!("⚠ サーボPWM書き込み失敗 (reg=0x{:02X}): {}", reg, e);
+        }
+    }
+
+    fn try_set_servo_angle(
+        &mut self,
+        reg: u8,
+        angle: i32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let clamped_angle = angle.clamp(SERVO_ANGLE_MIN, SERVO_ANGLE_MAX);
         // 角度（-90〜90）をパルス幅（500〜2500μs）にマッピング
         let ratio =
@@ -340,9 +350,7 @@ impl Picarx {
         // 周期20000μsに対する4095カウントの割合でDuty比を決定
         let pwm_value = (pulse_us * PWM_MAX) / PWM_PERIOD_US;
 
-        if let Err(e) = self.write_word(reg, pwm_value as u16) {
-            eprintln!("⚠ サーボPWM書き込み失敗 (reg=0x{:02X}): {}", reg, e);
-        }
+        self.write_word(reg, pwm_value as u16)
     }
 
     pub fn stop(&mut self) {
@@ -375,6 +383,13 @@ impl Picarx {
     pub fn set_dir_servo_angle(&mut self, angle: i32) {
         self.dir_angle = angle;
         self.set_servo_angle(REG_PWM_CH2, angle + self.dir_offset);
+    }
+
+    /// カメラを左右に向ける（正が右）。失敗を呼び出し元へ返す。
+    pub fn try_set_cam_pan_angle(&mut self, angle: i32) -> Result<(), Box<dyn std::error::Error>> {
+        self.try_set_servo_angle(REG_PWM_CH0, angle + self.pan_offset)?;
+        self.pan_angle = angle;
+        Ok(())
     }
 
     pub fn set_cam_pan_angle(&mut self, angle: i32) {

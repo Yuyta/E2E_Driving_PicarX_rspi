@@ -32,6 +32,7 @@ REASON_TEXT = {
     SafetyReason.CLIFF_UNCALIBRATED.value: "段差の校正が未完了",
     SafetyReason.REFLEX_STALLED.value: "安全監視が停止している",
     SafetyReason.TTL_EXPIRED.value: "指令の期限切れ",
+    SafetyReason.CAMERA_TURNED.value: "カメラが横を向いている",
 }
 
 UNAVAILABLE_CONTEXT = (

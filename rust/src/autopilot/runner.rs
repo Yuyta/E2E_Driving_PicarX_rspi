@@ -752,6 +752,7 @@ mod tests {
     struct Log {
         commands: Vec<(DriveDirection, i32)>,
         steers: Vec<i32>,
+        pans: Vec<i32>,
         stops: usize,
     }
 
@@ -768,6 +769,10 @@ mod tests {
         }
         fn steer(&self, angle: i32) -> Result<(), String> {
             self.log.lock().unwrap().steers.push(angle);
+            Ok(())
+        }
+        fn pan(&self, angle: i32) -> Result<(), String> {
+            self.log.lock().unwrap().pans.push(angle);
             Ok(())
         }
         fn stop(&self) -> Result<(), String> {

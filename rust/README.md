@@ -57,6 +57,15 @@ Pi の実行ファイルは API サーバーだけを起動します。LLM、記
 | `PICARX_MODELS_DIR` | 自律走行の走行モデルのフォルダ（`versions/<版>` と `current`） | `~/picarx/models` |
 | `PICARX_RUNS_DIR` | 自律走行の記録（`run.json`、`interventions.jsonl`）のフォルダ | `~/picarx/runs` |
 
+## カメラを左右に振る
+
+`POST /api/camera/pan` に `{"angle": -50, "hold_ms": 5000}` を送ると、車輪を動かさずにカメラを左へ50°向けます（正が右、範囲は ±60°）。
+
+- `hold_ms` 以内に次の指示がなければ、Pi が正面へ戻します。
+- 走行中、自律走行中、緊急停止中は 409 で断ります。`angle` が 0 の時はいつでも受け付けます。
+- カメラが正面を向いて落ち着くまで、走行の指令は 409（`camera_turned`）になります。自律走行は、始める前に正面へ戻します。
+- 今の向きは `/api/status` の `camera.pan_angle` で分かります。
+
 ## 自律走行（Pi 上で走行のループを動かす）
 
 走行モデルの推論、障害物を避ける判断、後退、介入の記録を Pi で行います（`src/autopilot/`）。指令は HTTP の走行指令と同じ安全の判定（反射ループ、TTL）を通ります。

@@ -25,6 +25,11 @@ pub fn reflex_tick(state: &AppState) {
         let result = state.hardware.stop();
         safety.note_stop_result(&result);
     }
+
+    // PC との通信が切れても、カメラを横に向けたままにしない。失敗したら次の周でやり直す
+    if safety.pan_expired(now) && state.hardware.pan(0).is_ok() {
+        safety.set_pan(0, Duration::ZERO, now);
+    }
 }
 
 /// スレッドが異常終了する時に、モーターを止める

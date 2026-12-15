@@ -1,17 +1,22 @@
 import asyncio
+import base64
+import io
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from PIL import Image
 
 from src.agents.local_agent import LocalAgent
 from src.llm_factory import OLLAMA_NUM_CTX
 from src.memory.store import MemoryStore
+from src.picarx_client.client import CameraPanError
 from src.tools import ALL_TOOLS
 from src.vision.local_vlm import (
     CAMERA_FAILED,
+    FRONT_ONLY,
     VLM_FAILED,
     LocalVision,
     Look,
@@ -49,6 +54,9 @@ def vlm(reply="青い箱が見えます。", error=None):
         "前に映ったものを教えて",
         "カメラに写っている物は何？",
         "今映ってるもの教えて",
+        "周りを見て",
+        "ちょっと見回して",
+        "まわりはどうなってる？",
     ],
 )
 def test_questions_about_what_is_visible_are_detected(text):
@@ -57,7 +65,13 @@ def test_questions_about_what_is_visible_are_detected(text):
 
 @pytest.mark.parametrize(
     "text",
-    ["さっき何が見えた？", "電池どう？", "前に進んで", "昨日キッチンに何があった？"],
+    [
+        "さっき何が見えた？",
+        "電池どう？",
+        "前に進んで",
+        "昨日キッチンに何があった？",
+        "家の中を見回ってきて",
+    ],
 )
 def test_other_questions_are_not_look_questions(text):
     assert not is_look_question(text)
@@ -88,6 +102,68 @@ async def test_camera_failure_is_reported_without_calling_the_model():
 async def test_model_failure_or_empty_answer_is_reported(llm):
     result = await LocalVision(client=Camera(), llm=llm).describe("何が見える？")
     assert (result.ok, result.text) == (False, VLM_FAILED)
+
+
+class PanningCamera(Camera):
+    """向きごとに違う色の画像を返す。`steps` に動かした順を残す"""
+
+    def __init__(self, pan_error=None):
+        super().__init__()
+        self.pan_error = pan_error
+        self.angle = 0
+        self.steps = []
+
+    async def pan_camera(self, angle, hold_ms=5000):
+        if self.pan_error:
+            raise self.pan_error
+        self.angle = angle
+        self.steps.append(angle)
+        return 0.0
+
+    async def get_camera_snapshot(self):
+        self.steps.append("photo")
+        return SimpleNamespace(image_base64=jpeg(self.angle), age_ms=0)
+
+
+def jpeg(angle, size=(32, 24)):
+    color = {-50: (250, 0, 0), 0: (0, 250, 0), 50: (0, 0, 250)}[angle]
+    data = io.BytesIO()
+    Image.new("RGB", size, color).save(data, "JPEG")
+    return base64.b64encode(data.getvalue()).decode()
+
+
+@pytest.mark.asyncio
+async def test_looking_around_shows_left_front_and_right_in_one_picture():
+    camera, llm = PanningCamera(), vlm("左に赤い物があります。")
+    result = await LocalVision(client=camera, llm=llm).describe("周りの様子どう？")
+
+    assert (result.ok, result.text) == (True, "左に赤い物があります。")
+    assert camera.steps == [-50, "photo", 0, "photo", 50, "photo", 0]
+    content = llm.ainvoke.await_args.args[0][0].content
+    assert len(content) == 2 and "左の部分が左" in content[0]["text"]
+    data = base64.b64decode(content[1]["image_url"].split(",")[1])
+    wide = Image.open(io.BytesIO(data)).convert("RGB")
+    colors = [wide.getpixel((int(wide.width * x), wide.height // 2)) for x in (0.15, 0.5, 0.85)]
+    assert [color.index(max(color)) for color in colors] == [0, 1, 2]  # 赤・緑・青
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [CameraPanError("走行中はカメラを振れません"), httpx.ConnectTimeout("timeout")]
+)
+async def test_front_is_described_when_the_camera_cannot_turn(error):
+    camera, llm = PanningCamera(pan_error=error), vlm()
+    result = await LocalVision(client=camera, llm=llm).describe("周りの様子どう？")
+    assert result.ok and result.text == FRONT_ONLY + "青い箱が見えます。"
+    assert camera.steps == ["photo"]
+    assert "前方カメラ" in llm.ainvoke.await_args.args[0][0].content[0]["text"]
+
+
+@pytest.mark.asyncio
+async def test_front_questions_do_not_turn_the_camera():
+    camera = PanningCamera()
+    await LocalVision(client=camera, llm=vlm()).describe("前に何がある？")
+    assert camera.steps == ["photo"]
 
 
 def test_gemini_agent_can_look():

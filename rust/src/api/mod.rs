@@ -6,8 +6,8 @@ pub mod models;
 use crate::api::handlers::{
     AppState, RobotHardware, calibrate_floor, calibrate_handler, emergency_stop_handler,
     emergency_stop_reset_handler, events_handler, grayscale_handler, listen_handler, move_handler,
-    require_token, snapshot_handler, speak_handler, status_handler, steer_handler, stop_handler,
-    stop_speech_handler, stream_handler, ultrasonic_handler,
+    pan_handler, require_token, snapshot_handler, speak_handler, status_handler, steer_handler,
+    stop_handler, stop_speech_handler, stream_handler, ultrasonic_handler,
 };
 use crate::api::models::DriveDirection;
 use crate::rpi_camera::{CameraHub, spawn_camera_supervisor};
@@ -48,6 +48,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/audio/listen", get(listen_handler))
         .route("/api/camera/snapshot", get(snapshot_handler))
         .route("/api/camera/stream", get(stream_handler))
+        .route("/api/camera/pan", post(pan_handler))
         .route("/api/autopilot/start", post(autopilot::start_handler))
         .route("/api/autopilot/stop", post(autopilot::stop_handler))
         .route("/api/autopilot/intent", post(autopilot::intent_handler))
@@ -65,6 +66,9 @@ impl RobotHardware for MockFallbackHardware {
         Ok(())
     }
     fn steer(&self, _angle: i32) -> Result<(), String> {
+        Ok(())
+    }
+    fn pan(&self, _angle: i32) -> Result<(), String> {
         Ok(())
     }
     fn stop(&self) -> Result<(), String> {
@@ -183,7 +187,9 @@ mod tests {
     use crate::api::handlers::refusal_reason;
     use crate::picarx::ultrasonic::FAR_DISTANCE_CM;
     use crate::safety::reflex::reflex_tick;
-    use crate::safety::{CALIBRATION_SAMPLES, CliffCalibration, FAR_MAX_SPEED, SafetyReason};
+    use crate::safety::{
+        CALIBRATION_SAMPLES, CliffCalibration, FAR_MAX_SPEED, PAN_SETTLE, SafetyReason,
+    };
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -209,6 +215,8 @@ mod tests {
         last_speed: AtomicUsize,
         stop: AtomicUsize,
         fail_stop: AtomicBool,
+        fail_pan: AtomicBool,
+        pans: Mutex<Vec<i32>>,
         speaking: AtomicBool,
     }
 
@@ -226,6 +234,13 @@ mod tests {
             Ok(())
         }
         fn steer(&self, _angle: i32) -> Result<(), String> {
+            Ok(())
+        }
+        fn pan(&self, angle: i32) -> Result<(), String> {
+            if self.counters.fail_pan.load(Ordering::SeqCst) {
+                return Err("i2c error".to_string());
+            }
+            self.counters.pans.lock().unwrap().push(angle);
             Ok(())
         }
         fn stop(&self) -> Result<(), String> {
@@ -581,6 +596,102 @@ mod tests {
         );
         // 失敗しても以前の校正値は残る
         assert!(app.status().await["cliff"]["calibration"].is_object());
+    }
+
+    const PAN_LEFT: &str = r#"{"angle":-60,"hold_ms":700}"#;
+    const PAN_FRONT: &str = r#"{"angle":0}"#;
+
+    impl TestApp {
+        async fn pan(&self, body: &str) -> StatusCode {
+            self.send("POST", "/api/camera/pan", Some(body)).await
+        }
+
+        fn pans(&self) -> Vec<i32> {
+            self.counters.pans.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_turned_camera_blocks_driving_until_it_faces_the_front() {
+        let app = TestApp::new(30.0);
+        let (status, body) = app.request("POST", "/api/camera/pan", Some(PAN_LEFT)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["angle"], -60);
+        assert_eq!(body["settle_ms"], PAN_SETTLE.as_millis() as u64);
+        assert_eq!(app.status().await["camera"]["pan_angle"], -60);
+
+        for command in [FORWARD, BACKWARD] {
+            let (status, body) = app.send_move_json(command).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(refusal_reason(&body), Some(SafetyReason::CameraTurned));
+        }
+        assert_eq!(app.drives(), 0);
+        // 車輪は、カメラを振っている間に一度も動かない
+        assert_eq!(app.pan(PAN_FRONT).await, StatusCode::OK);
+        tokio::time::sleep(PAN_SETTLE).await;
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        assert_eq!(app.pans(), [-60, 0]);
+    }
+
+    #[tokio::test]
+    async fn the_camera_returns_to_the_front_when_the_client_goes_silent() {
+        let app = TestApp::new(30.0);
+        assert_eq!(app.pan(PAN_LEFT).await, StatusCode::OK);
+        reflex_tick(&app.state);
+        assert_eq!(app.pans(), [-60]);
+
+        tokio::time::sleep(Duration::from_millis(710)).await;
+        app.counters.fail_pan.store(true, Ordering::SeqCst);
+        reflex_tick(&app.state);
+        assert_eq!(app.status().await["camera"]["pan_angle"], -60);
+        // 失敗しても、次の周で戻す
+        app.counters.fail_pan.store(false, Ordering::SeqCst);
+        reflex_tick(&app.state);
+        reflex_tick(&app.state);
+        assert_eq!(app.pans(), [-60, 0]);
+        assert_eq!(app.status().await["camera"]["pan_angle"], 0);
+    }
+
+    #[tokio::test]
+    async fn the_camera_is_not_turned_while_driving_or_emergency_stopped() {
+        let app = TestApp::new(30.0);
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        assert_eq!(app.pan(PAN_LEFT).await, StatusCode::CONFLICT);
+        app.send("POST", "/api/drive/emergency_stop", None).await;
+        assert_eq!(app.pan(PAN_LEFT).await, StatusCode::CONFLICT);
+        assert_eq!(app.pans(), [] as [i32; 0]);
+        assert_eq!(app.pan(PAN_FRONT).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn invalid_pan_values_and_failures_are_reported() {
+        let app = TestApp::new(30.0);
+        for body in [
+            r#"{"angle":61}"#,
+            r#"{"angle":-61}"#,
+            r#"{"angle":30,"hold_ms":100}"#,
+            r#"{"angle":30,"hold_ms":10001}"#,
+        ] {
+            assert_eq!(app.pan(body).await, StatusCode::BAD_REQUEST, "{body}");
+        }
+        app.counters.fail_pan.store(true, Ordering::SeqCst);
+        assert_eq!(app.pan(PAN_LEFT).await, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(app.pans(), [] as [i32; 0]);
+        // 向きが変わっていないので、走行はできる
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn starting_to_drive_by_itself_first_turns_the_camera_to_the_front() {
+        let app = TestApp::new(30.0);
+        app.pan(PAN_LEFT).await;
+        let state = Arc::clone(&app.state);
+        tokio::task::spawn_blocking(move || state.face_front())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(app.pans(), [-60, 0]);
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
     }
 
     #[tokio::test]

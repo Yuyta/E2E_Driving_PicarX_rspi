@@ -6,6 +6,9 @@ from pydantic import BaseModel, Field
 # Pi 側の `api/handlers.rs` の範囲と揃える
 MIN_TTL_MS = 50
 MAX_TTL_MS = 1000
+# カメラを左右に振れる範囲（度）
+MAX_PAN_DEG = 60
+DEFAULT_PAN_HOLD_MS = 5000
 
 # 車が確実に進む最低の速度（前進）。Pi は速度をそのまま PWM のデューティ比（%）にするので、
 # 低い速度ではモーターが回らない。2026-11-09 の計測（`src.e2e.speed_check`、電池 8.1V）:
@@ -40,6 +43,21 @@ class MoveCommand(BaseModel):
 
 class SteerCommand(BaseModel):
     angle: int = Field(default=0, ge=-40, le=40, description="ステアリング角度 (-40〜40)")
+
+
+class PanCommand(BaseModel):
+    angle: int = Field(
+        default=0,
+        ge=-MAX_PAN_DEG,
+        le=MAX_PAN_DEG,
+        description="カメラの向き。正面が 0、正が右（度）",
+    )
+    hold_ms: int = Field(
+        default=DEFAULT_PAN_HOLD_MS,
+        ge=600,
+        le=10000,
+        description="この時間内に次の指示が届かなければ Pi が正面へ戻す(ミリ秒)",
+    )
 
 
 class UltrasonicResponse(BaseModel):
@@ -79,6 +97,7 @@ class SafetyReason(str, Enum):
     CLIFF_UNCALIBRATED = "cliff_uncalibrated"
     REFLEX_STALLED = "reflex_stalled"
     TTL_EXPIRED = "ttl_expired"
+    CAMERA_TURNED = "camera_turned"
 
 
 class DistanceStatus(BaseModel):
@@ -137,6 +156,8 @@ class CameraStatus(BaseModel):
     fps: float
     frames: int
     frame_age_ms: Optional[int] = None
+    # 古い Pi のバイナリは返さない（正面を向いたまま動かない）
+    pan_angle: int = 0
     error: Optional[str] = None
 
 

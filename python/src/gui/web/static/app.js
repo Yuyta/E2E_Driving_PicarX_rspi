@@ -1464,7 +1464,7 @@ async function viewComponents(root) {
 const REFUSAL = {
   emergency_stop: "緊急停止", obstacle: "障害物", cliff: "段差", distance_unknown: "距離が分からない",
   floor_unknown: "床センサーの値が分からない", cliff_uncalibrated: "段差の校正がまだ",
-  reflex_stalled: "反射ループが止まっている", ttl_expired: "指令の期限切れ",
+  reflex_stalled: "反射ループが止まっている", ttl_expired: "指令の期限切れ", camera_turned: "カメラが横を向いている",
 };
 
 function robotSafety(r) {

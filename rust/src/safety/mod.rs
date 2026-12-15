@@ -19,6 +19,10 @@ pub const FLOOR_MAX_AGE: Duration = Duration::from_millis(200);
 /// 反射が戻らない間の速度の上限。音を吸う物にぶつかる場合に備える。実機で調整する
 pub const FAR_MAX_SPEED: i32 = 60;
 const REFLEX_MAX_GAP: Duration = Duration::from_millis(250);
+/// カメラを左右に振れる範囲（度）。サーボは ±90° まで動くが、配線と取り付けの余裕を残す
+pub const MAX_PAN_DEG: i32 = 60;
+/// パンを指令してから、動き終わって画像が落ち着くまでの時間。実機で確かめて調整する
+pub const PAN_SETTLE: Duration = Duration::from_millis(600);
 const EVENT_CAPACITY: usize = 256;
 
 // 段差閾値の校正値。実機では、白い床が 1000 以上、机の縁へ近づくと 183 → 91 → 46 と段階的に
@@ -46,6 +50,8 @@ pub enum SafetyReason {
     CliffUncalibrated,
     ReflexStalled,
     TtlExpired,
+    /// カメラが正面を向いていない。走行モデルも人も、進む先が見えない
+    CameraTurned,
 }
 
 impl SafetyReason {
@@ -59,6 +65,7 @@ impl SafetyReason {
             Self::CliffUncalibrated => "段差の校正が済んでいません。床に置いて校正してください",
             Self::ReflexStalled => "反射ループが動作していないため走行できません",
             Self::TtlExpired => "走行コマンドの期限が切れました",
+            Self::CameraTurned => "カメラが正面を向いていないため走行できません",
         }
     }
 }
@@ -134,6 +141,27 @@ pub struct ActiveMotion {
     pub direction: DriveDirection,
     pub speed: i32,
     pub deadline: Instant,
+}
+
+/// カメラのパン。正面以外に向けている間は期限を持ち、次の指令がなければ反射ループが正面へ戻す
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CameraPan {
+    pub angle: i32,
+    /// 最後に向きを変えた時刻。まだ動かしていなければ `None`
+    moved_at: Option<Instant>,
+    deadline: Option<Instant>,
+}
+
+impl CameraPan {
+    /// 動き終わって、画像が落ち着いたか
+    pub fn is_settled(&self, now: Instant) -> bool {
+        self.moved_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= PAN_SETTLE)
+    }
+
+    fn faces_front(&self, now: Instant) -> bool {
+        self.angle == 0 && self.is_settled(now)
+    }
 }
 
 /// 校正結果。閾値はセンサーごとに持つ。
@@ -224,6 +252,7 @@ pub struct SafetyController {
     emergency_stopped: bool,
     stop_pending: bool,
     steer_angle: i32,
+    pan: CameraPan,
     reflex: ReflexStats,
     events: VecDeque<SafetyEvent>,
     next_event_id: u64,
@@ -239,6 +268,11 @@ impl SafetyController {
             emergency_stopped: false,
             stop_pending: false,
             steer_angle: 0,
+            pan: CameraPan {
+                angle: 0,
+                moved_at: None,
+                deadline: None,
+            },
             reflex: ReflexStats::default(),
             events: VecDeque::with_capacity(EVENT_CAPACITY),
             next_event_id: 1,
@@ -319,6 +353,9 @@ impl SafetyController {
         }
         if self.reflex_stalled(now) {
             return Err(SafetyReason::ReflexStalled);
+        }
+        if !self.pan.faces_front(now) {
+            return Err(SafetyReason::CameraTurned);
         }
         match self.hazard_for(direction, sensors, now) {
             Some(hazard) => Err(hazard.reason),
@@ -487,6 +524,37 @@ impl SafetyController {
 
     pub fn set_steer_angle(&mut self, angle: i32) {
         self.steer_angle = angle;
+    }
+
+    pub fn pan(&self) -> CameraPan {
+        self.pan
+    }
+
+    /// カメラを振ってよいか。走行中と緊急停止中は、正面へ戻すことだけを許す
+    pub fn check_pan(&self, angle: i32) -> Result<(), &'static str> {
+        if angle == 0 {
+            Ok(())
+        } else if self.emergency_stopped {
+            Err("緊急停止中はカメラを振れません")
+        } else if self.motion.is_some() {
+            Err("走行中はカメラを振れません。止まってから実行してください")
+        } else {
+            Ok(())
+        }
+    }
+
+    /// 向きを変えたことを記録する。正面以外では `hold` の間だけその向きを保つ
+    pub fn set_pan(&mut self, angle: i32, hold: Duration, now: Instant) {
+        if angle != self.pan.angle {
+            self.pan.moved_at = Some(now);
+        }
+        self.pan.angle = angle;
+        self.pan.deadline = (angle != 0).then(|| now + hold);
+    }
+
+    /// 期限が切れて、正面へ戻す時か
+    pub fn pan_expired(&self, now: Instant) -> bool {
+        self.pan.deadline.is_some_and(|deadline| now >= deadline)
     }
 
     fn push_event(
@@ -794,6 +862,71 @@ mod tests {
             safety.check_start(DriveDirection::Forward, &sensors(later, 40.0, FLOOR), later),
             Err(SafetyReason::ReflexStalled)
         );
+    }
+
+    #[test]
+    fn motion_is_refused_until_the_camera_faces_the_front_again() {
+        let t0 = Instant::now();
+        let mut safety = calibrated(t0);
+        let hold = Duration::from_secs(2);
+        let check = |safety: &mut SafetyController, at: Instant| {
+            safety.evaluate(&SensorSnapshot::default(), at);
+            safety.check_start(DriveDirection::Forward, &sensors(at, 40.0, FLOOR), at)
+        };
+        assert_eq!(check(&mut safety, t0), Ok(()));
+
+        safety.set_pan(-60, hold, t0);
+        let settled = t0 + PAN_SETTLE;
+        assert!(!safety.pan().is_settled(t0));
+        assert!(safety.pan().is_settled(settled));
+        // 落ち着いていても、横を向いている間は後退も拒否する
+        assert_eq!(check(&mut safety, settled), Err(SafetyReason::CameraTurned));
+        assert_eq!(
+            safety.check_start(
+                DriveDirection::Backward,
+                &sensors(settled, 40.0, FLOOR),
+                settled
+            ),
+            Err(SafetyReason::CameraTurned)
+        );
+        assert_eq!(
+            safety.check_start(DriveDirection::Stop, &SensorSnapshot::default(), settled),
+            Ok(())
+        );
+
+        safety.set_pan(0, hold, settled);
+        assert_eq!(check(&mut safety, settled), Err(SafetyReason::CameraTurned));
+        assert_eq!(check(&mut safety, settled + PAN_SETTLE), Ok(()));
+    }
+
+    #[test]
+    fn a_turned_camera_expires_and_repeating_the_angle_extends_it() {
+        let t0 = Instant::now();
+        let mut safety = calibrated(t0);
+        let hold = Duration::from_secs(2);
+        safety.set_pan(30, hold, t0);
+        let later = t0 + Duration::from_secs(1);
+        safety.set_pan(30, hold, later);
+        // 同じ向きの繰り返しでは、落ち着くのを待ち直さない
+        assert!(safety.pan().is_settled(later));
+        assert!(!safety.pan_expired(t0 + hold));
+        assert!(safety.pan_expired(later + hold));
+
+        safety.set_pan(0, hold, later);
+        assert!(!safety.pan_expired(later + hold * 10));
+    }
+
+    #[test]
+    fn the_camera_is_not_turned_while_moving_or_emergency_stopped() {
+        let now = Instant::now();
+        let mut safety = calibrated(now);
+        assert!(safety.check_pan(30).is_ok());
+        safety.begin_motion(DriveDirection::Forward, 30, Duration::from_secs(1), now);
+        assert!(safety.check_pan(30).is_err());
+        assert!(safety.check_pan(0).is_ok());
+        safety.set_emergency_stopped(true);
+        assert!(safety.check_pan(30).is_err());
+        assert!(safety.check_pan(0).is_ok());
     }
 
     #[test]
