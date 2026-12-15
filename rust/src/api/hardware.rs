@@ -52,6 +52,12 @@ impl RobotHardware for PiCarHardware {
         Ok(())
     }
 
+    fn pan(&self, angle: i32) -> Result<(), String> {
+        self.car()
+            .try_set_cam_pan_angle(angle)
+            .map_err(|error| format!("カメラのパンの指令に失敗しました: {error}"))
+    }
+
     fn stop(&self) -> Result<(), String> {
         self.car()
             .try_stop()

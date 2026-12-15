@@ -33,6 +33,26 @@ pub struct SteerCommand {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PanCommand {
+    /// 正面が 0、正が右（度）
+    pub angle: i32,
+    /// この時間内に次の指令が届かなければ Pi が正面へ戻す
+    #[serde(default = "default_hold")]
+    pub hold_ms: u64,
+}
+
+fn default_hold() -> u64 {
+    5000
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PanResponse {
+    pub angle: i32,
+    /// この時間の後に写した画像を使う
+    pub settle_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UltrasonicResponse {
     pub distance_cm: f32,
     pub age_ms: u64,
@@ -165,6 +185,8 @@ pub struct CameraStatus {
     pub fps: f64,
     pub frames: u64,
     pub frame_age_ms: Option<u64>,
+    /// カメラの向き（度）。正面が 0、正が右
+    pub pan_angle: i32,
     pub error: Option<String>,
 }
 

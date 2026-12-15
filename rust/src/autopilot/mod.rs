@@ -319,6 +319,8 @@ impl Autopilot {
             )
         })?;
         let model = TractModel::load(&dir)?;
+        // 見回している途中なら、走行モデルが前を見られるように戻してから始める
+        state.face_front()?;
         self.start_with_model(state, Box::new(model), params)
     }
 

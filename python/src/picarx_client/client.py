@@ -6,6 +6,7 @@ import httpx
 
 from src.config import settings
 from src.models import (
+    DEFAULT_PAN_HOLD_MS,
     DRIVE_SPEED,
     MAX_TTL_MS,
     MIN_TTL_MS,
@@ -15,6 +16,7 @@ from src.models import (
     GrayscaleResponse,
     ListenResponse,
     MoveCommand,
+    PanCommand,
     RobotStatus,
     SpeakCommand,
     SteerCommand,
@@ -36,6 +38,10 @@ CALIBRATE_TIMEOUT_SEC = 10.0
 
 class AutopilotError(RuntimeError):
     """Pi が自律走行の要求を受け付けなかった（理由は Pi の説明）"""
+
+
+class CameraPanError(RuntimeError):
+    """Pi がカメラを振る要求を受け付けなかった（理由は Pi の説明）"""
 
 
 class PicarxClient:
@@ -178,6 +184,24 @@ class PicarxClient:
             resp.raise_for_status()
             data = ListenResponse.model_validate(resp.json())
             return data.text
+
+    async def pan_camera(self, angle: int, hold_ms: int = DEFAULT_PAN_HOLD_MS) -> float:
+        """カメラを左右に向ける（正が右）。車輪は動かさない。画像が落ち着くまでの秒数を返す。
+
+        `hold_ms` 以内に次の指示がなければ Pi が正面へ戻す。横を向いている間、Pi は走行を拒否する。
+        """
+        cmd = PanCommand(angle=angle, hold_ms=hold_ms)
+        async with httpx.AsyncClient(timeout=self.timeout, headers=self._headers) as client:
+            resp = await client.post(f"{self.base_url}/api/camera/pan", json=cmd.model_dump())
+        if resp.status_code == 404:
+            raise CameraPanError("Pi のサーバーが古く、カメラを振れません")
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        if resp.status_code != 200:
+            raise CameraPanError(body.get("message") or f"HTTP {resp.status_code}")
+        return body["settle_ms"] / 1000.0
 
     async def get_camera_snapshot(self) -> CameraSnapshotResponse:
         """カメラの最新フレームを取得。解像度と画質は Pi 側で固定している。"""

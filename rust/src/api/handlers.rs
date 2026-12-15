@@ -1,15 +1,15 @@
 use crate::api::models::{
     ApiResponse, AudioStatus, BatteryStatus, BlockedStatus, CameraSnapshotResponse, CameraStatus,
     CliffStatus, DistanceStatus, DriveDirection, EventsQuery, EventsResponse, FloorStatus,
-    GrayscaleResponse, ListenResponse, MotionStatus, MoveCommand, ReflexStatus, SensorsStatus,
-    SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
+    GrayscaleResponse, ListenResponse, MotionStatus, MoveCommand, PanCommand, PanResponse,
+    ReflexStatus, SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
 };
 use crate::autopilot::Autopilot;
 use crate::rpi_camera::{CameraHub, FRAME_HEIGHT, FRAME_WIDTH, Frame};
 use crate::safety::SafetyReason;
 use crate::safety::{
-    CALIBRATION_SAMPLES, CliffCalibration, DISTANCE_MAX_AGE, FLOOR_MAX_AGE, SafetyController,
-    is_far, limit_speed,
+    CALIBRATION_SAMPLES, CliffCalibration, DISTANCE_MAX_AGE, FLOOR_MAX_AGE, MAX_PAN_DEG,
+    PAN_SETTLE, SafetyController, is_far, limit_speed,
 };
 use crate::sensor_monitor::SensorSnapshot;
 use axum::{
@@ -29,6 +29,8 @@ pub const MAX_SPEED: i32 = 100;
 const MIN_TTL_MS: u64 = 50;
 /// PC が切断された時に走り続ける時間の上限
 const MAX_TTL_MS: u64 = 1000;
+/// PC が切断された時に、カメラが横を向いたままでいる時間の上限
+const MAX_PAN_HOLD_MS: u64 = 10_000;
 const BATTERY_MAX_AGE: Duration = Duration::from_secs(5);
 /// 単発撮影で古いフレームを返さないための上限
 const SNAPSHOT_MAX_AGE: Duration = Duration::from_millis(500);
@@ -43,6 +45,8 @@ pub trait RobotHardware: Send + Sync {
     /// モーターを動かすだけで、止める時刻は反射ループが管理する
     fn drive(&self, direction: DriveDirection, speed: i32) -> Result<(), String>;
     fn steer(&self, angle: i32) -> Result<(), String>;
+    /// カメラを左右に向ける。動き終わるのは待たない
+    fn pan(&self, angle: i32) -> Result<(), String>;
     fn stop(&self) -> Result<(), String>;
     fn sensors(&self) -> SensorSnapshot;
     /// 音声を生成して再生キューへ追加する。再生の完了は待たない
@@ -71,6 +75,13 @@ pub enum MoveError {
     /// 安全の判定で拒否した
     Refused(SafetyReason),
     /// モーターへの指令が失敗した
+    Hardware(String),
+}
+
+/// カメラを振る指令が通らなかった理由
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanError {
+    Refused(&'static str),
     Hardware(String),
 }
 
@@ -120,6 +131,34 @@ impl AppState {
     pub fn command_steer(&self, angle: i32) -> Result<(), String> {
         self.hardware.steer(angle)?;
         self.safety().set_steer_angle(angle);
+        Ok(())
+    }
+
+    /// カメラを左右に向ける。走行の指令と同じロックの中で確かめ、走りながら横を向かないようにする
+    pub fn command_pan(&self, angle: i32, hold: Duration) -> Result<(), PanError> {
+        let mut safety = self.safety();
+        safety.check_pan(angle).map_err(PanError::Refused)?;
+        // 自律走行は、一時的に止まっている間もすぐ走り出す
+        if angle != 0 && self.autopilot.is_running() {
+            return Err(PanError::Refused("自律走行中はカメラを振れません"));
+        }
+        self.hardware.pan(angle).map_err(PanError::Hardware)?;
+        safety.set_pan(angle, hold, Instant::now());
+        Ok(())
+    }
+
+    /// 走り始める前にカメラを正面へ戻し、画像が落ち着くまで待つ（呼び出し元のスレッドを止める）
+    pub fn face_front(&self) -> Result<(), String> {
+        if self.safety().pan().angle != 0 {
+            match self.command_pan(0, Duration::ZERO) {
+                Ok(()) => {}
+                Err(PanError::Refused(reason)) => return Err(reason.to_string()),
+                Err(PanError::Hardware(error)) => return Err(error),
+            }
+        }
+        if !self.safety().pan().is_settled(Instant::now()) {
+            std::thread::sleep(PAN_SETTLE);
+        }
         Ok(())
     }
 
@@ -247,6 +286,37 @@ pub async fn steer_handler(
     match state.command_steer(cmd.angle) {
         Ok(()) => (StatusCode::OK, Json(ApiResponse::ok())),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiResponse::err(e))),
+    }
+}
+
+/// カメラを左右に向ける。車輪は動かさない。`hold_ms` を過ぎると Pi が正面へ戻す
+pub async fn pan_handler(
+    State(state): State<Arc<AppState>>,
+    Json(cmd): Json<PanCommand>,
+) -> Response {
+    let settle_ms = millis(PAN_SETTLE);
+    if !(-MAX_PAN_DEG..=MAX_PAN_DEG).contains(&cmd.angle) {
+        let message = format!("angleは-{MAX_PAN_DEG}から{MAX_PAN_DEG}の間である必要があります");
+        return (StatusCode::BAD_REQUEST, Json(ApiResponse::err(message))).into_response();
+    }
+    if !(settle_ms..=MAX_PAN_HOLD_MS).contains(&cmd.hold_ms) {
+        let message = format!("hold_msは{settle_ms}から{MAX_PAN_HOLD_MS}の間である必要があります");
+        return (StatusCode::BAD_REQUEST, Json(ApiResponse::err(message))).into_response();
+    }
+    match state.command_pan(cmd.angle, Duration::from_millis(cmd.hold_ms)) {
+        Ok(()) => Json(PanResponse {
+            angle: cmd.angle,
+            settle_ms,
+        })
+        .into_response(),
+        Err(PanError::Refused(reason)) => {
+            (StatusCode::CONFLICT, Json(ApiResponse::err(reason))).into_response()
+        }
+        Err(PanError::Hardware(error)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ApiResponse::err(error)),
+        )
+            .into_response(),
     }
 }
 
@@ -390,6 +460,7 @@ fn build_status(state: &AppState, now: Instant) -> StatusResponse {
             fps: camera.fps,
             frames: camera.frames,
             frame_age_ms: camera.frame_age.map(millis),
+            pan_angle: safety.pan().angle,
             error: state.camera.last_error(),
         },
         audio: AudioStatus { speaking },

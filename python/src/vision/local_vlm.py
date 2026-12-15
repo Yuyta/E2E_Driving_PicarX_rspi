@@ -4,6 +4,7 @@
 - CPU で1枚あたり約8秒かかる。聞かれた時だけ使う
 - モデルの読み込みに約5.6秒かかるので、GUI の起動時に読み込み、30分は残す（`warm_up`）
 - Gemini が look を使うと決める前に、見始めておく（`prefetch`）。Gemini の1往復分が縮む
+- 「周りの様子どう？」では、カメラを左・正面・右に振って写し、横に並べた1枚を見せる（`look_around`）
 - 生成した画像の試験では、床に置いた細い棒を見落とした。走行の安全の判断には使わない
 """
 
@@ -17,7 +18,8 @@ from langchain_core.messages import HumanMessage
 
 from src.config import settings
 from src.llm_factory import OLLAMA_NUM_CTX, OLLAMA_NUM_THREAD, LLMFactory
-from src.picarx_client.client import PicarxClient
+from src.picarx_client.client import CameraPanError, PicarxClient
+from src.vision.look_around import look_around, side_by_side
 
 # 画像処理部を持つ元のモデル。会話用のテキスト専用モデルとは別に読み込まれる
 VLM_MODEL = "qwen3.5:4b"
@@ -36,12 +38,23 @@ LOOK_PROMPT = (
     "画像に写っている物だけを答え、はっきりしない物は「よく分からない」と言ってください。\n"
     "質問: {question}"
 )
+AROUND_PROMPT = (
+    "これは PiCar-X（床を走る小型ロボットカー）が、止まったままカメラを左右に振って写した画像を、"
+    "横に並べたものです。左の部分が左、中央が正面、右の部分が右です。"
+    "左・正面・右に何があるかを、日本語の1〜3文で答えてください。"
+    "画像に写っている物だけを答え、はっきりしない物は「よく分からない」と言ってください。\n"
+    "質問: {question}"
+)
+# 並べた画像の縮め方。小さいほど速いが、細かい物を見落とす
+AROUND_SCALE = 0.7
 # 今見えている物を聞く発言。過去の話は記憶で答えるので含めない
 LOOK_QUESTION = re.compile(
     r"(何|なに)(が|か)(見え|写|映|ある|置)|見えるもの|見えてる|見えますか|"
-    r"周り.{0,6}(様子|どう)|カメラ.{0,6}(見|映|写)|"
+    r"(周り|まわり).{0,6}(様子|どう|見)|見(回|まわ|渡)(す|し|せ)|カメラ.{0,6}(見|映|写)|"
     r"(映|写)っ(た|てる|ている)(もの|物)"
 )
+# 正面だけでなく、左右も見る発言
+AROUND = re.compile(r"周り|まわり|周囲|見(回|まわ|渡)(す|し|せ)|左右")
 PAST_WORDS = re.compile(r"さっき|昨日|きのう|前回|この前|先週|覚え")
 # 動いてから見る頼みごと。先に見ると動く前の画像になるので、先には見ない
 MOTION_WORDS = re.compile(
@@ -50,6 +63,7 @@ MOTION_WORDS = re.compile(
 ACKNOWLEDGEMENT = "見てみます。"
 CAMERA_FAILED = "カメラの画像を取得できませんでした。"
 VLM_FAILED = "画像を認識できませんでした。"
+FRONT_ONLY = "カメラを振れなかったので、正面だけ見ました。"
 
 
 def is_look_question(text: str) -> bool:
@@ -72,6 +86,8 @@ class LocalVision:
         self._clock = clock
         self._http = http
         self._prefetched = None  # (見始めた時刻, 結果を待つ task)
+        # 振っている途中のカメラで、別の質問の画像を写さない
+        self._camera_lock = asyncio.Lock()
 
     def _camera(self):
         if self._client is None:
@@ -138,18 +154,22 @@ class LocalVision:
 
     async def _look_now(self, question: str) -> Look:
         started = self._clock()
-        try:
-            snapshot = await self._camera().get_camera_snapshot()
-        except (httpx.HTTPError, ValueError) as error:
-            return Look(CAMERA_FAILED, False, detail=str(error))
+        image, prompt, preface = None, AROUND_PROMPT, ""
+        if AROUND.search(question):
+            image = await self._image_around()
+            preface = "" if image else FRONT_ONLY
+        if image is None:
+            prompt = LOOK_PROMPT
+            try:
+                async with self._camera_lock:
+                    image = (await self._camera().get_camera_snapshot()).image_base64
+            except (httpx.HTTPError, ValueError) as error:
+                return Look(CAMERA_FAILED, False, detail=str(error))
 
         message = HumanMessage(
             content=[
-                {"type": "text", "text": LOOK_PROMPT.format(question=question.strip())},
-                {
-                    "type": "image_url",
-                    "image_url": f"data:image/jpeg;base64,{snapshot.image_base64}",
-                },
+                {"type": "text", "text": prompt.format(question=question.strip())},
+                {"type": "image_url", "image_url": f"data:image/jpeg;base64,{image}"},
             ]
         )
         try:
@@ -159,7 +179,16 @@ class LocalVision:
         text = str(response.content).strip()
         if not text:
             return Look(VLM_FAILED, False, detail="空の応答")
-        return Look(text, True, self._clock() - started)
+        return Look(preface + text, True, self._clock() - started)
+
+    async def _image_around(self) -> Optional[str]:
+        """左・正面・右を写して1枚に並べる。走行中などで振れない時は None（正面だけ見る）"""
+        try:
+            async with self._camera_lock:
+                shots = await look_around(self._camera())
+        except (httpx.HTTPError, ValueError, CameraPanError):
+            return None
+        return side_by_side(shots, AROUND_SCALE)
 
 
 _shared: Optional[LocalVision] = None
