@@ -41,10 +41,19 @@ jobs:
 
       - name: Run pip-audit
         # 書き出した一覧は全部の版が固定済みなので、解決し直さずにそのまま調べる
+        #
+        # 一時的に除外している脆弱性（修正版が出たら依存を上げ、ここから消す）:
+        # - orjson 3.13.0 の PYSEC-2026-4403〜4406（2026-12-08〜10 公開）。修正版がまだない
+        #   （3.13.0 が最新）。orjson は langsmith と langgraph-sdk の依存で入るだけで、
+        #   PiCar-X のコードは直接使わない。2026-12-13 に除外を決めた
         run: >-
           uvx --from pip-audit pip-audit
           --requirement "$RUNNER_TEMP/requirements.txt"
           --no-deps --disable-pip --progress-spinner off
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
           --format markdown --output "$RUNNER_TEMP/pip-audit.md"
 
       - name: Add the report to the summary

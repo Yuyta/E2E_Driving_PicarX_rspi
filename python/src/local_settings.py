@@ -21,6 +21,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
+from urllib.parse import urlparse
 
 from dotenv import dotenv_values, set_key, unset_key
 
@@ -35,6 +36,8 @@ MAX_LENGTH = 1024
 # 値の検査（ssh の接続先は `-` で始まると ssh のオプションとして読まれるので断る）
 _HOST = re.compile(r"^(?!-)[A-Za-z0-9._\-]+@?[A-Za-z0-9._\-\[\]:]*$")
 _URL = re.compile(r"^https?://[^\s]+$")
+# 手元の資料の内容を外へ送らないため、NeuraCPU の検索はこの PC の中だけにつなぐ
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 _NAME = re.compile(r"^[A-Za-z0-9._:/\-]+$")
 # Pi の上で sh に渡すので、空白や記号を含まないパスだけにする
 _REMOTE_PATH = re.compile(r"^[A-Za-z0-9_./~\-]+$")
@@ -47,7 +50,7 @@ class Spec:
     group: str
     help: str
     secret: bool = False
-    kind: str = "text"  # text / host / url / path / remote_path / port / name
+    kind: str = "text"  # text / host / url / local_url / path / remote_path / port / name
     placeholder: str = ""
 
 
@@ -132,6 +135,15 @@ SPECS: List[Spec] = [
         "NeuraCPU の検索のプロセスが待ち受けるポート（127.0.0.1）",
         kind="port",
         placeholder="18765",
+    ),
+    Spec(
+        "NEURACPU_URL",
+        "動いている NeuraCPU の URL",
+        "PC のローカル LLM と音声",
+        "すでに動いている NeuraCPU の検索サーバーへ接続だけする時の URL。"
+        "空なら NeuraCPU のフォルダから必要な時に起動する。この PC の中（127.0.0.1）だけ",
+        kind="local_url",
+        placeholder="http://127.0.0.1:18765",
     ),
     Spec(
         "PICARX_WHISPER_MODEL",
@@ -243,6 +255,15 @@ def load_into_environ(
 # ------------------------------------------------------------------ editing
 
 
+def is_loopback_url(url: str) -> bool:
+    """http(s) の URL で、接続先がこの PC の中（127.0.0.1・localhost・::1）か"""
+    try:
+        parsed = urlparse(url.strip())
+        return parsed.scheme in ("http", "https") and parsed.hostname in LOOPBACK_HOSTS
+    except ValueError:  # 「http://[::1」のような壊れた URL
+        return False
+
+
 def validate(spec: Spec, value: str) -> str:
     value = value.strip()
     if not value:
@@ -254,8 +275,10 @@ def validate(spec: Spec, value: str) -> str:
             f"{spec.label}: 名前か ユーザー@ホスト の形にしてください"
             "（空白や - で始まる値は使えません）"
         )
-    if spec.kind == "url" and not _URL.match(value):
+    if spec.kind in ("url", "local_url") and not _URL.match(value):
         raise SettingsError(f"{spec.label}: http:// か https:// で始まる URL にしてください")
+    if spec.kind == "local_url" and not is_loopback_url(value):
+        raise SettingsError(f"{spec.label}: この PC の中（127.0.0.1 か localhost）にしてください")
     if spec.kind == "port":
         if not value.isdigit() or not 1 <= int(value) <= 65535:
             raise SettingsError(f"{spec.label}: 1〜65535 の数にしてください")

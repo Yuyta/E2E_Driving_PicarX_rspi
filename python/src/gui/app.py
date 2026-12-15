@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import threading
 import time
+from collections import deque
 
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage
@@ -35,7 +36,14 @@ from src.gui.theme import APP_STYLE
 from src.memory.events import EventRecorder
 from src.memory.store import get_memory_store
 from src.metrics import turn_timing
-from src.metrics.turn_timing import ACK_AUDIO, REPLY_AUDIO, REPLY_READY, STOPPED, TurnTiming
+from src.metrics.turn_timing import (
+    ACK_AUDIO,
+    REPLY_AUDIO,
+    REPLY_READY,
+    STOPPED,
+    TurnTiming,
+    track_route,
+)
 from src.models import DriveDirection
 from src.picarx_client.client import PicarxClient
 from src.vision.local_vlm import ACKNOWLEDGEMENT, is_look_question, shared_vision
@@ -49,6 +57,10 @@ LOCAL_AGENT_TIMEOUT_SEC = 120.0
 # PC の CPU で動かすモデル。Gemini が使えない時の切り替え先にはならない
 LOCAL_PRESETS = (ModelPreset.OLLAMA_LOCAL, ModelPreset.NEURACPU)
 MODEL_LABELS = {ModelPreset.NEURACPU: "NeuraCPU（CPU・資料と Web を自動で検索）"}
+# 検索の準備中に聞かれた質問の答えは、会話がこの秒数だけ静かになってから話す
+# （考え中・録音中・読み上げ中でなく、最後の発言や返事から数秒たってから）
+DEFERRED_GAP_SEC = 3.0
+DEFERRED_POLL_SEC = 0.5
 
 
 def preset_name(preset: ModelPreset) -> str:
@@ -86,6 +98,12 @@ class PicarxMainWindow(QMainWindow):
         self._transcriber = None
         # 次に始まる会話の応答時間。入力を受けた時に作り、Agent の処理へ渡す
         self._turn_timing = None
+        # 会話の切れ目を知るため: 考え中の Agent のターンの数と、最後に話した・話しかけられた時刻
+        self._turns_in_flight = 0
+        self._last_activity = 0.0
+        # 検索の準備ができてから答える質問の答え（利用者の発言, Reply）と、それを話す処理
+        self._deferred_replies = deque()
+        self._deferred_delivery = None
 
         self._init_ui()
         self._init_timer()
@@ -452,6 +470,7 @@ class PicarxMainWindow(QMainWindow):
             return
         # 話し始めたら、読み上げ中の返事を止める
         self._speaker.interrupt()
+        self._last_activity = time.monotonic()
         try:
             self._recorder.start()
         except Exception as error:
@@ -497,6 +516,7 @@ class PicarxMainWindow(QMainWindow):
         self.chat_history.append(f"<b>{label}:</b> {text}")
         # 話しかけられたら、前の返事の読み上げを止める
         self._speaker.interrupt()
+        self._last_activity = time.monotonic()
 
         intent = parse_stop_intent(text)
         if intent != StopIntent.NONE:
@@ -565,6 +585,16 @@ class PicarxMainWindow(QMainWindow):
             self._async_call(self._prefetch_look(text))
 
         async def task():
+            self._turns_in_flight += 1
+            try:
+                await run_turn()
+            finally:
+                self._turns_in_flight -= 1
+                self._last_activity = time.monotonic()
+
+        async def run_turn():
+            # このターンの道だけを受け取る（並行する別のターンの道と混ざらない）
+            route = track_route()
             try:
                 speech_text = self._speech_text_from_command(text)
                 if speech_text is not None:
@@ -580,12 +610,17 @@ class PicarxMainWindow(QMainWindow):
                 if self._agent_graph is None or self._agent_model != self.current_model:
                     self._agent_graph = create_agent_graph(preset=self.current_model)
                     self._agent_model = self.current_model
+                    # NeuraCPU は検索の準備中に聞かれた質問に、準備ができてからあとで答える
+                    set_handler = getattr(self._agent_graph, "set_deferred_handler", None)
+                    if callable(set_handler):
+                        set_handler(self._on_deferred_reply)
 
                 self._chat_messages.append(HumanMessage(content=text))
                 result = await self._invoke_agent_with_recovery()
                 timing.mark(REPLY_READY)
                 # 切り替えた時は、実際に答えたモデルを記録する
                 timing.model = self._agent_model.value if self._agent_model else None
+                timing.route = route.value
                 messages = result.get("messages", [])
                 response, speech = self._reply_from_messages(messages)
                 self._chat_messages.extend(messages[len(self._chat_messages) :])
@@ -629,6 +664,45 @@ class PicarxMainWindow(QMainWindow):
     @staticmethod
     async def _prefetch_look(text):
         shared_vision().prefetch(text)
+
+    def _on_deferred_reply(self, said, reply):
+        """検索の準備中に聞かれた質問の答え（Agent の背景のタスクから呼ばれる）。
+
+        すぐには話さず、前の会話が終わって数秒たってから、聞かれた順に話す
+        """
+        self._deferred_replies.append((said, reply))
+        if self._deferred_delivery is None or self._deferred_delivery.done():
+            self._deferred_delivery = asyncio.ensure_future(self._deliver_deferred())
+
+    def _conversation_is_quiet(self, now):
+        """考え中・録音中・読み上げ中でなく、最後の発言や返事から DEFERRED_GAP_SEC たったか"""
+        recording = self._recorder is not None and self._recorder.recording
+        if self._turns_in_flight or recording or self._speaker.sending():
+            return False
+        last = max(self._last_activity, self._speaker.busy_until)
+        return now - last >= DEFERRED_GAP_SEC
+
+    async def _deliver_deferred(self):
+        while self._deferred_replies:
+            while not self._conversation_is_quiet(time.monotonic()):
+                await asyncio.sleep(DEFERRED_POLL_SEC)
+            _, reply = self._deferred_replies.popleft()
+            speech = reply.speech or reply.text
+            self._append_chat(f"<b>Assistant:</b> {reply.text}")
+            # 次の判断で、あとで答えた内容も会話の流れとして読む
+            self._chat_messages.append(
+                AIMessage(content=reply.text, additional_kwargs={"speech": speech})
+            )
+            self._remember_reply(speech)
+            await self._say(speech)
+            self._last_activity = time.monotonic()
+
+    def _remember_reply(self, response):
+        """あとで答えた返事を保存する（利用者の発言は聞かれた時に保存済み）"""
+        try:
+            get_memory_store().add_message("assistant", response)
+        except (OSError, sqlite3.Error) as error:
+            self._append_chat(f"<b>[Memory Error]</b> {error}")
 
     async def _say(self, text, timing=None, mark=None):
         """発話はすべて Speaker を通す。読み上げに失敗しても会話は続ける。"""

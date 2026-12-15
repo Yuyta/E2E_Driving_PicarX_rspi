@@ -102,6 +102,8 @@ def test_os_environment_wins_and_is_shown_as_locked(tmp_path):
         ("PICARX_SSH_HOST", "pi host"),
         ("ROBOT_BASE_URL", "file:///etc/passwd"),
         ("NEURACPU_PORT", "99999"),
+        ("NEURACPU_URL", "http://192.168.1.5:18765"),  # 手元の資料を PC の外へ送らない
+        ("NEURACPU_URL", "http://[::1"),
         ("PICARX_PI_BIN", "~/bin; rm -rf ~"),  # Pi の sh に渡る
         ("GEMINI_API_KEY", "a\nb"),
         ("UNKNOWN_KEY", "x"),

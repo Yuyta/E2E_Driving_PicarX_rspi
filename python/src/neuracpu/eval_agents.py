@@ -48,7 +48,7 @@ from src.llm_eval import (
     status_client,
 )
 from src.llm_factory import LLMFactory
-from src.neuracpu.client import ensure_ollama_model, preload_models, shared_client
+from src.neuracpu.client import shared_client
 from src.neuracpu.eval_data import (
     GENERAL_QA_HELDOUT,
     PICARX_QA,
@@ -56,6 +56,7 @@ from src.neuracpu.eval_data import (
     UNKNOWN_MARKERS,
 )
 from src.neuracpu.eval_routing import FakeVision
+from src.neuracpu.ollama_model import ensure_ollama_model, preload_models
 
 RESULT_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu_bench"
 # 答えが変わりにくい一般的な知識。モデルが覚えていても、Web で調べても正解にする

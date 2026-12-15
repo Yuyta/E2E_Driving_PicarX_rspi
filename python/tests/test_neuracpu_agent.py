@@ -1,3 +1,4 @@
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -5,7 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from src.agents.graph import create_agent_graph
-from src.agents.local_agent import Motion
+from src.agents.local_agent import Motion, Reply
 from src.agents.neuracpu_agent import (
     ANSWER_PROMPT,
     CHAT_PROMPT,
@@ -13,6 +14,8 @@ from src.agents.neuracpu_agent import (
     NO_SURE_ANSWER,
     NOT_FOUND,
     SEARCH_FAILED,
+    SEARCH_FAILED_SPEECH,
+    WILL_ANSWER,
     NeuraCPUAgent,
     best_sentence,
     correct_route,
@@ -21,15 +24,19 @@ from src.agents.neuracpu_agent import (
     is_broken_answer,
     is_direct_question,
     is_follow_up,
+    leaks_internal_names,
     naming,
     profile_section,
     spoken,
     ungrounded_numbers,
     warm_up_models,
+    with_preface,
 )
 from src.config import ModelPreset
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
+from src.metrics.turn_timing import track_route
+from src.neuracpu import errors as search_errors
 from src.neuracpu.client import SearchResult, Source
 from tests.test_local_agent import make_status_client, make_tools
 
@@ -142,11 +149,32 @@ async def test_nothing_found_on_the_web_answers_from_the_model_and_says_so():
 
 async def test_web_error_is_shown_but_not_spoken():
     search = FakeSearch({"web": SearchResult(False, "web", error="HTTPError 429")})
-    agent = make_agent({"action": "search_web"}, search=search, answer="晴れの予報です。")
-    reply = await say(agent, "今日のニュースは？")
+    agent = make_agent({"action": "search_web"}, search=search, answer="富士山です。")
+    reply = await say(agent, "日本一高い山をネットで調べて")
 
-    assert "429" in reply.content
-    assert reply.additional_kwargs["speech"] == "晴れの予報です。"
+    # 調べなくても分かる一般知識は、モデルの知識で答え、そのことを画面にだけ出す
+    assert "429" in reply.content and "モデルの知識で答えました" in reply.content
+    assert reply.additional_kwargs["speech"] == "富士山です。"
+
+
+@pytest.mark.parametrize(
+    "result,speech",
+    [
+        (
+            SearchResult(False, "web", error="ConnectError: refused", error_kind="unavailable"),
+            "検索につながらず、調べられませんでした。",
+        ),
+        (SearchResult(True, "web"), NOT_FOUND),
+    ],
+)
+async def test_time_sensitive_questions_are_not_answered_from_the_model(result, speech):
+    # 天気やニュースを知識で答えると作り話を読み上げる（「明日の大阪は晴れで最高気温 28 度」）
+    search = FakeSearch({"web": result, "local": SearchResult(True, "local")})
+    agent = make_agent({"action": "search_web"}, search=search, answer="晴れの予報です。")
+    reply = await say(agent, "明日の大阪の天気は？")
+
+    assert reply.additional_kwargs.get("speech", reply.content) == speech
+    assert "晴れ" not in reply.content
 
 
 async def test_local_search_error_is_reported():
@@ -156,6 +184,25 @@ async def test_local_search_error_is_reported():
 
     assert "ConnectError" in reply.content
     assert reply.additional_kwargs["speech"] == SEARCH_FAILED
+
+
+@pytest.mark.parametrize(
+    "kind, words",
+    [
+        ("unavailable", "つながらず"),
+        ("timeout", "時間がかかりすぎ"),
+        ("start_failed", "準備ができず"),
+        ("starting", "もう一度聞いて"),
+    ],
+)
+async def test_local_search_failure_is_spoken_by_its_reason(kind, words):
+    failed = SearchResult(False, "local", error="detail-for-screen", error_kind=kind)
+    agent = make_agent({"action": "search_local"}, search=FakeSearch({"local": failed}))
+    reply = await say(agent, "▲を押すと何秒進む？")
+
+    speech = reply.additional_kwargs["speech"]
+    assert words in speech and "detail-for-screen" not in speech
+    assert "detail-for-screen" in reply.content
 
 
 async def test_search_never_moves_the_car():
@@ -210,6 +257,10 @@ async def test_prompt_offers_search_actions():
         ("search_local", "マニュアルの最新の手順は？", "search_local"),  # 資料を指せば資料
         ("stop", "緊急停止の解除はどうするの？", "search_local"),  # 質問は止まる指示ではない
         ("stop", "危ないからやめて", "stop"),
+        # 資料を指す語があれば、会話・一般知識として作り話をしない（2026-12-13 の実機）
+        ("reply", "コントロールセンターを開くコマンド教習で", "search_local"),
+        ("knowledge", "上を押すと何秒進む", "search_local"),
+        ("knowledge", "Control Centerの画面には何がある？", "search_local"),
     ],
 )
 def test_correct_route_only_fixes_replies(action, text, expected):
@@ -286,6 +337,15 @@ def test_ungrounded_numbers_are_detected():
     assert ungrounded_numbers("1.5秒です。", evidence) == ["1.5"]
     # 「3」は「30」の一部では根拠にならない
     assert ungrounded_numbers("3秒前進します。", evidence) == ["3"]
+    assert ungrounded_numbers("4秒です。", evidence) == ["4"]  # 「0.4」の一部でもない
+
+
+def test_addresses_and_versions_in_the_evidence_are_grounded():
+    # 2026-12-07 の評価で、資料にある URL を答えたのに「確かな答えは見つかりません」に置き換えていた
+    evidence = "ブラウザが自動で開きます（http://127.0.0.1:8765/）。版は 1.2.3 です"
+    assert ungrounded_numbers("http://127.0.0.1:8765/ を開きます。", evidence) == []
+    assert ungrounded_numbers("1.2.3 です。", evidence) == []
+    assert ungrounded_numbers("http://127.0.0.1:8080/ を開きます。", evidence) == ["8080"]
 
 
 async def test_ungrounded_answer_is_replaced_by_the_source_sentence():
@@ -323,6 +383,27 @@ async def test_empty_reply_falls_back_to_a_plain_answer():
     assert reply.content == "ミケは飼い猫です。"
 
 
+async def test_reply_with_internal_action_names_is_not_spoken():
+    """判断の LLM が返事に行動の名前を書いたら、読み上げずに普通の文で答え直す"""
+    leaked = {
+        "action": "reply",
+        "text": (
+            "チームとは何か具体的な情報が必要です。"
+            "search_local または search_web を使用してください。"
+        ),
+    }
+    agent = make_agent(leaked, answer="どのチームのことですか？")
+    reply = await say(agent, "チーム")
+    assert reply.content == "どのチームのことですか？"
+    assert agent.last_action == "chat"
+
+
+def test_internal_names_are_found_but_ordinary_words_are_not():
+    assert leaks_internal_names("stop_moving を使います")
+    assert not leaks_internal_names("NEURACPU_URL を設定します。src.gui.web を開きます")
+    assert not leaks_internal_names("前に進みました。")
+
+
 async def test_how_to_question_is_not_answered_with_the_battery_state():
     agent = make_agent({"action": "search_local"}, answer="資料には見つかりませんでした")
     reply = await say(agent, "バッテリーの交換手順は？")
@@ -350,6 +431,138 @@ async def test_clear_document_question_skips_the_routing_llm():
     assert agent.last_action == "direct:search_local"
     assert "0.4秒です" in reply.content
     agent._llm.ainvoke.assert_not_awaited()
+
+
+class StartingSearch(FakeSearch):
+    """最初の starting 回は「準備中」、その後は答えを返す検索"""
+
+    def __init__(self, starting, results=None):
+        super().__init__(results or {"local": MANUAL, "web": WIKI})
+        self.starting = starting
+
+    async def search(self, kind, query, max_chars=700):
+        if self.starting > 0:
+            self.calls.append((kind, query))
+            self.starting -= 1
+            return SearchResult(False, kind, error="準備中", error_kind=search_errors.STARTING)
+        return await super().search(kind, query, max_chars)
+
+
+def deferred_agent(search, *replies, **kwargs):
+    # 準備中の直接の検索は判断の LLM に任せるので、判断は「資料を調べる」にしておく
+    agent = make_agent(
+        *(replies or ({"action": "search_local"},)), direct=True, search=search, **kwargs
+    )
+    agent.DEFERRED_RETRY_SEC = 0
+    delivered = []
+    agent.set_deferred_handler(lambda said, reply: delivered.append((said, reply)))
+    return agent, delivered
+
+
+async def test_question_asked_while_search_is_preparing_is_answered_later():
+    # 直接の検索と、判断の後の検索の2回とも準備中。3回目（背景）で答えが出る
+    agent, delivered = deferred_agent(StartingSearch(3))
+    reply = await say(agent, "▲を押すと何秒進む？")
+    assert reply.additional_kwargs["speech"] == WILL_ANSWER
+    assert agent.last_action == "deferred:local"
+
+    await agent._deferred_task  # 準備ができるまで確かめ直してから答える
+    [(said, later)] = delivered
+    assert said == "▲を押すと何秒進む？"
+    assert later.speech == "「▲を押すと何秒進む」の件ですが、0.4秒です。"
+    assert "出典: manual.html" in later.text
+    # 背景の処理は、その間の会話のターンの記録を変えない
+    assert agent.last_action == "deferred:local"
+
+
+async def test_known_preparation_does_not_wait_for_the_search():
+    """準備中と分かっていれば、1回20秒の待ちをせずに「あとで答える」と言う"""
+
+    class Preparing(FakeSearch):
+        def preparing(self):
+            return True
+
+    agent, delivered = deferred_agent(Preparing({"local": MANUAL}))
+    reply = await say(agent, "▲を押すと何秒進む？")
+    assert reply.additional_kwargs["speech"] == WILL_ANSWER
+    assert agent._search.calls == []  # 直接の検索も、判断の後の検索も待たない
+    await agent._deferred_task  # 背景の処理は検索を呼んで（待って）確かめる
+    assert len(delivered) == 1 and agent._search.calls == [("local", "▲を押すと何秒進む？")]
+
+
+async def test_questions_are_answered_later_in_the_order_they_were_asked():
+    route = {"action": "search_local"}
+    agent, delivered = deferred_agent(StartingSearch(6), route, route, route)
+    await say(agent, "▲を押すと何秒進む？")
+    await say(agent, "Control Centerを開くコマンドは？")
+    await say(agent, "▲を押すと何秒進む？")  # 同じ質問は1回だけ答える
+    await agent._deferred_task
+    assert [said for said, _ in delivered] == [
+        "▲を押すと何秒進む？",
+        "Control Centerを開くコマンドは？",
+    ]
+
+
+async def test_general_question_is_answered_by_knowledge_while_preparing():
+    """準備中でも、判断の LLM が一般知識とした質問は待たせずに答える"""
+    agent, delivered = deferred_agent(
+        StartingSearch(5), {"action": "knowledge"}, answer="東京です。"
+    )
+    reply = await say(agent, "日本の首都はどこ？")
+    assert agent.last_action in ("knowledge", "chat")
+    assert reply.content == "東京です。"
+    assert agent._deferred == [] and delivered == []
+
+
+async def test_without_a_receiver_the_agent_asks_to_try_again():
+    """評価のように受け取る先がない時は、今までどおり「もう一度聞いてください」"""
+    agent = make_agent({"action": "search_local"}, direct=True, search=StartingSearch(2))
+    reply = await say(agent, "▲を押すと何秒進む？")
+    assert reply.additional_kwargs["speech"] == SEARCH_FAILED_SPEECH[search_errors.STARTING]
+    assert agent._deferred == []
+
+
+def test_preface_names_the_question():
+    reply = with_preface("天気は？", Reply("晴れです[1]。（出典: x）"))
+    assert reply.speech == "「天気は」の件ですが、晴れです。（出典: x）"
+    assert reply.text.startswith("「天気は」の件ですが、晴れです[1]。")
+
+
+async def test_each_turn_records_its_own_route():
+    """応答時間の記録が前のターンの道を引き継がない"""
+    agent = make_agent(direct=True)
+    await say(agent, "▲を押すと何秒進む？")
+    assert agent.last_action == "direct:search_local"
+    await say(agent, "電池どう？")
+    assert agent.last_action == "state"
+
+
+async def test_overlapping_turns_each_record_their_own_route():
+    """答えを待つ間に次の質問をしても、各ターンの道が入れ替わらない（2026-12-13 の実機）"""
+
+    class SlowSearch(FakeSearch):
+        def __init__(self):
+            super().__init__({"local": MANUAL})
+            self.release = asyncio.Event()
+
+        async def search(self, kind, query, max_chars=700):
+            await self.release.wait()
+            return await super().search(kind, query, max_chars)
+
+    search = SlowSearch()
+    agent = make_agent(direct=True, search=search)
+
+    async def turn(text):
+        box = track_route()
+        await say(agent, text)
+        return box.value
+
+    slow = asyncio.create_task(turn("▲を押すと何秒進む？"))
+    await asyncio.sleep(0)  # 検索で待つところまで進める
+    assert await turn("電池どう？") == "state"
+    assert not slow.done()  # 前のターンはまだ検索を待っている
+    search.release.set()
+    assert await slow == "direct:search_local"
 
 
 async def test_news_question_goes_straight_to_the_web():

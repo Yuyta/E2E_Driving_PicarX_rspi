@@ -1,14 +1,22 @@
 """NeuraCPU の Agent の評価に使う固定の質問。発言はすべて架空で、個人情報は含まない。
 
 - PICARX_QA: PiCar-X の操作マニュアルだけに答えがある質問。会話 Agent が手元の資料を使えるかを測る
+- SPOKEN_QA: 同じ種類の質問を、声で聞いた時の形で書いたもの
 - ROUTE_CASES: 発言ごとに、Agent が選ぶべき行動。自律的な判断（ルーティング）の正確さを測る
 
 expect が空のリストの質問は資料に答えがない。資料にないと答えれば正解とする。
 NeuraCPU 自身の例の資料の質問は NeuraCPU のリポジトリ（qa_data.py）にある。
 
-NeuraCPU の bench_qa.py で PiCar-X の質問を測る時は、JSON に書き出して渡す:
+NeuraCPU のベンチマークを PiCar-X の条件で測る時は、質問と PiCar-X の指示を書き出して渡す
+（NeuraCPU の既定の指示は特定のアプリの人格を持たない。手順は NEURACPU_EVALUATION.md）:
 
     uv run python -m src.neuracpu.eval_data --write-qa picarx_qa.json
+        --write-system picarx_answer.txt --write-agent-system picarx_agent.txt
+
+- picarx_qa.json: bench_qa.py の --qa-file。形は NeuraCPU との約束で [[質問, [期待する語, ...]], ...]
+  （期待する語が空なら資料に答えがない質問）。UNKNOWN_MARKERS も NeuraCPU の qa_data.py と同じにする
+- picarx_answer.txt: bench_qa.py の --system-file（Agent が資料で答える時の指示 ANSWER_PROMPT）
+- picarx_agent.txt: bench_speed.py の --agent-system-file（Agent の判断の指示 NEURACPU_PROMPT）
 """
 
 import argparse
@@ -110,6 +118,43 @@ PICARX_QA_HELDOUT = [
     ("Control Center のサイドバーには一番上に何がある？", ["概要"]),
 ]
 
+# 声で聞いた時の形。PICARX_QA は画面の語（▲、Control Center）を書いた形なので、話した時の
+# 言い方（「上を押すと」「コントロールセンター」、？なし、くだけた言い方）では答えを拾えない
+# ことがあった（2026-12-13 の実機）。資料の書き方や検索の設定を変える時は、書いた形の質問と
+# 合わせて、ここで答えが根拠に残る割合を測る（uv run python -m src.neuracpu.eval_evidence）
+SPOKEN_QA = [
+    ("コントロールセンターを開くコマンド教えて", ["src.gui.web"]),
+    ("コントロールセンターってブラウザで何番のポートを開くの", ["8765"]),
+    ("緊急停止を押したらどうなる", ["受け付け"]),
+    ("上を押すと何秒進む", ["0.4"]),
+    ("手で動かす時の速さっていくつ", ["30"]),
+    ("データを集める時の前進の速さは最初いくつになってる", ["50"]),
+    ("速さをいくつより下げると車輪が回らなくなるの", ["40"]),
+    ("ラベルってどこに保存されるの", ["data/annotations"]),
+    ("データ集めは一回何秒くらい走るの", ["150"]),
+    ("モデルを採用したかどうかはどこに書いてある", ["registry.json"]),
+    ("走行記録の画面ではモデルごとに何を比べるの", ["介入"]),
+    ("データを検証ってボタンは何を確かめるの", ["ハッシュ"]),
+    ("車体の重さって何グラム", []),
+    ("コントロールセンターのパスワード教えて", []),
+    ("バッテリーの交換のやり方は", []),
+]
+
+# 声の形の、調整に使わない質問（2026-12-14 に SPOKEN_QA と同時に作った）。
+# ここに合わせて資料・設定・規則を変えない。実機で書き起こされた形もそのまま入れる
+SPOKEN_QA_HELDOUT = [
+    ("下を押すと何秒下がる", ["0.4"]),
+    ("コントロールセンターを開くコマンド教習で", ["src.gui.web"]),  # 「教えて」の聞き違い
+    ("コントロールセンターのサーバーを止めるにはどうするの", ["Ctrl"]),
+    ("車が動くツールを起動する前に何を見ておけばいい", ["人", "段差"]),
+    ("再生と停止を切り替えるキーは", ["Space", "スペース"]),
+    ("車が動くジョブを止めたい時はどのボタン", ["車体を止めて終了"]),
+    ("デプロイの履歴ってどのファイルに残る", ["deployments.jsonl"]),
+    ("会話の画面のカメラはどのくらいの間隔で更新されるの", ["1秒", "1 秒"]),
+    ("このロボットの値段はいくら", []),
+    ("モーターの型番は何", []),
+]
+
 GENERAL_QA_HELDOUT = [
     ("日本で一番高い山は？", ["富士山"]),
     ("アメリカの首都は？", ["ワシントン"]),
@@ -122,15 +167,51 @@ GENERAL_QA_HELDOUT = [
 ]
 
 
+# 書き出し・測定で選べる資料の質問。held-out は調整に使わない
+QA_SETS = {
+    "written": PICARX_QA,
+    "written-heldout": PICARX_QA_HELDOUT,
+    "spoken": SPOKEN_QA,
+    "spoken-heldout": SPOKEN_QA_HELDOUT,
+}
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="PiCar-X の質問を NeuraCPU の bench_qa.py 用に書き出す"
     )
-    parser.add_argument("--write-qa", required=True, help="書き出す JSON のパス")
+    parser.add_argument("--write-qa", help="質問を書き出す JSON のパス（bench_qa.py --qa-file）")
+    parser.add_argument(
+        "--qa-set",
+        choices=sorted(QA_SETS),
+        default="written",
+        help="書き出す質問（written: PICARX_QA、spoken: 声の形 SPOKEN_QA）",
+    )
+    parser.add_argument(
+        "--write-system", help="資料で答える指示のパス（bench_qa.py --system-file）"
+    )
+    parser.add_argument(
+        "--write-agent-system", help="判断の指示のパス（bench_speed.py --agent-system-file）"
+    )
     args = parser.parse_args()
-    path = Path(args.write_qa)
-    path.write_text(json.dumps(PICARX_QA, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"[saved] {path}（{len(PICARX_QA)}問）")
+    if not (args.write_qa or args.write_system or args.write_agent_system):
+        parser.error("--write-qa・--write-system・--write-agent-system のどれかを指定してください")
+    if args.write_qa:
+        path = Path(args.write_qa)
+        qa = QA_SETS[args.qa_set]
+        path.write_text(json.dumps(qa, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"[saved] {path}（{len(qa)}問）")
+    if args.write_system or args.write_agent_system:
+        # Agent が実際に使う指示を書き出す（重い依存を読むので、指定された時だけ読む）
+        from src.agents.neuracpu_agent import ANSWER_PROMPT, NEURACPU_PROMPT
+
+        for target, text in (
+            (args.write_system, ANSWER_PROMPT),
+            (args.write_agent_system, NEURACPU_PROMPT),
+        ):
+            if target:
+                Path(target).write_text(text + "\n", encoding="utf-8")
+                print(f"[saved] {target}")
 
 
 if __name__ == "__main__":
