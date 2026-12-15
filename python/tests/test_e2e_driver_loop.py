@@ -13,6 +13,10 @@ pytest.importorskip("onnxruntime")
 from src.e2e import autonomous_driver  # noqa: E402
 from src.e2e.autonomous_driver import MOVE_TTL_MS, RemoteAutonomousDriver  # noqa: E402
 from src.e2e.gamepad import PadInput  # noqa: E402
+from src.e2e.mapping.occupancy_grid import (  # noqa: E402
+    OccupancyGridMap,
+    odometry_calibration,
+)
 from src.models import DriveDirection, RobotStatus  # noqa: E402
 from tests.test_m1_body import status_payload  # noqa: E402
 
@@ -356,3 +360,33 @@ def test_gamepad_home_stops_the_run(monkeypatch, tmp_path):
     driver.run()
     assert len(pi.moves) == 1
     assert read_run(tmp_path)["interventions"] == {"human": 1, "safety": 0}
+
+
+def test_map_file_is_loaded_at_start_and_saved_at_the_end(monkeypatch, tmp_path):
+    """MAP-5: 地図を続きから使い、走り終えたら保存する"""
+    monkeypatch.setattr(autonomous_driver.ort, "InferenceSession", FakeSession)
+    monkeypatch.setattr(autonomous_driver.time, "sleep", lambda _sec: None)
+    earlier = OccupancyGridMap(grid_width=60, grid_height=60, speed_scale=0.008, wheelbase_m=0.14)
+    earlier.update_odometry(speed=40, steer_angle_deg=0, duration_ms=500)
+    map_file = earlier.save(tmp_path / "maps" / "home.npz")
+
+    driver = RemoteAutonomousDriver(
+        model_path="fake.onnx",
+        enable_stuck_detection=False,
+        log_dir=str(tmp_path / "disengagements"),
+        map_file=str(map_file),
+    )
+    assert driver.grid_map.width == 60 and driver.grid_map.robot_x == earlier.robot_x
+    # 校正は保存した時の値ではなく、今の configs/motion.toml を使う
+    assert {
+        "speed_scale": driver.grid_map.speed_scale,
+        "wheelbase_m": driver.grid_map.wheelbase,
+    } == odometry_calibration()
+    driver.visualizer = None  # テストではウィンドウを開かない
+    pi = FakePi([status_payload()], frames=3)
+    driver.client = pi
+    driver.run()
+
+    saved = OccupancyGridMap.load(map_file)
+    assert saved.robot_x > earlier.robot_x  # 走った分が残る
+    assert len(saved.path) >= len(earlier.path)

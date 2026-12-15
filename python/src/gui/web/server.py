@@ -15,7 +15,9 @@
 """
 
 import argparse
+import base64
 import json
+import math
 import mimetypes
 import os
 import re
@@ -50,6 +52,13 @@ ROBOT_TIMEOUT_SEC = 1.5
 # フォルダの選択の画面に出さないもの（隠しファイル、ツールの作業用のフォルダ）
 BROWSE_HIDDEN = {"__pycache__", "node_modules", "target", "build", "dist-info"}
 BROWSE_LIMIT = 1000
+# 地図の描き直し: 舵の中心のずれの補正の上限と、覚えておく結果の数
+MAX_DRIFT_DPS = 90.0
+MAP_CACHE_SIZE = 16
+
+
+def _png_data_url(png: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
 def _robot_client():
@@ -97,6 +106,8 @@ class App:
         self._robot_lock = threading.Lock()
         self._catalog_cache: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
         self._catalog_lock = threading.Lock()
+        self._map_cache: Dict[Tuple, Tuple[Tuple, Dict[str, Any]]] = {}
+        self._map_lock = threading.Lock()
 
     # ---------------------------------------------------------------- catalog
 
@@ -262,6 +273,86 @@ class App:
         with self._robot_lock:
             self._robot = None
 
+    # ---------------------------------------------------------------- maps
+
+    def run_map(self, run_id: str, drift_dps: float = 0.0, corrections: bool = True):
+        """走行の記録から描き直した地図（PNG の data URL）と、その集計"""
+        if not SESSION_ID.match(run_id):
+            raise ValueError("走行 ID が正しくありません")
+        if not math.isfinite(drift_dps) or abs(drift_dps) > MAX_DRIFT_DPS:
+            raise ValueError(f"ずれの補正は ±{MAX_DRIFT_DPS:g}°/秒 までです")
+        run_dir = self.base / "data" / "runs" / run_id
+        if not (run_dir / "cycles.jsonl").is_file():
+            raise KeyError(run_id)
+        sources = [
+            run_dir / "cycles.jsonl",
+            run_dir / "run.json",
+            run_dir / "interventions.jsonl",
+            self.base / "data" / "interventions" / run_id / "labels.jsonl",
+            self.base / "configs" / "motion.toml",
+        ]
+        stamp = tuple(p.stat().st_mtime_ns if p.is_file() else 0 for p in sources)
+        key = (run_id, round(drift_dps, 2), corrections)
+        with self._map_lock:
+            cached = self._map_cache.get(key)
+            if cached and cached[0] == stamp:
+                return cached[1]
+        from src.e2e.mapping import replay
+
+        grid_map, summary = replay.replay_run(run_dir, drift_dps, corrections)
+        result = {
+            "run_id": run_id,
+            "drift_dps": drift_dps,
+            "corrections": corrections,
+            "summary": asdict(summary),
+            "calibration": {
+                "cm_s_per_unit": round(grid_map.speed_scale * 100, 4),
+                "wheelbase_cm": round(grid_map.wheelbase * 100, 2),
+            },
+            "image": _png_data_url(replay.map_png(grid_map)),
+        }
+        with self._map_lock:
+            if len(self._map_cache) >= MAP_CACHE_SIZE:
+                self._map_cache.pop(next(iter(self._map_cache)))
+            self._map_cache[key] = (stamp, result)
+        return result
+
+    def maps(self) -> list:
+        """保存した地図（data/maps/*.npz）の一覧"""
+        root = self.base / "data" / "maps"
+        if not root.is_dir():
+            return []
+        rows = []
+        for path in sorted(root.glob("*.npz"), key=lambda p: p.stat().st_mtime, reverse=True):
+            if VERSION_ID.match(path.stem):
+                stat = path.stat()
+                rows.append(
+                    {
+                        "name": path.stem,
+                        "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime)),
+                        "bytes": stat.st_size,
+                    }
+                )
+        return rows
+
+    def saved_map(self, name: str) -> Dict[str, Any]:
+        if not VERSION_ID.match(name):
+            raise ValueError("地図の名前が正しくありません")
+        path = self.base / "data" / "maps" / f"{name}.npz"
+        if not path.is_file():
+            raise KeyError(name)
+        from src.e2e.mapping import replay
+        from src.e2e.mapping.occupancy_grid import OccupancyGridMap
+
+        grid_map = OccupancyGridMap.load(path)
+        return {
+            "name": name,
+            "size_m": round(grid_map.width * grid_map.cell_size, 2),
+            "explored": round(grid_map.get_explored_ratio(), 4),
+            "path_points": len(grid_map.path),
+            "image": _png_data_url(replay.map_png(grid_map)),
+        }
+
     # ---------------------------------------------------------------- frames
 
     def frame_path(self, session_id: str, index: int) -> Optional[Path]:
@@ -400,6 +491,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.robot_status())
             if parts == ["settings"]:
                 return self._json(200, app.settings())
+            if len(parts) == 3 and parts[0] == "runs" and parts[2] == "map":
+                drift = float((query.get("drift") or ["0"])[0])
+                corrections = (query.get("corrections") or ["1"])[0] != "0"
+                return self._json(200, app.run_map(parts[1], drift, corrections))
+            if parts == ["maps"]:
+                return self._json(200, app.maps())
+            if len(parts) == 2 and parts[0] == "maps":
+                return self._json(200, app.saved_map(parts[1]))
             if len(parts) == 4 and parts[0] == "sessions" and parts[2] == "frames":
                 frame = app.frame_path(parts[1], int(parts[3].removesuffix(".jpg")))
                 if frame is None:

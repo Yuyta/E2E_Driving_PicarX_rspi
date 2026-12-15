@@ -14,7 +14,7 @@
     <thead><tr><th>やること</th><th>方法</th></tr></thead>
     <tbody>
       <tr><td>Control Center を開く</td><td><code>cd python</code> の後に <code>uv run python -m src.gui.web</code>。ブラウザが自動で開きます（<code>http://127.0.0.1:8765/</code>）</td></tr>
-      <tr><td>ランチャー（Qt）から開く</td><td><code>uv run python -m src.gui.launcher</code> を起動し、右上の「Control Center を開く（ブラウザ）」</td></tr>
+      <tr><td>ランチャー（Qt）から開く</td><td><code>uv run python -m src.gui.launcher</code> を起動し、右上の「Control Center を開く」</td></tr>
       <tr><td>終了する</td><td>起動したターミナルで <kbd>Ctrl</kbd>+<kbd>C</kbd>。ランチャーから開いた場合は、ランチャーを閉じると終わります</td></tr>
     </tbody>
   </table>
@@ -87,7 +87,7 @@
   <table>
     <thead><tr><th>項目</th><th>意味</th></tr></thead>
     <tbody>
-      <tr><td>Pi で使用中（デプロイの記録）</td><td>Control Center か <code>src.e2e.deploy.pi</code> で最後に使用中にした版。記録の外で Pi を操作すると合わなくなります</td></tr>
+      <tr><td>Pi で使用中</td><td>Control Center か <code>src.e2e.deploy.pi</code> で最後に使用中にした版。記録の外で Pi を操作すると合わなくなります</td></tr>
       <tr><td>Pi の最後の走行で使った版</td><td>取り込んだ走行の記録（<code>data/runs</code>）のうち、最後の走行の版。上と違う時は「Pi のモデル一覧」で確かめます</td></tr>
       <tr><td>最新のモデル</td><td>作った時刻が一番新しい版</td></tr>
       <tr><td>最新の有効なモデル</td><td>「有効」にしてあり、トレーサビリティの確認に誤りがない版のうち、一番新しいもの。<em>走らせるならこれ</em>です</td></tr>
@@ -139,7 +139,7 @@
   <h3 id="cc-components">構成</h3>
   <p>PiCar-X を役割ごとの部品に分けて、Pi（体）と PC（脳）のどちらで動くか、安全にどう関わるか、どの版かを並べた画面です。上の欄は、Pi の走行サーバーの版（最後の走行の記録から）、Pi で使用中のモデル、今の車体、PC のコードのコミット（<code>*</code> は未コミットの変更あり）です。</p>
   <ul>
-    <li><b>Pi の安全機能（今の状態）</b>: 緊急停止、段差の検知が有効か、反射ループの速さ、前進・後退を拒否している理由、カメラ。Pi につながっている時だけ出ます。床で走らせるために段差の検知を切っている時は注意の印が出るので、机の上では走らせないでください。</li>
+    <li><b>Pi の安全機能</b>: 緊急停止、段差の検知が有効か、反射ループの速さ、前進・後退を拒否している理由、カメラ。Pi につながっている時だけ出ます。床で走らせるために段差の検知を切っている時は注意の印が出るので、机の上では走らせないでください。</li>
     <li><b>安全との関わり</b>: <span class="badge tag">安全の要</span> は Pi の中だけで、どの指示よりも先に止める部品です。<span class="badge outline">安全に関わる</span> は、指令が安全の要の許可を通るか、読み込む物を確かめる部品です。<span class="badge stage-archived">安全から切り離す</span> は、モーターを直接動かせず、Pi の API へ意図や指令を渡すだけの部品です。</li>
   </ul>
   <p>部品の一覧は <code>python/src/gui/components.py</code> にあります。部品を足したり役割を変えたりしたら、ここも直します。</p>
@@ -160,6 +160,7 @@
 
   <h3 id="cc-runs">走行記録</h3>
   <p>Pi の自律走行の記録です。モデルごとに、10分あたりの人の介入の回数を比べます（少ないほどよい）。記録は「走行記録の取り込み」で Pi から持ってきます。</p>
+  <p><b>地図</b>: 走行の行を押すと、その走行の地図が開きます。Pi が記録した指令（速度と舵角）から推測航法をやり直し、前方の距離を書いたものです（<a href="#/manual?s=tool-map_replay">地図の描き直し</a> と同じ）。人がパッドで引き継いだ区間は、PC が記録した修正操作で埋めます。白っぽい所は通れた所、赤い所は物がある所、水色の線は通った道で、格子は 1 m です。指令からの推定なので、車輪の空転や舵の中心のずれの分だけ実際の道とずれます。「舵の中心のずれ」を「左へ 14°/秒」にすると、2026-11 の床の走行で見られた左へのずれを足して描きます。「人の操作」を「含めない」にすると、Pi の自律走行の部分だけで描きます。速度の係数とホイールベースは <code>configs/motion.toml</code> の実測です。保存した地図（<code>data/maps/*.npz</code>）があれば、下の「保存した地図」に並び、押すと開きます。</p>
 
   <h3 id="cc-tools">ツール・ジョブ</h3>
   <p>「ツール」には、全部のツールがフェーズの順に並びます。上のフェーズの名前を押すと、そこへ移ります。ツールを起動すると、「ジョブ」に出力と結果が残ります（<code>data/jobs</code>）。ジョブの画面では、出力がそのまま流れ、「同じ引数でもう一度…」で再実行できます。学習のジョブは、作ったモデルの「トレーサビリティ」タブからたどれます。</p>
@@ -498,6 +499,20 @@
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>--runs_dir</code></td><td>走行の記録のフォルダ</td><td><code>data/runs</code></td></tr>
       <tr><td><code>--json</code></td><td>表ではなく JSON で出す</td><td>なし</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-map_replay">
+    <h4>地図の描き直し <code>src.e2e.mapping.replay</code></h4>
+    <p class="when"><b>使う場面</b>: 車を走らせずに、走行の記録から地図を描き直して画像（<code>data/maps/replay_&lt;走行ID&gt;.png</code>）にする。保存した地図（<code>.npz</code>）を開いて見る。画面で見るだけなら <a href="#/manual?s=cc-runs">走行記録</a> 画面で走行の行を押す方が早いです。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--run</code></td><td>走行の記録のフォルダ（<code>data/runs/&lt;走行ID&gt;</code>）。<code>--map</code> とどちらか</td><td>—</td></tr>
+      <tr><td><code>--map</code></td><td>開く地図（<code>.npz</code>）</td><td>—</td></tr>
+      <tr><td><code>--drift_dps</code></td><td>動いている間に足す左へのずれ（度/秒）。2026-11 の床の走行では 14</td><td><code>0</code></td></tr>
+      <tr><td><code>--no_corrections</code></td><td>人の修正操作を使わず、Pi の記録だけで描く</td><td>なし</td></tr>
+      <tr><td><code>--out</code></td><td>画像の保存先</td><td><code>data/maps/replay_&lt;名前&gt;.png</code></td></tr>
+      <tr><td><code>--save_map</code></td><td>地図の状態（<code>.npz</code>）も画像の隣に保存する</td><td>なし</td></tr>
+      <tr><td><code>--show</code></td><td>窓を開いて見る（何かキーを押すと閉じる）</td><td>なし</td></tr>
     </tbody></table>
   </div>
 

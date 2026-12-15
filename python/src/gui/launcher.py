@@ -275,11 +275,9 @@ class LauncherWindow(QMainWindow):
         layout.setSpacing(12)
         header = QLabel("PiCar-X Control Center")
         header.setObjectName("header")
-        web_button = QPushButton("Control Center を開く（ブラウザ）")
+        web_button = QPushButton("Control Center を開く")
         web_button.setObjectName("primary")
-        web_button.setToolTip(
-            "モデルとデータのトレーサビリティ、採否、比較、デプロイ、ジョブの記録を管理する画面"
-        )
+        web_button.setToolTip("モデル・データ・デプロイ・ジョブを管理する画面")
         web_button.clicked.connect(self._open_web)
         header_row = QHBoxLayout()
         header_row.addWidget(header)

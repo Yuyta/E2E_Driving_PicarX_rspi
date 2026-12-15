@@ -82,7 +82,7 @@ class MapVisualizer:
         self._draw_robot(map_img)
 
         # キャンバスの左側にマップを配置
-        canvas[0:self.map_view_h, 0:self.map_view_w] = map_img
+        canvas[0 : self.map_view_h, 0 : self.map_view_w] = map_img
 
         # ------------------------------------------------------------------
         # 2. 右側 HUD / テレメトリパネルの描画
@@ -97,6 +97,13 @@ class MapVisualizer:
         )
 
         return canvas
+
+    def render_map(self) -> np.ndarray:
+        """地図の部分だけ（走行の情報の欄なし）。保存した地図や走行の描き直しを画面で見る時に使う"""
+        map_img = self._render_grid_layer()
+        self._draw_trajectory(map_img)
+        self._draw_robot(map_img)
+        return map_img
 
     def _render_grid_layer(self) -> np.ndarray:
         """確率マップ（0.0〜1.0）をカラー画像化しアップスケール"""
@@ -223,9 +230,7 @@ class MapVisualizer:
         th = self.map.robot_theta
         tip_x = int(round(rx + arrow_len * math.cos(th)))
         tip_y = int(round(ry - arrow_len * math.sin(th)))
-        cv2.arrowedLine(
-            img, (rx, ry), (tip_x, tip_y), (0, 0, 255), 2, tipLength=0.35
-        )
+        cv2.arrowedLine(img, (rx, ry), (tip_x, tip_y), (0, 0, 255), 2, tipLength=0.35)
 
     def _render_sidebar(
         self,
@@ -291,7 +296,7 @@ class MapVisualizer:
                 cam_w = int(round(cam_h * (4 / 3)))
 
             resized_cam = cv2.resize(camera_frame_bgr, (cam_w, cam_h))
-            canvas[y:y + cam_h, x_offset:x_offset + cam_w] = resized_cam
+            canvas[y : y + cam_h, x_offset : x_offset + cam_w] = resized_cam
             cv2.rectangle(
                 canvas,
                 (x_offset, y),
@@ -309,7 +314,7 @@ class MapVisualizer:
         color_white = (220, 220, 220)
         line_height = 22
 
-        total_area = self.map.width * self.map.height * (self.map.cell_size ** 2)
+        total_area = self.map.width * self.map.height * (self.map.cell_size**2)
         explored_sqm = self.map.get_explored_ratio() * total_area
 
         info_items = [
@@ -351,7 +356,9 @@ class MapVisualizer:
         y += 20
         cv2.putText(canvas, "[C] Clear Map", (x_offset, y), font, 0.4, (140, 140, 140), 1)
         y += 18
-        cv2.putText(canvas, "[S] Save Map Screenshot", (x_offset, y), font, 0.4, (140, 140, 140), 1)
+        cv2.putText(
+            canvas, "[S] Save Map (image + state)", (x_offset, y), font, 0.4, (140, 140, 140), 1
+        )
 
     def show(self, canvas: np.ndarray, wait_ms: int = 1) -> int:
         """ウィンドウに表示し、キー入力を返す"""
@@ -364,7 +371,9 @@ class MapVisualizer:
             save_dir.mkdir(parents=True, exist_ok=True)
             filename = save_dir / f"map_{int(time.time())}.png"
             cv2.imwrite(str(filename), canvas)
-            print(f"\n[MAP SAVED] Saved screenshot to: {filename}")
+            # 画像だけでは続きから使えないので、地図の状態も同じ名前で残す
+            state = self.map.save(filename.with_suffix(".npz"))
+            print(f"\n[MAP SAVED] Saved screenshot to: {filename} (map state: {state.name})")
         return key
 
     def close(self) -> None:

@@ -391,3 +391,71 @@ def test_settings_api_refuses_bad_values_and_needs_the_token(running):
     assert request(port, "GET", "/api/settings", token=None)[0] == 401
     ok = {"values": {"PICARX_SSH_HOST": "rpi"}}
     assert request(port, "POST", "/api/settings", ok, host=f"evil.example:{port}")[0] == 403
+
+
+def write_run(base, run_id="20261201_000000", steer=20):
+    run = base / "data" / "runs" / run_id
+    run.mkdir(parents=True)
+    rows = [
+        {"t": i * 0.1, "phase": "driving", "speed": 50, "steer_deg": steer, "distance_cm": 90.0}
+        for i in range(20)
+    ]
+    (run / "cycles.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (run / "run.json").write_text(json.dumps({"settings": {"ttl_ms": 400}}), encoding="utf-8")
+    return run
+
+
+def test_run_map_is_drawn_from_the_records(running):
+    app, port, _ = running
+    write_run(app.base)
+    status, body = request(port, "GET", "/api/runs/20261201_000000/map?drift=14")
+    assert status == 200
+    data = json.loads(body)
+    assert data["image"].startswith("data:image/png;base64,")
+    assert data["summary"]["path_m"] > 0 and data["summary"]["right_turn_s"] > 0
+    assert data["drift_dps"] == 14 and data["corrections"] is True
+    assert data["calibration"]["wheelbase_cm"] > 0
+    # 同じ条件は覚えておいた結果を返し、記録が変わったら描き直す
+    assert app.run_map("20261201_000000", 14.0) is app.run_map("20261201_000000", 14.0)
+
+
+@pytest.mark.parametrize(
+    "path, status",
+    [
+        ("/api/runs/nothing/map", 404),
+        ("/api/runs/..%2Fsecret/map", 400),
+        ("/api/runs/20261201_000000/map?drift=1000", 400),
+        ("/api/runs/20261201_000000/map?drift=nan", 400),
+        ("/api/maps/..%2Fx", 400),
+        ("/api/maps/none", 404),
+    ],
+)
+def test_map_requests_are_checked(running, path, status):
+    app, port, _ = running
+    write_run(app.base)
+    assert request(port, "GET", path)[0] == status
+
+
+def test_map_needs_the_token(running):
+    app, port, _ = running
+    write_run(app.base)
+    assert request(port, "GET", "/api/runs/20261201_000000/map", token=None)[0] == 401
+    assert request(port, "GET", "/api/maps", token=None)[0] == 401
+
+
+def test_saved_maps_are_listed_and_opened(running):
+    from src.e2e.mapping.occupancy_grid import OccupancyGridMap
+
+    app, port, _ = running
+    status, body = request(port, "GET", "/api/maps")
+    assert status == 200 and json.loads(body) == []
+    grid = OccupancyGridMap(grid_width=50, grid_height=50)
+    grid.update_odometry(50, 0, 400)
+    grid.save(app.base / "data" / "maps" / "home.npz")
+    (app.base / "data" / "maps" / "notes.txt").write_text("x", encoding="utf-8")
+    status, body = request(port, "GET", "/api/maps")
+    assert [m["name"] for m in json.loads(body)] == ["home"]
+    status, body = request(port, "GET", "/api/maps/home")
+    data = json.loads(body)
+    assert status == 200 and data["size_m"] == 2.5 and data["path_points"] >= 1
+    assert data["image"].startswith("data:image/png;base64,")
