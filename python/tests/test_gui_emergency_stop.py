@@ -9,6 +9,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from langchain_core.messages import AIMessage
 from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QPushButton, QScrollArea  # noqa: E402
 
@@ -159,6 +160,23 @@ def test_chat_turn_is_saved_to_memory(window, tmp_path):
         ("user", "電池どう？"),
         ("assistant", "7.60Vです"),
     ]
+
+
+def test_place_talk_is_not_saved_to_the_memory_sent_to_gemini(window, tmp_path):
+    win, _, app = window
+    store = MemoryStore(tmp_path / "memory.db")
+    win._agent_model = win.current_model
+    win._agent_graph = fake_graph(
+        {"messages": [AIMessage(content="覚えました", additional_kwargs={"local_only": True})]},
+        {"messages": [AIMessage(content="どうも")]},
+    )
+    with patch("src.gui.app.get_memory_store", return_value=store):
+        for text, shown in (("ここはキッチンだよ", "覚えました"), ("こんにちは", "どうも")):
+            win._chat_messages.clear()
+            win._start_agent_turn(text)
+            assert wait_until(lambda: shown in win.chat_history.toPlainText(), app)
+    saved = MemoryStore(tmp_path / "memory.db").previous_session_messages()
+    assert [m.content for m in saved] == ["こんにちは", "どうも"]
 
 
 def test_memory_failure_does_not_stop_the_chat(window):

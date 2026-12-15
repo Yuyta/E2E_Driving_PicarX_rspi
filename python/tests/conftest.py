@@ -6,8 +6,10 @@ os.environ["PICARX_SECRET_STORE"] = "off"
 
 import pytest  # noqa: E402
 
+import src.agents.place_talk as place_talk  # noqa: E402
 import src.local_settings as local_settings  # noqa: E402
 import src.memory.store as memory_store  # noqa: E402
+from src.e2e.places.graph import PLACES_ENV  # noqa: E402
 from src.e2e.registry.stages import DEPLOYMENTS_ENV  # noqa: E402
 from src.memory.store import MEMORY_DB_ENV  # noqa: E402
 from src.metrics.turn_timing import TIMINGS_ENV  # noqa: E402
@@ -21,6 +23,9 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     monkeypatch.setenv(DEPLOYMENTS_ENV, str(tmp_path / "deployments.jsonl"))
     # アプリ全体で共有する記憶は最初に開いた DB を使い続けるので、テストごとに開き直す
     monkeypatch.setattr(memory_store, "_default_store", None)
+    # 教えた場所も同じ（家の間取りは個人の情報なので、テストから読み書きしない）
+    monkeypatch.setenv(PLACES_ENV, str(tmp_path / "places.json"))
+    monkeypatch.setattr(place_talk, "_shared", None)
 
 
 @pytest.fixture(autouse=True)

@@ -6,10 +6,13 @@ from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
+from src.agents.local_agent import message_text, place_reply, reply_message
+from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
 from src.agents.state import AgentState
 from src.config import ModelPreset, settings
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
+from src.metrics.turn_timing import report_route
 from src.picarx_client.client import PicarxClient
 from src.token_optimizer import TokenOptimizer
 from src.tools import ALL_TOOLS
@@ -50,7 +53,33 @@ def memory_context(memory, messages: List[BaseMessage]) -> str:
         return ""
 
 
-def create_agent_graph(preset: Optional[ModelPreset] = None, status_client=None, memory=None):
+def answer_place_talk(places: PlaceTalk, messages: List[BaseMessage]) -> Optional[AIMessage]:
+    """場所の話なら、LLM を呼ばずに返事を作る。ツールの結果を読むために戻ってきた時は見ない"""
+    latest = messages[-1] if messages else None
+    if not isinstance(latest, HumanMessage):
+        return None
+    reply = places.handle(message_text(latest))
+    if reply is None:
+        return None
+    report_route(reply.kind)
+    return reply_message(place_reply(reply))
+
+
+def without_local_only(messages: List[BaseMessage]) -> List[BaseMessage]:
+    """場所のやり取り（発言と返事）を、Gemini へ送る履歴から外す（ROADMAP の D-10）"""
+    result: List[BaseMessage] = []
+    for message in messages:
+        if isinstance(message, AIMessage) and message.additional_kwargs.get(LOCAL_ONLY):
+            while result and not isinstance(result.pop(), HumanMessage):
+                pass
+        else:
+            result.append(message)
+    return result
+
+
+def create_agent_graph(
+    preset: Optional[ModelPreset] = None, status_client=None, memory=None, places=None
+):
     """会話 Agent を作る。Gemini は LLM とツール実行を往復する1つの Agent にする。
 
     ローカル LLM は呼び出しを減らすため、同じ `ainvoke` を持つ専用の Agent を使う。
@@ -61,17 +90,21 @@ def create_agent_graph(preset: Optional[ModelPreset] = None, status_client=None,
     if selected == ModelPreset.OLLAMA_LOCAL:
         from src.agents.local_agent import LocalAgent
 
-        return LocalAgent(status_client=status_client, memory=memory)
+        return LocalAgent(status_client=status_client, memory=memory, places=places)
     if selected == ModelPreset.NEURACPU:
         from src.agents.neuracpu_agent import NeuraCPUAgent
 
-        return NeuraCPUAgent(status_client=status_client, memory=memory)
+        return NeuraCPUAgent(status_client=status_client, memory=memory, places=places)
 
     llm = LLMFactory.create(preset=preset).bind_tools(ALL_TOOLS)
+    place_talk = places or shared_place_talk()
 
     async def agent_node(state: AgentState) -> dict:
+        place = answer_place_talk(place_talk, state["messages"])
+        if place is not None:
+            return {"messages": [place]}
         # トークン節約: 会話履歴の圧縮適用
-        compressed_msgs = optimizer.compress_history(state["messages"])
+        compressed_msgs = optimizer.compress_history(without_local_only(state["messages"]))
         body_context = await fetch_body_context(status_client)
         recalled = memory_context(memory or get_memory_store(), state["messages"])
         sections = "\n\n".join(section for section in (body_context, recalled) if section)

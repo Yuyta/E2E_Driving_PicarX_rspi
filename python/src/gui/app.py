@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src.agents.place_talk import LOCAL_ONLY
 from src.agents.stop_intent import StopIntent, parse_stop_intent
 from src.config import ModelPreset, settings
 from src.gui import theme
@@ -624,7 +625,9 @@ class PicarxMainWindow(QMainWindow):
                 messages = result.get("messages", [])
                 response, speech = self._reply_from_messages(messages)
                 self._chat_messages.extend(messages[len(self._chat_messages) :])
-                self._remember_turn(text, speech)
+                # 記憶は Gemini にも渡すので、場所の話は残さない（場所は場所グラフが覚えている）
+                if not (messages and messages[-1].additional_kwargs.get(LOCAL_ONLY)):
+                    self._remember_turn(text, speech)
                 self._append_chat(f"<b>Assistant:</b> {response}")
                 await self._say(speech, timing, REPLY_AUDIO)
                 self._finish_turn_timing(timing)

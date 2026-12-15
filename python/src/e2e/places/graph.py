@@ -28,10 +28,11 @@ import tempfile
 import threading
 import unicodedata
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, Union
 
 try:
     from ..intent import INTENT_ANY, INTENTS
@@ -39,7 +40,9 @@ except ImportError:
     from src.e2e.intent import INTENT_ANY, INTENTS
 
 SCHEMA_VERSION = 1
-DEFAULT_PATH = Path("data") / "places" / "graph.json"
+# 会話の画面と机の上の操作が同じファイルを使うよう、起動した場所に関係なく決める
+DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "places" / "graph.json"
+PLACES_ENV = "PICARX_PLACES_FILE"
 MAX_NAME = 40
 # 名前の比べ方で無視する呼び方（「キッチンの部屋」も「キッチン」として探す）
 _SUFFIXES = ("のへや", "の部屋", "部屋")
@@ -385,12 +388,16 @@ class PlaceGraph:
         return graph
 
 
+def default_path() -> Path:
+    return Path(os.getenv(PLACES_ENV) or DEFAULT_PATH)
+
+
 class PlaceStore:
     """場所グラフのファイル。読み書きは1つのロックで行う（会話と画面から同時に触れるため）"""
 
-    def __init__(self, path: Union[str, Path] = DEFAULT_PATH):
-        self.path = Path(path)
-        self._lock = threading.Lock()
+    def __init__(self, path: Union[str, Path, None] = None):
+        self.path = Path(path) if path is not None else default_path()
+        self._lock = threading.RLock()
 
     def load(self) -> PlaceGraph:
         with self._lock:
@@ -412,6 +419,16 @@ class PlaceStore:
                 Path(tmp).unlink(missing_ok=True)
                 raise
         return self.path
+
+    @contextmanager
+    def edit(self) -> Iterator[PlaceGraph]:
+        """読み込みから保存までを1つのロックで行う。変わらなければ書かず、失敗したら保存しない"""
+        with self._lock:
+            graph = self.load()
+            before = graph.to_dict()
+            yield graph
+            if graph.to_dict() != before:
+                self.save(graph)
 
 
 # ---------------------------------------------------------------------- コマンド
@@ -446,7 +463,7 @@ def format_graph(graph: PlaceGraph) -> str:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Places in the home and how they connect (M4)")
-    parser.add_argument("--file", default=str(DEFAULT_PATH), help="Place graph file (JSON)")
+    parser.add_argument("--file", default=str(default_path()), help="Place graph file (JSON)")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="Show places and connections")
     p = sub.add_parser("add", help="Add a place")

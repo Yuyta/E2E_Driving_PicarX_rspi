@@ -38,6 +38,7 @@ from src.agents.local_agent import (
     action_schema,
     message_text,
     parse_action,
+    place_reply,
     steer_side,
 )
 from src.config import settings
@@ -725,6 +726,11 @@ class NeuraCPUAgent(LocalAgent):
         # このターンに通った道（応答時間の記録と評価で読む）。前のターンの値を残さない
         self.last_action = None
         self._said = text
+        # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
+        place = self._places.handle(text)
+        if place is not None:
+            self.last_action = place.kind
+            return place_reply(place)
         quick = self._name_or_greeting(text)
         if quick is not None:
             return quick

@@ -20,6 +20,13 @@ import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from src.agents.body_context import REASON_TEXT, answer_state_question
+from src.agents.place_talk import (
+    LOCAL_ONLY,
+    TEACH_ME,
+    PlaceReply,
+    PlaceTalk,
+    shared_place_talk,
+)
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
 from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
@@ -104,6 +111,11 @@ MEMORY_QUESTION = re.compile(
 # 車体の出来事を聞く発言。読む量を減らすため、この時だけ出来事を渡す
 EVENT_QUESTION = re.compile(r"止まった|とまった|止まっちゃ|ぶつか|何があった|何かあった|緊急停止")
 STEER_ONLY = re.compile(r"舵|ハンドル|タイヤ")
+# LLM が「今いる場所」を会話の事実として覚えようとした時の見出し。「鍵の場所」は事実として覚える
+CURRENT_PLACE = re.compile(
+    r"現在地|場所|部屋|(?:場所|部屋)の名前|ここ.*|この(?:場所|部屋).*|"
+    r"(?:今|いま|現在)(?:いる|居る)?の?(?:場所|部屋|位置).*"
+)
 TURN_WORDS = re.compile(r"曲が|まが|カーブ")
 ASK_TURN_SIDE = "右と左のどちらに曲がりますか？"
 REFUSED_MOTION = "動かす指示かどうか分からなかったので、動かしていません。"
@@ -130,6 +142,22 @@ class Reply(NamedTuple):
 
     text: str
     speech: Optional[str] = None
+    # 場所の話。あとで Gemini に切り替えても送らず、会話の記憶にも残さない
+    local_only: bool = False
+
+
+def place_reply(reply: PlaceReply) -> Reply:
+    """場所の話への返事。ファイルのエラーなどの理由は画面にだけ出す"""
+    if reply.detail:
+        return Reply(f"{reply.text}（詳細: {reply.detail}）", reply.text, local_only=True)
+    return Reply(reply.text, local_only=True)
+
+
+def reply_message(reply: Reply) -> AIMessage:
+    extra = {"speech": reply.speech} if reply.speech else {}
+    if reply.local_only:
+        extra[LOCAL_ONLY] = True
+    return AIMessage(content=reply.text, additional_kwargs=extra)
 
 
 class Motion(NamedTuple):
@@ -232,7 +260,9 @@ class LocalAgent:
         tools: Optional[Dict] = None,
         sleep=asyncio.sleep,
         vision=None,
+        places: Optional[PlaceTalk] = None,
     ):
+        self._places = places or shared_place_talk()
         self._llm = llm or LLMFactory.create_local(
             temperature=0.0, format=ACTION_SCHEMA, num_predict=MAX_REPLY_TOKENS
         )
@@ -251,11 +281,13 @@ class LocalAgent:
         reply = await self._respond(messages, latest)
         if isinstance(reply, str):
             reply = Reply(reply)
-        extra = {"speech": reply.speech} if reply.speech else {}
-        return {"messages": messages + [AIMessage(content=reply.text, additional_kwargs=extra)]}
+        return {"messages": messages + [reply_message(reply)]}
 
     async def _respond(self, messages: List[BaseMessage], latest: HumanMessage) -> Reply | str:
         text = message_text(latest)
+        place = self._places.handle(text)
+        if place is not None:
+            return place_reply(place)
         # 「周りの様子どう？」は車体の状態ではなく、見える物を聞いている
         if is_look_question(text):
             return await self._look(text)
@@ -403,6 +435,10 @@ class LocalAgent:
             return NOT_UNDERSTOOD
         if "覚え" in action.value or "記憶" in action.value:
             return NOT_UNDERSTOOD
+        # 今いる場所は動けば変わるので、会話の事実ではなく、場所として確かめてから覚える
+        if CURRENT_PLACE.fullmatch(action.key):
+            proposed = self._places.propose(action.value)
+            return place_reply(proposed) if proposed else Reply(TEACH_ME, local_only=True)
         try:
             self._memory_store().remember_fact(action.key, action.value)
         except (OSError, sqlite3.Error) as error:
