@@ -204,7 +204,7 @@ def test_job_runs_and_is_saved(tmp_path):
         lambda: json.loads(saved_path.read_text(encoding="utf-8"))["exit_code"] is not None
     )
     saved = json.loads(saved_path.read_text(encoding="utf-8"))
-    assert saved["exit_code"] == 0 and saved["command"] == "python -m hello_mod"
+    assert saved["exit_code"] == 0 and saved["command"] == "uv run python -m hello_mod"
     # 開き直しても履歴とログが読める
     again = JobManager(tmp_path, tmp_path / "jobs", python=sys.executable)
     assert again.lines(job.id)["lines"] == ["こんにちは", "done"]

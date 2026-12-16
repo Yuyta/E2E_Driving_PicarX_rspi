@@ -1,7 +1,7 @@
 /* PiCar-X Control Center — 外部のライブラリを使わない画面（サーバーは src/gui/web/server.py） */
 "use strict";
 
-const TOKEN = document.querySelector('meta[name="picarx-token"]').content;
+let TOKEN = document.querySelector('meta[name="picarx-token"]').content;
 const STAGES = {
   candidate: "候補",
   approved: "有効",
@@ -221,12 +221,35 @@ function setPagePhase(route) {
 
 /* ------------------------------------------------------------------ api */
 
+/* トークンはサーバーの起動ごとに変わる。開いたままの画面から緊急停止も送れるよう、新しいトークンを
+   受け取って送り直す（断られた要求は何も実行していないので、2回は動かない） */
+let renewing = null;
+let restarted = false; // 画面のファイルも新しいかもしれないので、次に画面を移る時に読み直す
+function renewToken() {
+  renewing ||= (async () => {
+    try {
+      const page = new DOMParser().parseFromString(await (await fetch("/", { cache: "no-store" })).text(), "text/html");
+      const token = page.querySelector('meta[name="picarx-token"]')?.content;
+      if (!token || token === TOKEN) return false;
+      TOKEN = token;
+      restarted = true;
+      return true;
+    } finally { renewing = null; }
+  })();
+  return renewing;
+}
+
 async function api(path, { method = "GET", body } = {}) {
-  const headers = { "X-PicarX-Token": TOKEN };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const send = () => {
+    const headers = { "X-PicarX-Token": TOKEN };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  };
   let res;
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const used = TOKEN;
+    res = await send();
+    if (res.status === 401 && (used !== TOKEN || await renewToken())) res = await send();
   } catch {
     // ブラウザの「Failed to fetch」はサーバーに届かなかった時に出る
     throw new Error("Control Center のサーバーが止まっています。`uv run python -m src.gui.web` で起動し直し、ページを開き直してください");
@@ -546,7 +569,7 @@ async function launch(workflowId, presetArgs) {
   const warnBox = h("div", { class: "warn-box small", hidden: true }, "このモデルはまだ「有効」ではありません。先に採否を決めることを勧めます。");
   const current = () => composeArgs(rest.value, fields);
   const refresh = () => {
-    preview.textContent = `python -m ${wf.module} ${current()}`;
+    preview.textContent = `uv run python -m ${wf.module} ${current()}`;
     const m = /models\/([A-Za-z0-9_.-]+)/.exec(current());
     warnBox.hidden = !(wf.id === "deploy_push" && m && !approved.includes(m[1]));
   };
@@ -2031,7 +2054,10 @@ async function render() {
     if (seq === renderSeq) view.replaceChildren(h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `読み込めません: ${err.message}`)));
   }
 }
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => {
+  if (restarted && !chat.text.value && !chat.waiting.size) return location.reload();
+  render();
+});
 document.getElementById("refresh").addEventListener("click", async (e) => {
   const button = e.currentTarget;
   button.disabled = true;

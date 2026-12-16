@@ -229,7 +229,7 @@ class ArgumentsDialog(QDialog):
             args = shlex.join(self.argument_list())
         except ValueError:
             args = "（引数の書き方を確認してください）"
-        self.preview.setText(f"実行するコマンド: python -m {self.workflow.module} {args}")
+        self.preview.setText(f"実行するコマンド: uv run python -m {self.workflow.module} {args}")
 
 
 class LauncherWindow(QMainWindow):
