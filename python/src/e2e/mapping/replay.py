@@ -22,6 +22,8 @@
     uv run python -m src.e2e.mapping.replay --run data/runs/20261116_215858
     uv run python -m src.e2e.mapping.replay --run data/runs/20261116_215858 --show --save_map
     uv run python -m src.e2e.mapping.replay --map data/maps/home.npz --show
+
+`--run data/runs` や `--map data/maps` なら、その中のいちばん新しいものを使う。
 """
 
 import argparse
@@ -29,14 +31,19 @@ import json
 import math
 import statistics
 import sys
+import zipfile
 from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
+
 try:
+    from . import picture
     from .occupancy_grid import OccupancyGridMap, odometry_calibration
 except ImportError:
+    from src.e2e.mapping import picture
     from src.e2e.mapping.occupancy_grid import OccupancyGridMap, odometry_calibration
 
 DEFAULT_TTL_MS = 400
@@ -77,6 +84,33 @@ def _read_jsonl(path: Path) -> List[Dict]:
             if line:
                 rows.append(json.loads(line))
     return rows
+
+
+def pick_run(path: Path) -> Path:
+    """走行のフォルダ。置き場（data/runs）を渡されたら、記録のあるいちばん新しい走行"""
+    if (path / "cycles.jsonl").is_file():
+        return path
+    runs = sorted(p.parent for p in path.glob("*/cycles.jsonl"))  # 走行ID は日時
+    if not runs:
+        raise FileNotFoundError(
+            f"{path} に走行の記録（cycles.jsonl）がありません。"
+            "走行のフォルダ（data/runs/<走行ID>）を指定してください"
+        )
+    return runs[-1]
+
+
+def pick_map(path: Path) -> Path:
+    """地図のファイル。置き場（data/maps）を渡されたら、いちばん新しい地図"""
+    if path.is_file():
+        return path
+    # 「.」で始まるものは、保存の途中の一時ファイル
+    maps = [p for p in path.glob("*.npz") if not p.name.startswith(".")]
+    if not maps:
+        raise FileNotFoundError(
+            f"{path} に保存した地図（.npz）がありません。先に走行の記録から作ってください: "
+            "uv run python -m src.e2e.mapping.replay --run data/runs --save_map"
+        )
+    return max(maps, key=lambda p: p.stat().st_mtime)
 
 
 def _number(value) -> Optional[float]:
@@ -192,6 +226,19 @@ def load_steps(
     return steps, ttl_ms, skipped
 
 
+def load_events(run_dir: Path) -> List[Dict]:
+    """地図に印を付ける出来事（スタック、段差停止、障害物停止）"""
+    kinds = {"cliff_detected": "cliff", "obstacle_stop": "obstacle"}
+    events = []
+    for row in _read_jsonl(Path(run_dir) / "interventions.jsonl"):
+        t = _number(row.get("elapsed_s"))
+        flag = row.get("flag")
+        kind = flag if flag == "no_motion" else kinds.get(row.get("trigger"))
+        if t is not None and kind:
+            events.append({"t": t, "kind": kind})
+    return events
+
+
 def replay(
     steps: List[Step],
     grid_map: OccupancyGridMap,
@@ -204,8 +251,12 @@ def replay(
     gaps = [b.t - a.t for a, b in zip(steps, steps[1:]) if b.t > a.t]
     typical = statistics.median(gaps) if gaps else ttl_ms / 1000.0
     times = {"auto": 0.0, "human": 0.0}
+    track = []
     right = left = path = heading = 0.0
     for i, step in enumerate(steps):
+        distance = math.nan if step.distance_cm is None else step.distance_cm
+        pose = (grid_map.robot_x, grid_map.robot_y, grid_map.robot_theta)
+        track.append((step.t, *pose, distance, step.source == "human"))
         if step.distance_cm is not None:
             grid_map.update_sensor_ultrasonic(step.distance_cm)
         if step.speed == 0:
@@ -228,6 +279,10 @@ def replay(
             right += dt
         elif step.steer_deg < 0:
             left += dt
+    if track:
+        pose = (grid_map.robot_x, grid_map.robot_y, grid_map.robot_theta)
+        track.append((steps[-1].t + typical, *pose, math.nan, steps[-1].source == "human"))
+        grid_map.track = np.array(track, dtype=np.float64)
     return ReplaySummary(
         run_id=run_id,
         steps=len(steps),
@@ -244,7 +299,7 @@ def replay(
 def format_summary(s: ReplaySummary) -> str:
     lines = [
         f"走行 {s.run_id}: 記録 {s.steps} 件",
-        f"  動いた時間: 自律 {s.auto_s:.1f} 秒、人の操作 {s.human_s:.1f} 秒",
+        f"  動いた時間: 自律走行 {s.auto_s:.1f} 秒、手動操縦 {s.human_s:.1f} 秒",
         f"  推定の道のり: {s.path_m:.2f} m",
         f"  向きの変化の合計: {s.heading_change_deg:+.0f}°（左回りが正）",
         f"  右へ切っていた時間 {s.right_turn_s:.1f} 秒、左へ {s.left_turn_s:.1f} 秒",
@@ -256,30 +311,15 @@ def format_summary(s: ReplaySummary) -> str:
     return "\n".join(lines)
 
 
-def render(grid_map: OccupancyGridMap, title: str, scale: int = 3):
-    try:
-        from .visualizer import MapVisualizer
-    except ImportError:
-        from src.e2e.mapping.visualizer import MapVisualizer
-
-    visualizer = MapVisualizer(grid_map, display_scale=scale)
-    canvas = visualizer.render(status_text=title, status_color=(0, 200, 255))
-    return visualizer, canvas
-
-
-def map_png(grid_map: OccupancyGridMap, scale: int = 3) -> bytes:
-    """地図の部分だけを PNG にする（Control Center の画面に出す）"""
+def show(image) -> None:
+    """窓を開き、何かキーを押すか窓を閉じるまで待つ"""
     import cv2
 
-    try:
-        from .visualizer import MapVisualizer
-    except ImportError:
-        from src.e2e.mapping.visualizer import MapVisualizer
-
-    ok, encoded = cv2.imencode(".png", MapVisualizer(grid_map, display_scale=scale).render_map())
-    if not ok:
-        raise RuntimeError("地図を PNG にできませんでした")
-    return encoded.tobytes()
+    window = "PiCar-X map"  # cv2 の窓の名前に日本語は使えない
+    cv2.imshow(window, np.asarray(image)[:, :, ::-1])
+    while cv2.waitKey(100) == -1 and cv2.getWindowProperty(window, cv2.WND_PROP_VISIBLE) >= 1:
+        pass
+    cv2.destroyAllWindows()
 
 
 def replay_run(
@@ -301,14 +341,17 @@ def replay_run(
         **odometry_calibration(),
     )
     summary = replay(steps, grid_map, ttl_ms, drift_dps, run_dir.name, skipped)
+    grid_map.events = load_events(run_dir)
     return grid_map, summary
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Redraw the map from a run, or view a saved map")
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--run", help="Pi run folder (data/runs/<run_id>)")
-    source.add_argument("--map", help="Saved map (.npz) to view")
+    source.add_argument(
+        "--run", help="Pi run folder (data/runs/<run_id>), or data/runs for the latest"
+    )
+    source.add_argument("--map", help="Saved map (.npz) to view, or its folder for the latest")
     parser.add_argument(
         "--corrections", help="Human corrections folder (default: data/interventions/<run_id>)"
     )
@@ -323,25 +366,30 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--out", help="Image to write (default: data/maps/replay_<run_id>.png)")
     parser.add_argument("--save_map", action="store_true", help="Also save the map state (.npz)")
     parser.add_argument("--show", action="store_true", help="Open a window (any key closes it)")
-    parser.add_argument("--scale", type=int, default=3, help="Pixels per cell in the image")
+    parser.add_argument("--size", type=int, default=640, help="Pixels per side of each map")
     args = parser.parse_args(argv)
-
-    import cv2
 
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
 
-    if args.map:
-        grid_map = OccupancyGridMap.load(args.map)
-        name = Path(args.map).stem
-        title = f"MAP {name}"
+    try:
+        source_path = pick_map(Path(args.map)) if args.map else pick_run(Path(args.run))
+        saved = OccupancyGridMap.load(source_path) if args.map else None
+    except (OSError, ValueError, EOFError, zipfile.BadZipFile) as error:
+        print(error, file=sys.stderr)
+        return 2
+
+    if saved is not None:
+        grid_map = saved
+        name = source_path.stem
+        title = f"地図 {name}"
         print(
-            f"地図 {args.map}: {grid_map.width}x{grid_map.height} セル、"
+            f"地図 {source_path}: {grid_map.width}x{grid_map.height} セル、"
             f"探索済み {grid_map.get_explored_ratio() * 100:.1f}%"
         )
     else:
-        run_dir = Path(args.run)
+        run_dir = source_path
         name = run_dir.name
         corrections = None if args.no_corrections else args.corrections
         steps, ttl_ms, skipped = load_steps(run_dir, Path(corrections) if corrections else None)
@@ -361,18 +409,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         summary = replay(steps, grid_map, ttl_ms, args.drift_dps, name, skipped)
         print(format_summary(summary))
-        title = f"REPLAY {name}"
+        grid_map.events = load_events(run_dir)
+        title = f"走行 {name}"
+        if args.drift_dps:
+            side = "左" if args.drift_dps > 0 else "右"
+            title += f"　舵ずれ補正 {side} {abs(args.drift_dps):g} 度/秒"
 
-    visualizer, canvas = render(grid_map, title, args.scale)
+    image = picture.poster(grid_map, title, args.size)
     out = Path(args.out) if args.out else DEFAULT_OUT_DIR / f"replay_{name}.png"
     out.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out), canvas)
+    image.save(out)
     print(f"画像: {out}")
     if args.save_map and not args.map:
         print(f"地図の状態: {grid_map.save(out.with_suffix('.npz'))}")
     if args.show:
-        visualizer.show(canvas, wait_ms=0)
-        visualizer.close()
+        show(image)
     return 0
 
 

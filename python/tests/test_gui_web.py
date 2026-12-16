@@ -412,7 +412,12 @@ def test_run_map_is_drawn_from_the_records(running):
     status, body = request(port, "GET", "/api/runs/20261201_000000/map?drift=14")
     assert status == 200
     data = json.loads(body)
-    assert data["image"].startswith("data:image/png;base64,")
+    assert [p["mode"] for p in data["panels"]] == ["shape", "quality"]
+    assert all(p["image"].startswith("data:image/png;base64,") for p in data["panels"])
+    assert "走行可能" in [i["text"] for i in data["panels"][0]["legend"]]
+    assert data["seen_m2"] > 0 and data["note"] is None
+    assert [level["text"] for level in data["levels"]] == ["高", "低", "矛盾"]
+    assert data["panels"][0]["legend"][0]["image"].startswith("data:image/png;base64,")
     assert data["summary"]["path_m"] > 0 and data["summary"]["right_turn_s"] > 0
     assert data["drift_dps"] == 14 and data["corrections"] is True
     assert data["calibration"]["wheelbase_cm"] > 0
@@ -459,7 +464,10 @@ def test_saved_maps_are_listed_and_opened(running):
     status, body = request(port, "GET", "/api/maps/home")
     data = json.loads(body)
     assert status == 200 and data["size_m"] == 2.5 and data["path_points"] >= 1
-    assert data["image"].startswith("data:image/png;base64,")
+    # 測った回数のない地図は、環境マップだけを出し、信頼度が出せないことを伝える
+    assert [p["mode"] for p in data["panels"]] == ["shape"]
+    assert data["panels"][0]["image"].startswith("data:image/png;base64,")
+    assert data["levels"] == [] and "信頼度は表示できません" in data["note"]
 
 
 # ---------------------------------------------------------------- 統合チャット

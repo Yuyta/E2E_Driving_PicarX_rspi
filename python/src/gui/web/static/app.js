@@ -445,13 +445,13 @@ function table(cols, rows, { onRow, empty = "データがありません", sortK
 
 /* ------------------------------------------------------------------ modal */
 
-function modal({ title, body, actions }) {
+function modal({ title, body, actions, wide }) {
   const root = document.getElementById("modal-root");
   const close = () => { root.replaceChildren(); document.removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
   const back = h("div", { class: "modal-back", onclick: (e) => { if (e.target === back) close(); } },
-    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
+    h("div", { class: wide ? "modal wide" : "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
       h("header", {}, h("h2", {}, title)),
       h("div", { class: "body" }, body),
       h("footer", {}, actions(close))));
@@ -1258,16 +1258,20 @@ function runsTable(runs) {
   ], runs, { onRow: (r) => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`), empty: "走行の記録はありません。「走行記録の取り込み」で Pi から取り込みます" });
 }
 
-/* 地図（src/e2e/mapping/replay.py と同じ描き直し）。格子は 1 m ごと */
+/* 地図（絵と凡例は src/e2e/mapping/picture.py が作る） */
 const MAP_DRIFT_DPS = 14; // 2026-11 の床の走行で、舵 0 のまま毎秒約 14° 左へ曲がっていた
-function mapLegend() {
-  const item = (color, text, box = true) => h("span", {}, h("i", { class: box ? "box" : "", style: { background: color } }), text);
-  return h("div", { class: "legend" },
-    item("rgb(216,240,216)", "通れた"), item("rgb(255,102,51)", "物がある"), item("rgb(40,45,50)", "まだ分からない"),
-    item("rgb(50,200,240)", "通った道", false), item("rgb(0,120,255)", "最後の位置と向き"), h("span", {}, "格子は 1 m"));
+function mapLevels(levels) {
+  return h("div", { class: "map-shares" },
+    h("div", { class: "map-bar", "aria-hidden": "true" }, levels.map((l) => h("i", { style: { width: `${l.share * 100}%`, background: l.color } }))),
+    h("div", { class: "small" }, levels.map((l) => h("span", {}, `${l.text} `, h("b", {}, `${fmt(l.share * 100, 0)}%`)))));
 }
-function mapImage(src, alt) {
-  return h("img", { class: "map-img", src, alt });
+function mapPanels(m, name) {
+  return [
+    ...m.panels.map((p) => card(p.title, p.mode === "quality" ? `計測 ${fmt(m.seen_m2, 1)} m²` : "",
+      h("img", { class: "map-img", src: p.image, alt: `${name} の${p.title}` }),
+      p.mode === "quality" ? mapLevels(m.levels) : null,
+      h("div", { class: "legend" }, p.legend.map((i) => h("span", {}, h("img", { src: i.image, alt: "" }), i.text))))),
+    m.note ? h("p", { class: "muted small" }, m.note) : null];
 }
 function segButtons(options, current, onPick) {
   const wrap = h("div", { class: "seg", role: "group" });
@@ -1293,13 +1297,13 @@ async function viewRun(root, [runId], query) {
       const m = await api(`/runs/${encodeURIComponent(runId)}/map?${q}`);
       const s = m.summary;
       body.replaceChildren(
-        card("地図", "指令からの推定", mapLegend(), mapImage(m.image, `走行 ${runId} の地図`)),
-        h("div", { class: "stack" },
+        ...mapPanels(m, `走行 ${runId}`).filter(Boolean),
+        ...[
           card("要点", "", h("dl", { class: "kv" },
-            h("dt", {}, "推定の道のり"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
-            h("dt", {}, "動いた時間"), h("dd", {}, `自律 ${fmt(s.auto_s, 1)} 秒、人の操作 ${fmt(s.human_s, 1)} 秒`),
-            h("dt", {}, "向きの変化の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
-            h("dt", {}, "舵を切っていた時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
+            h("dt", {}, "推定距離"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
+            h("dt", {}, "走行時間"), h("dd", {}, `自律走行 ${fmt(s.auto_s, 1)} 秒、手動操縦 ${fmt(s.human_s, 1)} 秒`),
+            h("dt", {}, "旋回量の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
+            h("dt", {}, "操舵時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
             h("dt", {}, "記録"), h("dd", {}, `${fmtInt(s.steps)} 件`),
             s.skipped_takeovers.length ? [h("dt", {}, "飛ばした引き継ぎ"), h("dd", {}, `${s.skipped_takeovers.join(", ")}（開始時刻が不明）`)] : null,
             h("dt", {}, "校正"), h("dd", {}, `速度 1 あたり ${fmt(m.calibration.cm_s_per_unit, 3)} cm/s、ホイールベース ${fmt(m.calibration.wheelbase_cm, 1)} cm`))),
@@ -1307,19 +1311,19 @@ async function viewRun(root, [runId], query) {
             h("dt", {}, "モデル"), h("dd", {}, run.model_version ? h("a", { class: "mono", href: `#/models/${run.model_version}` }, run.model_version) : "—"),
             h("dt", {}, "開始"), h("dd", {}, fmtDate(run.started_at)),
             h("dt", {}, "介入"), h("dd", {}, `人 ${run.human} 回、安全機能 ${run.safety} 回`),
-            h("dt", {}, "終わった理由"), h("dd", {}, run.end_reason || "—"))) : null));
+            h("dt", {}, "終わった理由"), h("dd", {}, run.end_reason || "—"))) : null].filter(Boolean));
     } catch (err) {
       body.replaceChildren(h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `地図を描けません: ${err.message}`)));
     }
   };
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "記録した速度と舵角から道を推定し、前方の距離を書いた地図です。空転や舵のずれの分、実際の道とずれます。"),
+    h("p", { class: "lead" }, "自己位置は指令値からの推定。地図全体の歪みは信頼度に含みません。"),
     h("div", { class: "row" },
       h("a", { class: "small", href: "#/runs" }, "← 走行記録"),
-      h("span", { class: "muted small" }, "舵の中心のずれ"),
-      segButtons([[0, "補正しない"], [MAP_DRIFT_DPS, `左へ ${MAP_DRIFT_DPS}°/秒`]], drift === MAP_DRIFT_DPS ? MAP_DRIFT_DPS : drift ? drift : 0, (v) => { drift = v; load(); }),
-      h("span", { class: "muted small" }, "人の操作"),
-      segButtons([[true, "含める"], [false, "含めない"]], corrections, (v) => { corrections = v; load(); })),
+      h("span", { class: "muted small" }, "舵ずれ補正"),
+      segButtons([[0, "なし"], [MAP_DRIFT_DPS, `左 ${MAP_DRIFT_DPS} 度/秒`]], drift === MAP_DRIFT_DPS ? MAP_DRIFT_DPS : drift ? drift : 0, (v) => { drift = v; load(); }),
+      h("span", { class: "muted small" }, "手動操縦"),
+      segButtons([[true, "含む"], [false, "除く"]], corrections, (v) => { corrections = v; load(); })),
     body));
   await load();
 }
@@ -1331,7 +1335,8 @@ function savedMapsCard(maps) {
       const m = await api(`/maps/${encodeURIComponent(row.name)}`);
       modal({
         title: `地図 ${m.name}`,
-        body: [h("div", { class: "muted small" }, `${fmt(m.size_m, 1)} m 四方、探索済み ${fmt(m.explored * 100, 1)}%`), mapLegend(), mapImage(m.image, `地図 ${m.name}`)],
+        wide: m.panels.length > 1,
+        body: [h("div", { class: "muted small" }, `${fmt(m.size_m, 1)} m 四方、探索済み ${fmt(m.explored * 100, 1)}%`), h("div", { class: `grid map-grid${m.panels.length > 1 ? "" : " one"}` }, mapPanels(m, `地図 ${m.name}`))],
         actions: (close) => [h("button", { type: "button", onclick: close }, "閉じる")],
       });
     } catch (err) { toast(err.message, "error"); }

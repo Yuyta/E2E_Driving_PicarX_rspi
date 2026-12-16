@@ -345,9 +345,9 @@ WORKFLOWS = (
         "operate",
         arguments="--run data/runs",
         examples=(
-            ("走行を選んで画像と地図を保存", "--run data/runs --save_map"),
-            ("舵の中心のずれを補正して窓で見る", "--run data/runs --drift_dps 14 --show"),
-            ("保存した地図を窓で見る", "--map data/maps --show"),
+            ("最新の走行の画像と地図を保存", "--run data/runs --save_map"),
+            ("最新の走行を、舵のずれを補正して窓で見る", "--run data/runs --drift_dps 14 --show"),
+            ("最後に保存した地図を窓で見る", "--map data/maps --show"),
         ),
         id="map_replay",
     ),

@@ -415,7 +415,7 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
 2. **Phase 3.2: 速度リミッター (`safety/speed_limiter.py`)**: 舵角と前方距離から速度を下げる。
 3. **Phase 3.3: ウォッチドッグ (`safety/watchdog.py`)**: 通信失敗の記録に用いる。停止は Pi の TTL が行う。
 4. **Phase 3.4: 直前軌跡と安全後退 (`safety/trajectory_tracker.py`)**: 直近の舵角を逆順に再生して後退し、その後に旋回する。記録のない範囲へは後退しない。
-5. **Phase 3.5: 占有格子 (`mapping/occupancy_grid.py`, `mapping/visualizer.py`)**: 推測航法と前方超音波から 2D 地図を作り、時間で減衰させる。地図は `.npz` に保存し、`--map_file` で続きから使える。速度の係数とホイールベースは `configs/motion.toml` の実測を使う。車を走らせずに確かめるには、`python -m src.e2e.mapping.replay --run data/runs/<走行ID>` で Pi の走行の記録と人の修正操作から地図を描き直し、`--map <file>.npz` で保存した地図を開く。
+5. **Phase 3.5: 占有格子 (`mapping/occupancy_grid.py`, `mapping/visualizer.py`)**: 推測航法と前方超音波から 2D 地図を作り、時間で減衰させる。地図は `.npz` に保存し、`--map_file` で続きから使える。速度の係数とホイールベースは `configs/motion.toml` の実測を使う。車を走らせずに確かめるには、`uv run python -m src.e2e.mapping.replay --run data/runs/<走行ID>` で Pi の走行の記録と人の修正操作から地図を描き直し、`--map <file>.npz` で保存した地図を開く。描き直した地図は `mapping/picture.py` が「環境マップ」と「信頼度マップ」の2枚に描く。信頼度は、超音波を左右 10° ずつの扇形とみなし、違う場所か違う向きから測った回数を 2.5cm のマスごとに数えて、高（3回以上一致）、低（2回以下）、矛盾（食い違いの少ない方が2回以上かつ全体の4分の1以上）に分ける。推測航法のずれは含まない。走行中の地図の窓は `mapping/visualizer.py` のまま。
    - **制限**: エンコーダーと IMU がなく、スリップによるズレが蓄積する。続きから使う時は、前回の終わりの位置と向きに車を置く。
 6. **Phase 3.6: スタック検知 (`safety/stuck_detector.py`)**: 画像の変化が小さい状態が続くと、後退、ウィグル、迂回前進を実行する。既定では指令と実際の動きの食い違いの検出（§4.7）に置き換え、`--disable_motion_check` の時だけ使う。
    - **制限**: 検知までの時間は周期に比例する（10fps で約2秒の計算。実機未確認）。

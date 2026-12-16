@@ -16,6 +16,7 @@ import numpy as np
 
 # 保存の形式の版。中身を変えたら上げる
 MAP_FORMAT_VERSION = 1
+TRACK_COLUMNS = 6
 
 
 # 実測の校正（configs/motion.toml）。src/e2e/mapping から python/configs への道のり
@@ -85,6 +86,11 @@ class OccupancyGridMap:
         # 走行軌跡履歴 (セル座標のリスト [(cx, cy), ...])
         self.path: List[Tuple[int, int]] = [(self.origin_x, self.origin_y)]
 
+        # 走行の記録から描き直した時だけ残る（replay.py）。人が見る絵（picture.py）に使う。
+        # track の列は、時刻（秒）、x、y、向き、距離（cm。分からなければ nan）、人の操作なら 1
+        self.track: Optional[np.ndarray] = None
+        self.events: List[dict] = []  # {"t": 時刻, "kind": picture.MARKS の名前}
+
     def world_to_grid(self, x_m: float, y_m: float) -> Optional[Tuple[int, int]]:
         """世界座標(m) -> グリッド座標(col, row)の変換"""
         gx = int(round(self.origin_x + (x_m / self.cell_size)))
@@ -112,6 +118,7 @@ class OccupancyGridMap:
         """
         if duration_ms <= 0:
             return
+        self.track, self.events = None, []  # 続きから動いたら、描き直した時の記録は地図と合わない
 
         dt = duration_ms / 1000.0
         v = speed * self.speed_scale  # m/s
@@ -202,6 +209,7 @@ class OccupancyGridMap:
         self.robot_y = 0.0
         self.robot_theta = 0.0
         self.path = [(self.origin_x, self.origin_y)]
+        self.track, self.events = None, []
 
     # ------------------------------------------------------------------ 保存と読み込み
 
@@ -217,7 +225,9 @@ class OccupancyGridMap:
             "decay_rate": self.decay_rate,
             "wheelbase_m": self.wheelbase,
             "speed_scale": self.speed_scale,
+            "events": self.events,
         }
+        track = self.track if self.track is not None else np.empty((0, TRACK_COLUMNS))
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".npz")
         try:
             with os.fdopen(fd, "wb") as f:
@@ -226,6 +236,7 @@ class OccupancyGridMap:
                     grid=self.grid,
                     pose=np.array([self.robot_x, self.robot_y, self.robot_theta], dtype=np.float64),
                     path=np.array(self.path, dtype=np.int32).reshape(-1, 2),
+                    track=np.asarray(track, dtype=np.float64),
                     meta=np.array(json.dumps(meta)),
                 )
             os.replace(tmp, path)
@@ -243,6 +254,8 @@ class OccupancyGridMap:
                 grid = np.asarray(data["grid"], dtype=np.float32)
                 pose = np.asarray(data["pose"], dtype=np.float64)
                 path_cells = np.asarray(data["path"], dtype=np.int32)
+                # 2026-12-16 より前に保存した地図にはない
+                track = np.asarray(data["track"], dtype=np.float64) if "track" in data else None
             except KeyError as exc:
                 raise ValueError(f"{path}: 地図のファイルではありません（{exc} がない）") from exc
         if meta.get("version") != MAP_FORMAT_VERSION:
@@ -261,6 +274,9 @@ class OccupancyGridMap:
         grid_map.grid = np.clip(grid, 0.0, 1.0)
         grid_map.robot_x, grid_map.robot_y, grid_map.robot_theta = (float(v) for v in pose)
         grid_map.path = [(int(x), int(y)) for x, y in path_cells] or grid_map.path
+        if track is not None and track.ndim == 2 and track.shape[1] == TRACK_COLUMNS and len(track):
+            grid_map.track = track
+            grid_map.events = list(meta.get("events") or [])
         return grid_map
 
     @staticmethod

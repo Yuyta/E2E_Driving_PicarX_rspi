@@ -144,6 +144,30 @@ def test_command_writes_an_image_and_map_and_views_it(tmp_path, capsys):
     assert view.is_file()
 
 
+def test_a_folder_means_the_latest_run_or_map(tmp_path, capsys):
+    """Control Center の例は、置き場のフォルダ（data/runs、data/maps）を渡す"""
+    runs, maps = tmp_path / "runs", tmp_path / "maps"
+    for run_id in ("20261201_000000", "20261202_000000"):
+        make_run(tmp_path, run_id, cycles=[drive(0.0), drive(0.1)])
+    (runs / "20261203_000000").mkdir()  # 記録のない走行は選ばない
+    out = maps / "latest.png"
+    assert replay_mod.main(["--run", str(runs), "--out", str(out), "--save_map"]) == 0
+    assert "20261202_000000" in capsys.readouterr().out
+    (maps / ".writing.npz").write_bytes(b"")
+    assert replay_mod.main(["--map", str(maps), "--out", str(tmp_path / "view.png")]) == 0
+    assert "latest.npz" in capsys.readouterr().out
+
+
+def test_nothing_to_open_says_what_to_do(tmp_path, capsys):
+    assert replay_mod.main(["--map", str(tmp_path / "maps")]) == 2
+    assert "--save_map" in capsys.readouterr().err
+    assert replay_mod.main(["--run", str(tmp_path)]) == 2
+    assert "走行の記録" in capsys.readouterr().err
+    broken = tmp_path / "broken.npz"
+    broken.write_bytes(b"PK\x03\x04 broken")
+    assert replay_mod.main(["--map", str(broken)]) == 2
+
+
 def test_missing_run_folder_is_a_clear_error(tmp_path):
     with pytest.raises(FileNotFoundError, match="cycles.jsonl"):
         load_steps(tmp_path / "nothing")

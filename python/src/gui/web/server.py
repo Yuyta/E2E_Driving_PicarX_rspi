@@ -71,6 +71,16 @@ def _png_data_url(png: bytes) -> str:
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
 
+def _map_view(grid_map) -> Dict[str, Any]:
+    from src.e2e.mapping import picture
+
+    view = picture.panels(grid_map)
+    for panel in view["panels"]:
+        for item in (panel, *panel["legend"]):
+            item["image"] = _png_data_url(item.pop("png"))
+    return view
+
+
 def _robot_client():
     from src.picarx_client.client import PicarxClient
 
@@ -379,7 +389,7 @@ class App:
                 "cm_s_per_unit": round(grid_map.speed_scale * 100, 4),
                 "wheelbase_cm": round(grid_map.wheelbase * 100, 2),
             },
-            "image": _png_data_url(replay.map_png(grid_map)),
+            **_map_view(grid_map),
         }
         with self._map_lock:
             if len(self._map_cache) >= MAP_CACHE_SIZE:
@@ -411,7 +421,6 @@ class App:
         path = self.base / "data" / "maps" / f"{name}.npz"
         if not path.is_file():
             raise KeyError(name)
-        from src.e2e.mapping import replay
         from src.e2e.mapping.occupancy_grid import OccupancyGridMap
 
         grid_map = OccupancyGridMap.load(path)
@@ -420,7 +429,7 @@ class App:
             "size_m": round(grid_map.width * grid_map.cell_size, 2),
             "explored": round(grid_map.get_explored_ratio(), 4),
             "path_points": len(grid_map.path),
-            "image": _png_data_url(replay.map_png(grid_map)),
+            **_map_view(grid_map),
         }
 
     # ---------------------------------------------------------------- frames
