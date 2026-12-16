@@ -235,6 +235,7 @@ def test_every_tool_has_a_manual_section(running):
     assert status == 200
     html = body.decode("utf-8")
     windows = {"app": "gui-app", "collector": "gui-collector", "data_viewer": "gui-viewer"}
+    windows["place_carry"] = "gui-places"
     missing = [
         w.key for w in WORKFLOWS if f'id="{windows.get(w.key, "tool-" + w.key)}"' not in html
     ]

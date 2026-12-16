@@ -35,6 +35,7 @@ import httpx
 import numpy as np
 
 from src.e2e.intent import INTENT_ANY, INTENTS
+from src.e2e.sound import beep
 from src.models import DRIVE_SPEED, DriveDirection
 from src.picarx_client.client import AutopilotError, PicarxClient
 
@@ -57,24 +58,13 @@ TAKEOVER_RELEASE_S = 8.0
 REFUSED_REMIND_S = 2.0
 
 
-def _beep(pattern) -> None:
-    """(周波数 Hz, 長さ ms) の並びを鳴らす。Windows 以外は端末のベル"""
-    try:
-        import winsound
-
-        for freq, ms in pattern:
-            winsound.Beep(freq, ms)
-    except (ImportError, RuntimeError):
-        print("\a", end="", flush=True)
-
-
 class Notifier:
     """人に介入を頼む知らせ。音は別のスレッドで鳴らし、見守りの周期を止めない"""
 
     HELP_SOUND = ((880, 200), (660, 200), (880, 200))
     CAUTION_SOUND = ((990, 120),)
 
-    def __init__(self, gamepad=None, out=print, beep=_beep):
+    def __init__(self, gamepad=None, out=print, beep=beep):
         self.gamepad = gamepad
         self.out = out
         self.beep = beep

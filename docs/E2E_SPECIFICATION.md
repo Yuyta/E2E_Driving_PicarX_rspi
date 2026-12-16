@@ -189,7 +189,7 @@ PC上でカメラ映像をリアルタイム確認しながら手動操縦し、
 ### 4.3 モデルアーキテクチャ & 学習 (`training/model.py`, `train.py`)
 
 #### 4.3.1 モデル仕様 (`SmallDrivingCNN`)
-CPU推論を想定した4層の軽量CNN（推論時間の実測値は未記録）。
+CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1ms）。
 
 - **入力**: `[Batch, 3, 120, 160]` (RGB画像、ONNX の入力名 `input`) と `[Batch, 3]` (行きたい向き。`any`, `left`, `right` の順の 0 / 1、ONNX の入力名 `intent`、2026-11-12 から)
 - **出力**: `[Batch, 1]` (予測ステアリング角, `-1.0` 〜 `+1.0`、ONNX の出力名 `steering`) と `[Batch, 1]` (前方が塞がっている確率 `0.0` 〜 `1.0`、ONNX の出力名 `blocked`、2026-11-14 から)。`blocked` は `metadata.json` の `blocked_output.trained` が true の時だけ意味を持つ
@@ -404,14 +404,14 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
    - **制限**: `steering` はモデルの出力であり人の修正ではない。`--approve` で学習対象にすると、失敗時の操舵を正解として学習する。承認して学習に使わない。人の修正操作は、自律走行の `--gamepad` での引き継ぎで `data/interventions/` に記録する（2026-11-14）。`event.json` には走行 ID、モデルの版、データの版も入る。
 2. **Dataset Merging**: 複数セッションの統合学習に対応。
 3. **Retraining Pipeline**: 学習、クリーニング、再学習の流れは実装済み。それまでの走行データ、`clean_v1`/`clean_v2`、モデル `v001`〜`v005` は、走り方の決まりを変えたため 2026-11-12 にバックアップも含めて削除した。
-   - **現状のデータ量**: なし（新しい決まりで収集し直す）。
+   - 今の走行データは、新しい決まりで 2026-11-13 に集めた8セッション。今の数は Control Center の「データ」で確かめる。
 
 ---
 
 ### Phase 3: 安全機能と空間マッピング
 実行場所は [§4.5](#45-自律操縦--セーフティレイヤー-autonomous_driverpy) を参照。停止に関わる機能は Pi の反射ループ（`rust/src/safety/`）へ移した。
 
-1. **Phase 3.1: 段差検知（Pi へ移管）**: 底面グレースケールのいずれかが校正値未満なら段差と判定して止める。閾値は記録データからの推定で、実機の段差試験は未実施。
+1. **Phase 3.1: 段差検知（Pi へ移管）**: 底面グレースケールのいずれかが校正値未満なら段差と判定して止める。閾値は走行の開始時に今いる床で校正する。実機の段差試験は合格（§9.1）。黒いマットは段差と区別できない。
 2. **Phase 3.2: 速度リミッター (`safety/speed_limiter.py`)**: 舵角と前方距離から速度を下げる。
 3. **Phase 3.3: ウォッチドッグ (`safety/watchdog.py`)**: 通信失敗の記録に用いる。停止は Pi の TTL が行う。
 4. **Phase 3.4: 直前軌跡と安全後退 (`safety/trajectory_tracker.py`)**: 直近の舵角を逆順に再生して後退し、その後に旋回する。記録のない範囲へは後退しない。
@@ -420,6 +420,13 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
 6. **Phase 3.6: スタック検知 (`safety/stuck_detector.py`)**: 画像の変化が小さい状態が続くと、後退、ウィグル、迂回前進を実行する。既定では指令と実際の動きの食い違いの検出（§4.7）に置き換え、`--disable_motion_check` の時だけ使う。
    - **制限**: 検知までの時間は周期に比例する（10fps で約2秒の計算。実機未確認）。
 7. **場所グラフ (`places/graph.py`)**: 家の中の場所（名前、別名、立ち入らない印、階）と、つながりを持つ。つながりは向きごとに、出る時に走行モデルへ渡す意図と、通れた回数・失敗の回数を持つ。道筋は通る場所が一番少ないものを選び、立ち入らない場所は通らない。保存先は `data/places/graph.json`（Git に入らない）。会話（APPLICATION_SPECIFICATION の 3.9）か `python -m src.e2e.places.graph` で足す。つながりを足せるのはコマンドだけ。
+8. **場所の認識の試作 (`places/images.py`, `places/carry_gui.py`, `places/recognize.py`)**: 見回した画像が、教えた場所のどこかを当てる。まだ会話や走行では使わない。
+   - **画像**: 1回の収集を「訪問」として `data/places/images/<日時>/` に残す（Git に入らず、PC の外へ送らない）。`look` は床に置いて左・正面・右の3枚を1問とし、`carry` は手で運びながら1秒に1枚のぶれの少ない画像を残し、5秒分を1問とする。手で集める時は画面（`places/carry_gui.py`）を使う。1か所で15秒かけて1周し、始まり・半分・終わりを車の声と PC の音で知らせる。回った角度を画像の動きから推定し、270°未満、540°超、画像の途切れは保存せずにやり直す（2回やり直しても角度が合わなければ印を付けて残す）。模様の少ない部屋は、外すと正答率が高く出るので残す。角度の推定は合成した映像で確かめ、実機ではまだ確かめていない。場所は ID で残す。場所を消しても画像は残る（`list` に「消した場所」と出る。要らなければフォルダを消す）
+   - **人の写り込み (`places/people.py`)**: 同じ人の足や服が別の部屋にも写ると、場所を間違える手がかりになるので、人の範囲の特徴点と色を使わない。PC のローカル VLM（`qwen3.5:4b`）に、写っているかと位置を1枚ずつ聞き、結果を `visit.json` の `people` に残す（1枚5〜20秒、1枚につき1回。画像は PC の外へ送らず、元の画像も変えない）。足や脚が見つかったら、その上端までも人とみなす。画像の半分を超えて隠れていれば、その画像は使わない。`recognize` が先に自動で調べ、Ollama を使えない時は調べていない枚数を知らせて続ける。`people --sheet` で、見つけた範囲に枠を描いた一覧を訪問のフォルダに作り、目で確かめられる
+   - **立つ位置の違い (`places/embed.py`)**: 2026-12-16 に1部屋4か所の60枚で調べると、人を除いた後は、`match` で別の位置の画像と合ったものは0枚だった（人を除く前の6枚のうち5枚は、両方に人が写っていた）。家具ごとに分けた位置合わせと、斜めの見え方を作る照合（ASIFT）も、偶然と区別できなかった。そこで「何が写っているか」を表す DINOv2-small を候補に足した。**位置の違いに強いことは、まだ確かめられていない**: 60枚では回った角度の推定に抜けが多く、走行の記録（160×120、1〜4秒前進した前後の組）では `match` と差がなかった。2部屋以上の画像で、6つの方法を同じ測り方で比べて決める。次からは写した向きの推定も `visit.json` の `turned` に残す。モデル（`data/models/dinov2-small/model.onnx`、88.5MB、Git に入らない）は PC の CPU だけで動き、1枚約0.1秒。なければ、この3つを飛ばして入手先を表示する
+   - **方法**: `color`（色の分布。比べるための基準）、`vlad`（SIFT の特徴点を1本のベクトルにまとめる）、`match`（vlad で絞り、特徴点の位置関係まで合う数で比べる）、`dino`（DINOv2-small の区画ごとの特徴の平均）、`dino_vlad`（同じ特徴を vlad のようにまとめる）、`mix`（`dino_vlad`、`vlad`、`color` の平均）。`dino` を使う3つは手本の平均を引き、床や壁のようにどの部屋にも写るものの影響を減らす。1位と2位の差がしきい値より小さければ「分からない」と答える
+   - **測り方**: 訪問を丸ごと外し、残りだけを手本にして当てる（同じ時に写した画像が手本に入ると高く出る）。正答率は部屋ごとに求めて平均する。「分からない」は正答に数えず、間違いとは分ける。正解の部屋を手本から外した時に別の部屋だと答える割合も測る。しきい値は、採点する訪問を除いた結果から、間違いが 5% 以下になるように決める
+   - **制限**: 実際の部屋の正答率はまだ測っていない。走行の記録画像（160×120）では、SIFT の既定の設定だと特徴点がほとんど出なかったので、コントラストを補正し、検出のしきい値を下げた（4フレーム後の画像と合う割合が 35% → 67%、別の日の画像とは合わない）。白い壁だけが写る向きでは当てられない
 
 ---
 
@@ -472,7 +479,7 @@ PiCarX/
 │   │   │                          # annotations.py, frame_table.py, session_report.py
 │   │   ├── evaluation/            # evaluate.py, metrics.py, compare_cv.py, interventions.py, gate.py
 │   │   ├── mapping/               # occupancy_grid.py, visualizer.py
-│   │   ├── places/                # graph.py（場所グラフ。保存先は data/places/graph.json）
+│   │   ├── places/                # graph.py（場所グラフ）, images.py, laps.py, carry_gui.py, people.py, embed.py, recognize.py。保存先は data/places/
 │   │   ├── motion/                # estimator.py, checker.py, monitor.py, analyze.py
 │   │   ├── registry/              # compare.py, dataset.py, models.py, lineage.py, stages.py, body.py
 │   │   ├── cycle_profiler.py      # 走行ループの周期の内訳
@@ -520,6 +527,9 @@ PiCarX/
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
 | **動きの実機計測** | `uv run python -m src.e2e.m3_check run --scenario still`（走る場面は `--i-understand-the-car-will-move`） |
 | **記録の動きの解析** | `uv run python -m src.e2e.motion.analyze --data_dir data/raw/<session_id>` |
+| **場所の画像を集める** | `uv run python -m src.e2e.places.carry_gui`（手で持って合図に合わせて1周ずつ。ランチャーの「場所の画像集め」と同じ）。画面なしでは `uv run python -m src.e2e.places.images look キッチン`（床に置いて見回す）、`carry キッチン`（手で持って30秒運ぶ）、`list`（一覧）。教えない場所は名前の代わりに `--unknown`。車輪は動かさない |
+| **場所の画像の人の写り込みを調べる** | `uv run python -m src.e2e.places.people --sheet`（`recognize` が自動で調べるので、目で確かめる一覧が欲しい時だけ） |
+| **場所の認識の正答率** | `uv run python -m src.e2e.places.recognize`（1つの方法だけなら `--method match`、数字を残すなら `--json <ファイル>`） |
 | **介入イベント一覧確認** | `uv run python -m src.e2e.dataset.disengagement_manager --list` |
 | **Rustクロスコンパイル** | `cd rust/build; make build MODEL=5` (ローカルPC Docker上。基準機種は Pi 5) |
 | **Rustラズパイ送信** | `cd rust/build; make deploy RPI_HOST=pi@<IP> RPI_DIR=/home/pi/` |

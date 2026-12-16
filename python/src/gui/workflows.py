@@ -175,6 +175,14 @@ WORKFLOWS = (
         (("150秒（車体が動く）", "--seconds 150 --i-understand-the-car-will-move"),),
         id="auto_collector",
     ),
+    Workflow(
+        "場所の画像集め",
+        "車を手で持ち、合図に合わせて部屋を写す（場所の認識用）",
+        "src.e2e.places.carry_gui",
+        "collect",
+        kind="window",
+        id="place_carry",
+    ),
     # ---------------------------------------------------------------- 2 データ整備
     Workflow(
         "データ確認・ラベル",

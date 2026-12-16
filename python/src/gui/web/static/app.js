@@ -1604,7 +1604,7 @@ async function viewJob(root, [id]) {
 /* ------------------------------------------------------------------ views: manual */
 
 // 画面（ウィンドウ）のツールは、マニュアルの画面の説明へつなぐ
-const MANUAL_GUI = { app: "gui-app", collector: "gui-collector", data_viewer: "gui-viewer" };
+const MANUAL_GUI = { app: "gui-app", collector: "gui-collector", data_viewer: "gui-viewer", place_carry: "gui-places" };
 const manualHref = (id) => `#/manual?s=${MANUAL_GUI[id] || `tool-${id}`}`;
 
 async function viewManual(root, _p, query) {
