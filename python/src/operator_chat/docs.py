@@ -30,6 +30,13 @@ DOCUMENTS: Tuple[Tuple[str, Path], ...] = (
 )
 # 仕様書の中の、今の仕様ではない節（見出しに含まれる語）。下の見出しもまとめて読まない
 NOT_SPECIFICATION = ("開発ロードマップについて", "計画中の機能", "の購入と取り付け")
+# ロボットに話しかける時の例文。小さな LLM は、例の質問をそのまま答えに書き写す（2026-12-16）ので、
+# 会話の仕方を聞かれた時だけ見せる。「…？」「…教えて」と、表の左の列の質問
+EXAMPLES = re.compile(r"(?:「[^「」]*(?:[?？]|教えて)」[、や]?)+|(?m:(?<=^\| )[^|\n]*[?？](?= \|))")
+EXAMPLE_MARK = "（質問の例）"
+ABOUT_TALKING = re.compile(
+    r"会話|話しかけ|話す|声|聞き方|言い方|(?:何|なん)(?:と|て|って)(?:言|聞)"
+)
 MAX_PASSAGE = 700
 TITLE_WEIGHT = 4
 # BM25 の決まった値
@@ -56,7 +63,7 @@ SYNONYMS = (
     ("採用|不採用|却下", "採否 有効 却下"),
     ("集め|録画|録る", "走行データ収集 セッション"),
     ("手助け|助けた|手を出", "人の介入"),
-    ("受か|合格|落ちる", "門番の試験 合格率 基準"),
+    ("受か|合格|落ちる", "ゲート試験 合格率 基準"),
     ("切れ|途切れ|つながらな", "期限 TTL 途絶 停止"),
     ("声|話した言葉|聞き取", "音声 文字起こし Whisper"),
     ("自分で走|自動で走|自動運転", "自律走行 autopilot"),
@@ -223,7 +230,8 @@ class ProjectDocs:
     def __init__(self, documents: Sequence[Tuple[str, Path]] = DOCUMENTS):
         self._documents = documents
         self._stamp: Optional[tuple] = None
-        self._ranker = Ranker([])
+        self._ranker = Ranker([])  # 例文を伏せた文書
+        self._with_examples = Ranker([])
         self._lock = threading.Lock()
 
     def _current_stamp(self) -> tuple:
@@ -236,7 +244,7 @@ class ProjectDocs:
                 stamps.append(None)
         return tuple(stamps)
 
-    def _load(self) -> Ranker:
+    def _load(self) -> None:
         with self._lock:
             stamp = self._current_stamp()
             if stamp != self._stamp:
@@ -248,8 +256,13 @@ class ProjectDocs:
                         continue
                     parse = parse_manual if path.suffix == ".html" else parse_markdown
                     passages += parse(name, text)
-                self._ranker, self._stamp = Ranker(passages), stamp
-            return self._ranker
+                self._with_examples = Ranker(passages)
+                self._ranker = Ranker(
+                    [p._replace(text=EXAMPLES.sub(EXAMPLE_MARK, p.text)) for p in passages]
+                )
+                self._stamp = stamp
 
     def search(self, query: str, limit: int) -> List[Passage]:
-        return self._load().search(query, limit)
+        self._load()
+        ranker = self._with_examples if ABOUT_TALKING.search(query) else self._ranker
+        return ranker.search(query, limit)

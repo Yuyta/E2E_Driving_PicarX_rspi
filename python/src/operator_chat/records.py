@@ -76,7 +76,7 @@ def _model(model: Dict[str, Any]) -> List[str]:
     ]
     if model["validation_deg"] is not None:
         lines.append(f"検証データでの舵角の誤差: 平均 {model['validation_deg']}°")
-    lines.append(f"門番の試験: {gate_text(model['gate'])}")
+    lines.append(f"ゲート試験: {gate_text(model['gate'])}")
     weak = _weak(model["gate"])
     if weak:
         lines.append(weak)
@@ -155,7 +155,7 @@ def _body(body: Dict[str, Any]) -> str:
 
 def _deployment(entry: Dict[str, Any]) -> str:
     action = ACTION_TEXT.get(entry["action"], entry["action"])
-    skipped = "、門番の試験を飛ばした" if entry["gate_skipped"] else ""
+    skipped = "、ゲート試験を飛ばした" if entry["gate_skipped"] else ""
     result = "成功" if entry["ok"] else "失敗"
     return f"{when_text(entry['at'])}: {entry['version'] or ''} {action}（{result}{skipped}）"
 

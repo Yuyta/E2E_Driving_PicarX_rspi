@@ -261,8 +261,8 @@ WORKFLOWS = (
         id="evaluate",
     ),
     Workflow(
-        "門番の試験",
-        "門番のタグの場面でモデルを採点。不合格なら Pi へ送らない",
+        "ゲート試験",
+        "ゲート試験のタグの場面でモデルを採点。不合格なら Pi へ送らない",
         "src.e2e.evaluation.gate",
         "evaluate",
         arguments="--model_dir models/v006",

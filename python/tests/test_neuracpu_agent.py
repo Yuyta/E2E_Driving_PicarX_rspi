@@ -794,7 +794,7 @@ def test_warm_up_uses_the_same_prompts_as_the_agent(monkeypatch):
 
 async def test_question_for_the_other_window_is_guided_without_search_or_llm():
     agent = make_agent(direct=True)
-    reply = await say(agent, "門番の試験の合格の条件は？")
+    reply = await say(agent, "ゲート試験の合格の条件は？")
     assert reply.content == GUIDE
     assert agent.last_action == "guide"
     assert agent._search.calls == []

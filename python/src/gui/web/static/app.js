@@ -881,11 +881,11 @@ function modelEval(m, c) {
     m.evaluation ? card("オフライン評価", "", h("dl", { class: "kv" }, Object.entries(m.evaluation).flatMap(([k, val]) => [h("dt", { class: "mono" }, k), h("dd", {}, typeof val === "number" ? fmt(val, 4) : JSON.stringify(val))]))) : null);
 }
 
-// 門番の試験（gate.json）。合格しないモデルは deploy.pi が Pi へ送らない
+// ゲート試験（gate.json）。合格しないモデルは deploy.pi が Pi へ送らない
 function gateCard(m) {
   const g = m.gate;
-  const sub = "門番のタグの場面を1フレームずつ採点";
-  if (!g) return card("門番の試験", sub, h("div", { class: "empty" }, "未実施。Pi へ送る時に試します"));
+  const sub = "ゲート試験のタグの場面を1フレームずつ採点";
+  if (!g) return card("ゲート試験", sub, h("div", { class: "empty" }, "未実施。Pi へ送る時に試します"));
   const kinds = [["left", "左へ避ける"], ["right", "右へ避ける"], ["straight", "まっすぐ"]];
   const rows = kinds.filter(([k]) => g.by_kind[k]?.cases).map(([k, label]) => {
     const kind = g.by_kind[k];
@@ -895,7 +895,7 @@ function gateCard(m) {
         [null, g.baseline_version || "比べる元", base?.rate == null ? "—" : `${fmt(base.rate * 100, 0)}%`]] };
   });
   const verdict = !g.current ? "試した後にモデルが変わった" : g.passed ? "合格" : "不合格";
-  return card("門番の試験", sub, h("div", { class: "stack" },
+  return card("ゲート試験", sub, h("div", { class: "stack" },
     h("div", { class: "row" }, h("b", {}, verdict), h("span", { class: "muted small" }, `${fmtInt(g.cases)} フレーム・${fmtDate(g.tested_at, true)}`
       + (g.regressed_frames ? `・前は合格して今回不合格 ${fmtInt(g.regressed_frames)}` : ""))),
     rows.length ? hbars(rows, { max: 1, title: "種類ごとの合格率" }) : null,
@@ -1722,7 +1722,7 @@ const chat = {
   waiting: new Map(),
   ready: false,
 };
-const CHAT_EXAMPLES = ["Pi で使っているモデルはどれ？", "確認した方がいいことはある？", "モデルを Pi へ送るには？", "門番の試験の合格の条件は？"];
+const CHAT_EXAMPLES = ["Pi で使っているモデルはどれ？", "確認した方がいいことはある？", "モデルを Pi へ送るには？", "ゲート試験の合格の条件は？"];
 // 選んだ AI の説明。画面には出さず、マウスを重ねた時だけ出す
 const CHAT_MODEL_HELP = {
   gemini: "質問とこれまでのやり取り、答えに使う記録の数値、説明書・仕様書の抜粋を Gemini へ送ります",

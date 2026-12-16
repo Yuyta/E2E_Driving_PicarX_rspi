@@ -18,7 +18,7 @@ from src.facts.overview import Overview
 MODEL, WEAK, STRONG, IMPROVED, SUMMARY = "model", "weak", "strong", "improved", "summary"
 MAX_TEXT = 40
 
-# 合格率の差がこれより小さければ「変わっていない」とする（門番の試験の max_drop と同じ）
+# 合格率の差がこれより小さければ「変わっていない」とする（ゲート試験の max_drop と同じ）
 SAME_RATE = 0.05
 SIDE_TEXT = {"left": "左へよける", "right": "右へよける", "straight": "まっすぐ進む"}
 SHORT_SIDE = {"left": "左", "right": "右", "straight": "まっすぐ"}

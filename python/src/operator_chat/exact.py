@@ -8,7 +8,14 @@
 import re
 from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional
 
-from src.operator_chat.records import LEVEL_TEXT, SIDE_TEXT, gate_text, rate_text, when_text
+from src.operator_chat.records import (
+    LEVEL_TEXT,
+    SIDE_TEXT,
+    STAGE_TEXT,
+    gate_text,
+    rate_text,
+    when_text,
+)
 
 
 class ExactAnswer(NamedTuple):
@@ -18,12 +25,20 @@ class ExactAnswer(NamedTuple):
     href: str  # 根拠の画面
 
 
+# 値を絞る語に見えるが、値だけで答えられる言い方
+_PLAIN = re.compile(
+    r"した(?:方|ほう)がいい|どんな(?:感じ|状況|状態|具合)|"
+    # ゲート試験に落ちた理由は、記録に書いてある
+    r"(?<=落ちた)(?:理由|原因)|(?<=不合格の)(?:理由|原因)|(?<=落ちたのは)(?:なぜ|なんで|どうして)|"
+    r"(?:なぜ|なんで|どうして)(?=.{0,16}試験に(?:落ちた|不合格))"
+)
 # 値だけでは答えにならない話
 _NEEDS_THOUGHT = re.compile(
     r"なぜ|なんで|どうして|理由|原因|どうやって|どうすれば|どうする|どんな|するには|すには|やすには|"
     r"らすには|るには|方法|手順|やり方|使い方|見方|とは|って何|意味|条件|基準|しきい値|設定|仕組み|"
     r"画面|どこ|ファイル|フォルダ|コマンド|ボタン|ツール|べき|ていい|方がいい[?？]|でいい|比べ|比較|"
-    r"違い|より|先週|先月|昨日|今日|今週|今月|月|センチ|時の|前の|次の|一番長|一番多|一番少|予定"
+    r"違い|より|先週|先月|昨日|今日|今週|今月|月|センチ|時の|前の|次の|一番長|一番多|一番少|予定|"
+    r"会話|言えば|[うくぐすつぬぶむる]には"
 )
 _COUNT = (
     r"いくつ|何(?:件|個|回|本|枚|セッション|フレーム)|数(?:は|を|って)|回数|どれくらい|どのくらい"
@@ -114,10 +129,10 @@ def _gate(model: Dict[str, Any], text: str) -> Optional[str]:
         need = (gate["min_rate"] or {}).get(sides[0])
         standard = f"、基準は {rate_text(need)} 以上" if need is not None else ""
         return (
-            f"{version} の門番の試験で、「{SIDE_TEXT[sides[0]]}」の合格率は"
+            f"{version} のゲート試験で、「{SIDE_TEXT[sides[0]]}」の合格率は"
             f" {rate_text(kind['rate'])} です（{kind['passed']}/{kind['cases']}{standard}）。"
         )
-    return f"{version} の門番の試験: {gate_text(gate)}"
+    return f"{version} のゲート試験: {gate_text(gate)}"
 
 
 def _error(model: Dict[str, Any], text: str) -> Optional[str]:
@@ -163,7 +178,7 @@ def _weak(model: Dict[str, Any], text: str) -> Optional[str]:
     each = "、".join(f"{SIDE_TEXT.get(s, s)} {rate_text(r)}" for s, r in rates.items())
     return (
         f"{model['version']} がいちばん{word}なのは「{SIDE_TEXT.get(side, side)}」動きです"
-        f"（門番の試験の合格率: {each}）。"
+        f"（ゲート試験の合格率: {each}）。"
     )
 
 
@@ -172,6 +187,45 @@ def _trained(model: Dict[str, Any], text: str) -> str:
         f"{model['version']} は {model['sessions']} セッション、"
         f"{model['total_samples']} サンプルで学習しました。"
     )
+
+
+def _learning(model: Dict[str, Any], text: str) -> str:
+    """学習状況のまとめ。学習、試験、走行の順に、記録にある値だけを並べる"""
+    gate, field = model["gate"], model["field"]
+    lines = [f"採否: {STAGE_TEXT.get(model['stage'], model['stage'])}"]
+    if model["validation_deg"] is not None:
+        lines.append(f"検証データでの舵角の誤差: 平均 {model['validation_deg']}°")
+    if gate and gate["current"]:
+        rates = []
+        for side, kind in gate["by_kind"].items():
+            need = (gate["min_rate"] or {}).get(side)
+            short = kind["rate"] is not None and need is not None and kind["rate"] < need
+            rates.append(
+                f"{SIDE_TEXT.get(side, side)} {rate_text(kind['rate'])}"
+                + (f"（基準 {rate_text(need)} に届かない）" if short else "")
+            )
+        verdict = "合格" if gate["passed"] else "不合格"
+        lines.append(f"ゲート試験: {verdict}。合格率は {'、'.join(rates)}")
+    else:
+        lines.append(f"ゲート試験: {gate_text(gate)}")
+    if field["runs"]:
+        lines.append(
+            f"Pi での走行: {field['runs']} 回、自律 {field['autonomous_min']} 分、"
+            f"人の介入 {field['human']} 回"
+        )
+    else:
+        lines.append("Pi での走行: まだ記録がない")
+    made = when_text(model["created_at"], clock=False)
+    return "\n".join([f"{_trained(model, text)[:-1]}（{made}）。", *(f"- {x}" for x in lines)])
+
+
+def _training_now(view: Dict[str, Any]) -> str:
+    """学習のジョブが動いていれば、そのこと。「学習状況は？」は、今の進み具合のこともある"""
+    for job in view["jobs"]:
+        if job["status"] == "running" and "学習" in job["title"]:
+            since = when_text(job["started_at"])
+            return f"\n- 今、「{job['title']}」のジョブが実行中（{since} から）"
+    return ""
 
 
 # ---------------------------------------------------------------------------- 話題を決める
@@ -200,7 +254,8 @@ _OVERVIEW: List[tuple[str, str, Callable[[Dict[str, Any]], str]]] = [
 _MODEL: List[tuple[str, str, Callable[[Dict[str, Any], str], Optional[str]]]] = [
     (
         "gate",
-        r"(?:左|右|まっすぐ|直進).*合格率|門番.*(?:結果|内訳|合格率|合格した|受かった)",
+        r"(?:左|右|まっすぐ|直進).*合格率|ゲート.*(?:結果|内訳|合格率|合格した|受かった)|"
+        r"試験(?:に落ちた|に?の?不合格)",
         _gate,
     ),
     ("error", rf"誤差.*(?:{_COUNT}|何度|{_ANY})", _error),
@@ -208,6 +263,12 @@ _MODEL: List[tuple[str, str, Callable[[Dict[str, Any], str], Optional[str]]]] = 
     ("safety", rf"安全停止.*(?:{_COUNT})", _safety),
     ("weak", r"(?:苦手|得意).*(?:動き|どっち|どちら|どれ|左右|何|なの)", _weak),
     ("trained", r"v\d{3}.*何(?:セッション|サンプル).*学習", _trained),
+    (
+        "learning",
+        r"学習の?(?:状況|状態|調子|具合|進み|進捗|成果|結果)|学習(?:は|って)どう|"
+        r"モデルの(?:状況|状態|調子|成績)",
+        _learning,
+    ),
 ]
 # 広い話題より、細かい話題を先に見る（「学習に使っていないセッションは何個？」は unused）
 _NARROWER = {
@@ -231,8 +292,8 @@ def exact_answer(
     `talking_about` は直前までの話に出たモデルの版。「誤差は？」のように版を言わない質問で使う
     """
     text = re.sub(r"\s", "", text)
-    # 「門番の試験で、右へ避ける…」の「より」「月」などの語は、値を絞る話なので任せる
-    if len(text) > 45 or _NEEDS_THOUGHT.search(re.sub(r"した(?:方|ほう)がいい", "", text)):
+    # 「ゲート試験で、右へ避ける…」の「より」「月」などの語は、値を絞る話なので任せる
+    if len(text) > 45 or _NEEDS_THOUGHT.search(_PLAIN.sub("", text)):
         return None
     summary = view["summary"]
     named = re.findall(r"v\d{3}", text)
@@ -243,7 +304,7 @@ def exact_answer(
     topics = {t for t, _ in found} | {t for t, _ in model_topics}
     topics -= {wide for topic in topics for wide in _NARROWER.get(topic, ())}
     if model_topics:
-        topics -= {"latest", "deployed"}  # 「最新モデルの門番の結果」は、どのモデルかを言っただけ
+        topics -= {"latest", "deployed"}  # 「最新モデルの…」は、どのモデルかを言っただけ
     if len(topics) != 1:
         return None
     topic = topics.pop()
@@ -262,5 +323,7 @@ def exact_answer(
     for name, make in model_topics:
         if name == topic and model:
             value = make(model, text)
+            if topic == "learning":
+                value += _training_now(view)
             return _about(model, topic, value) if value else None
     return None

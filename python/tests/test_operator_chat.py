@@ -393,6 +393,67 @@ def test_questions_that_need_thought_are_left_to_the_model(text):
     assert exact_answer(text, shared_view(catalog())) is None
 
 
+def test_the_learning_status_comes_from_the_records():
+    """NeuraCPU は、資料の例文「今どのモデルで走ってるの？」をそのまま返した（2026-12-16）"""
+    operator, models, _ = make()
+    history = talk(("Pi で使っているモデルはどれ？", "Pi で使用中のモデルは v006 です。"))
+    reply = operator.ask("このモデルの学習状況は？", history, model=LOCAL)
+    assert reply["kind"] == "record" and reply["sources"][0]["href"] == "#/models/v006"
+    for value in ("2 セッション", "100 サンプル", "4.65°", "右へ避ける 40%", "介入 3 回"):
+        assert value in reply["answer"]
+    assert not models[LOCAL].calls
+
+    view = shared_view(catalog(), [{**JOBS[0], "status": "running"}])
+    assert "実行中" in exact_answer("学習状況は？", view).text
+    assert "実行中" not in reply["answer"]
+    # 使い方や改善の相談は、値だけでは答えにならない
+    for text in (
+        "学習状況はどの画面で見る？",
+        "学習の成果を上げるには？",
+        "v005 の学習状況は？",
+        "会話で学習状況を聞くには？",
+        "学習状況を聞くには何て言えばいい？",
+    ):
+        assert exact_answer(text, view) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["v006 がゲート試験に落ちた理由は？", "なぜゲート試験に落ちたの？", "試験に落ちたのはなぜ？"],
+)
+def test_why_the_gate_failed_is_in_the_records(text):
+    """NeuraCPU は、右の合格率を左のものとして答えた（2026-12-16）"""
+    found = exact_answer(text, shared_view(catalog()))
+    assert found.topic == "gate" and "理由: 右へ避ける: 合格率が基準より低い" in found.text
+    for other in ("試験に落ちたモデルを Pi に送るには？", "試験に落ちないようにするには？"):
+        assert exact_answer(other, shared_view(catalog())) is None
+
+
+def test_the_learning_status_of_an_untested_model_can_be_written():
+    data = catalog()
+    data["models"][0].update(gate=None, validation=None)
+    data["models"][0]["field"]["runs"] = 0
+    text = exact_answer("学習状況は？", shared_view(data)).text
+    assert "まだ試していない" in text and "まだ記録がない" in text and "None" not in text
+
+
+@pytest.mark.parametrize(
+    "reply", ["今どのモデルで走ってるの？", "「上達した？」[1]", "学習状況を教えて"]
+)
+def test_a_question_is_not_shown_as_an_answer(reply):
+    operator, _, _ = make(local=FakeLLM(reply))
+    shown = operator.ask("データの質はどう見ればいい？", model=LOCAL)
+    assert shown["answer"] == chat_module.NO_ANSWER and not shown["sources"]
+
+
+def test_an_answer_may_end_with_a_question():
+    assert not chat_module.only_asks("v006 です。ほかに知りたいことはありますか？")
+    assert not chat_module.only_asks("記録と資料からは分かりません。")
+    # Gemini の聞き返しは、書き写しでなければ見せる
+    operator, _, _ = make("どのモデルのことですか？")
+    assert operator.ask("データの質はどう見ればいい？")["answer"] == "どのモデルのことですか？"
+
+
 # ------------------------------------------------------------------------ 会話の流れ
 
 
@@ -412,6 +473,9 @@ def test_the_whole_conversation_is_given_to_the_model():
     operator.ask("ほかの案は？", talk(*((f"質問{i}", f"答え{i}") for i in range(15))))
     contents = [m.content for m in models[CLOUD].calls[-1]]
     assert contents[1:3] == ["質問0", "答え0"] and "答え14" in contents
+    assert "やり取りの続き" in contents[0]
+    operator.ask("ほかの案は？")
+    assert "やり取りの続き" not in models[CLOUD].prompt()
 
 
 def test_a_long_conversation_drops_the_oldest_exchanges_first():
@@ -430,10 +494,10 @@ def test_a_long_conversation_drops_the_oldest_exchanges_first():
 
 
 def test_a_follow_up_searches_with_the_words_it_stands_for():
-    history = talk(("門番の試験の合格の条件は？", "…"), ("それはなぜ？", "…"))
+    history = talk(("ゲート試験の合格の条件は？", "…"), ("それはなぜ？", "…"))
     search = chat_module._search_query
     assert search("じゃあ右は？", history, False) == (
-        "門番の試験の合格の条件は？ それはなぜ？ じゃあ右は？"
+        "ゲート試験の合格の条件は？ それはなぜ？ じゃあ右は？"
     )
     alone = "カメラの映像の解像度はいくつになっている？"
     assert search(alone, history, False) == alone
@@ -509,10 +573,18 @@ def test_a_broken_file_does_not_hide_the_other_chats(tmp_path):
 
 def test_documents_are_found_and_link_to_the_manual():
     docs = ProjectDocs()
-    assert any("仕様書" in p.title for p in docs.search("門番の試験の合格の条件は？", 3))
+    assert any("仕様書" in p.title for p in docs.search("ゲート試験の合格の条件は？", 3))
     found = docs.search("データを検証のボタンは何を確かめる？", 8)
     assert any(p.href.startswith("#/manual") for p in found)
     assert docs.search("", 8) == []
+
+
+def test_example_questions_are_shown_only_when_asked_how_to_talk():
+    docs = ProjectDocs()
+    text = "\n".join(p.text for p in docs.search("このモデルの学習状況は？", 8))
+    assert "走ってるの？" not in text and "上達した？" not in text
+    text = "\n".join(p.text for p in docs.search("会話で学習状況を聞くには？", 8))
+    assert "今どのモデルで走ってるの？" in text
 
 
 def test_plans_are_not_read():

@@ -261,7 +261,7 @@ CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1
 - **ステージと配置の記録 (`registry/stages.py`)**:
   - 採否は `models/registry.json` に置き、モデルと一緒に git で残す。`candidate`（候補、既定）、`approved`（有効）、`rejected`（却下）、`archived`（廃止）。変えるたびに前後のステージ、時刻、理由を履歴に足す。
   - `src.e2e.deploy.pi` の `push`（使用中にする）、`push --no_activate`（`install`）、`rollback` の結果を `data/deployments.jsonl` に追記する。接続先のホスト名は残さない。push で積み、rollback で1つ戻して、記録からわかる Pi の使用中の版を出す。記録の外で Pi を操作すると合わないので、Pi の最後の走行の版とも並べて見せる。
-- **門番の試験（回帰テスト） (`evaluation/gate.py`)**（2026-11-23）:
+- **ゲート試験（回帰テスト） (`evaluation/gate.py`)**（2026-11-23）:
   - データビューアのタグで場面を選ぶ。`gate:left`、`gate:right`（ぶつかった、詰まった、避け損ねた場面。避けるべき向き）、`gate:straight`（普通にまっすぐ走れた場面）。英語の別名 `gate:left` / `gate:right` / `gate:straight` も使える。1つのフレームに矛盾するタグがあれば試験を始めない。学習から除外したフレームにも付けられる（試験は学習と別に使う）。
   - Pi へ送る `model.onnx` を、学習と同じ前処理（`metadata.json` の値）で1フレームずつ動かす。モデルへ渡す意図はタグで決める（左右へ避ける場面はその向き、まっすぐは `any`。記録の意図は人がパッドで押していた向きで場面の正解とは限らないので使わない）。走行モデルは向きを意図で受け取り、`any` ではまっすぐ進むので、「渡された向きへはっきり切るか」と「何も渡されない時に勝手に曲がらないか」を確かめる。左右は意図の向きへ 5.25°（`STRAIGHT_LIMIT`）以上切れば、まっすぐは舵角の大きさが 5.25°以下なら合格。
   - 合格の条件（提案値）: 避ける場面とまっすぐの場面がそれぞれ5フレーム以上、合格率が左右 70%・まっすぐ 90% 以上、比べる元より種類ごとに 5 ポイントを超えて下がらない。比べる元は、配置の記録で Pi が使用中の版、なければ有効（`approved`）の最新の版（`--baseline` で指定、`none` で比べない）。前は合格し今回は不合格になったフレームを一覧にする。
@@ -517,10 +517,10 @@ PiCarX/
 | **データクリーニング (外れ値除外)** | `uv run python -m src.e2e.dataset.cleaner --data_dir data/raw --model models/<version>/model.onnx --threshold 0.4 --output_dir data/processed/clean_v2` |
 | **クリーンデータでの再学習** | `uv run python -m src.e2e.training.train --data_dir data/processed/clean_v2 --output_dir models/<version> --epochs 25` |
 | **モデルオフライン評価** | `uv run python -m src.e2e.evaluation.evaluate --data_dir data/raw --model_path models/<version>/best_model.pth` |
-| **門番の試験** | `uv run python -m src.e2e.evaluation.gate --model_dir models/<version>`（比べる元は `--baseline models/<版>`、場面の一覧は `--list`。不合格なら終了コード 1、試験を始められなければ 2） |
+| **ゲート試験** | `uv run python -m src.e2e.evaluation.gate --model_dir models/<version>`（比べる元は `--baseline models/<版>`、場面の一覧は `--list`。不合格なら終了コード 1、試験を始められなければ 2） |
 | **MLOps レジストリ確認** | `uv run python -m src.e2e.registry.compare` |
 | **Control Center（来歴・採否・比較・配置・ジョブ・構成の画面）** | `uv run python -m src.gui.web`（ブラウザで開く。来歴の要約だけなら `uv run python -m src.e2e.registry.lineage --summary`。「構成」は役割ごとの部品、安全との関わり、Pi の安全機能の今の状態、Pi の走行サーバー・使用中のモデル・車体・PC のコードの版を並べる。部品の一覧は `python/src/gui/components.py`） |
-| **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前に門番の試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
+| **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前にゲート試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
 | **Pi の走行サーバーの起動と停止** | `uv run python -m src.e2e.deploy.pi_server start`（床で走らせる時は `start --no_cliff_guard`、止めるのは `stop`、確かめるのは `status`。ssh で入り、Pi の上で後ろで動かす。出力は Pi の `~/picarx/server.log`。パスワードを聞かないので、鍵で入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か `python/.env`）） |
 | **Pi 上の自律走行** | `uv run python -m src.e2e.pi_autopilot --speed 50`（`--intent left` / `right`、パッドで引き継いで修正操作を記録するなら `--gamepad`。Ctrl+C で止める） |
 | **実機自律走行** | `uv run python -m src.e2e.autonomous_driver --model models/<version>/model.onnx --speed 50`（行きたい向きは `--intent left` / `right`、既定は `any`。パッドで引き継いで修正操作を記録するなら `--gamepad`、地図を続きから使うなら `--map_file data/maps/home.npz`） |

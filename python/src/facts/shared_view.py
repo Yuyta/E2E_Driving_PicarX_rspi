@@ -99,7 +99,7 @@ def _cv(entry: Dict[str, Any]) -> Dict[str, Any]:
 def _deployment(entry: Dict[str, Any]) -> Dict[str, Any]:
     return {
         **_pick(entry, ("at", "action", "version", "ok")),
-        # 手で書いた理由は写さず、門番の試験を飛ばしたことだけを伝える
+        # 手で書いた理由は写さず、ゲート試験を飛ばしたことだけを伝える
         "gate_skipped": str(entry.get("detail") or "").startswith("gate skipped"),
     }
 

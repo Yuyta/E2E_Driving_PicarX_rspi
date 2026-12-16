@@ -23,7 +23,7 @@ def test_the_evaluation_expects_the_same_sentence():
     [
         "Control Center で API キーを設定する方法は？",
         "v006 を採用した方がいい？",
-        "門番の試験の合格の条件は？",
+        "ゲート試験の合格の条件は？",
         "学習データは足りてる？",
         "Pi の API にはどんな窓口がある？",
         "最後に失敗したジョブはどれ？",
@@ -79,7 +79,7 @@ def test_gemini_is_not_called_for_the_guide():
     places = Mock()
     places.handle.return_value = None
     learning = LearningTalk(read=lambda: pytest.fail("記録は読まない"))
-    update = answer_on_pc(places, learning, [HumanMessage(content="門番の試験の内訳は？")])
+    update = answer_on_pc(places, learning, [HumanMessage(content="ゲート試験の内訳は？")])
     assert GUIDE in str(update)
 
 

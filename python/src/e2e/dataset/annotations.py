@@ -32,7 +32,7 @@ except ImportError:
 ANNOTATIONS_DIRNAME = "annotations"
 SCHEMA_VERSION = 1
 
-# 門番の試験（`evaluation/gate.py`）の場面を選ぶタグ → 期待する動き。
+# ゲート試験（`evaluation/gate.py`）の場面を選ぶタグ → 期待する動き。
 # データビューアのタグの候補にいつも出す
 GATE_TAGS = {
     "gate:left": "left",

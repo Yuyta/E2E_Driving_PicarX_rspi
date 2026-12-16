@@ -1,6 +1,6 @@
 """Pi の走行モデルの配置と、走行の記録の取り込み（ssh と scp を使う）
 
-- `push`: 門番の試験（`src.e2e.evaluation.gate`）に合格したモデルだけ、バンドルを作って Pi へ送り、
+- `push`: ゲート試験（`src.e2e.evaluation.gate`）に合格したモデルだけ、バンドルを作って Pi へ送り、
   Pi の `picar-x-rust model install --activate` で確かめてから使用中にする。次の自律走行の開始から
   使われる。合格しないモデルは理由を表示して送らない。人が `--skip_gate "<理由>"` で明示すれば送れ、
   その理由を配置の記録に残す
@@ -95,23 +95,23 @@ def _record(action: str, version: Optional[str], ok: bool, detail: str = "") -> 
 
 
 def check_gate(model_dir, skip_reason: Optional[str], data_dirs, baseline) -> Tuple[bool, str]:
-    """送ってよいか、配置の記録に残す説明。門番の試験をして、結果を `gate.json` に残す"""
+    """送ってよいか、配置の記録に残す説明。ゲート試験をして、結果を `gate.json` に残す"""
     if skip_reason is not None:
         reason = skip_reason.strip()
         if not reason:
             return False, "gate skip needs a reason"
-        print(f"門番の試験を飛ばします（理由: {reason}）", file=sys.stderr)
+        print(f"ゲート試験を飛ばします（理由: {reason}）", file=sys.stderr)
         return True, f"gate skipped: {reason}"
     try:
         report = gate.gate_model(model_dir, data_dirs, baseline)
     except gate.GateError as e:
-        print(f"門番の試験ができません: {e}", file=sys.stderr)
+        print(f"ゲート試験ができません: {e}", file=sys.stderr)
         return False, f"gate error: {e}"
     print("\n".join(gate.summary_lines(report)))
     if report["passed"]:
         return True, f"gate passed ({report['suite']['cases']} frames)"
     print(
-        "門番の試験に合格しないので Pi へ送りません。どうしても送る時は "
+        "ゲート試験に合格しないので Pi へ送りません。どうしても送る時は "
         '--skip_gate "<理由>" を付けてください。',
         file=sys.stderr,
     )

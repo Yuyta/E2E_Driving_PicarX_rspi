@@ -6,7 +6,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-# 門番の試験の種類の並び（src/e2e/evaluation/gate.py の EXPECTATIONS と同じ）
+# ゲート試験の種類の並び（src/e2e/evaluation/gate.py の EXPECTATIONS と同じ）
 SIDES = ("left", "right", "straight")
 
 
@@ -14,7 +14,7 @@ class SideResult(NamedTuple):
     side: str  # left、right または straight
     passed: int
     cases: int
-    weak: bool  # 門番の試験の基準より低い
+    weak: bool  # ゲート試験の基準より低い
     before: Optional[float] = None  # 比べた元のモデルの合格率（同じ場面で試した時だけ）
 
     @property
@@ -25,8 +25,8 @@ class SideResult(NamedTuple):
 class Learning(NamedTuple):
     version: str  # 配置の記録で、Pi で使用中のモデル
     deployed_at: Optional[datetime]
-    sides: Tuple[SideResult, ...] = ()  # 門番の試験の結果。試していなければ空
-    compared_with: Optional[str] = None  # 門番の試験で比べた元のモデル
+    sides: Tuple[SideResult, ...] = ()  # ゲート試験の結果。試していなければ空
+    compared_with: Optional[str] = None  # ゲート試験で比べた元のモデル
     runs: int = 0  # 自分で走った記録の回数
     driven_min: float = 0.0  # 自分で走った時間の合計
     human: int = 0  # その間に人が介入した回数
