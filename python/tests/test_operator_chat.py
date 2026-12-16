@@ -21,6 +21,7 @@ from src.operator_chat.docs import (
     parse_markdown,
 )
 from src.operator_chat.exact import exact_answer
+from src.operator_chat.history import ChatHistory, messages
 from src.operator_chat.records import record_passages
 from src.operator_chat.stop import stopped_reply, wants_stop
 
@@ -325,7 +326,7 @@ def test_choosing_the_computer_only_never_calls_the_cloud():
     assert not models[CLOUD].calls
 
     broken, models, _ = make(local=FakeLLM(error=ConnectionError("down")))
-    with pytest.raises(RuntimeError, match="Ollama"):
+    with pytest.raises(RuntimeError, match="NeuraCPU.*Ollama"):
         broken.ask("モデルの選び方は？", model=LOCAL)
     assert not models[CLOUD].calls
 
@@ -368,7 +369,7 @@ def test_values_in_the_records_are_answered_without_the_model():
 
 @pytest.mark.parametrize("text", ["右に曲がって", "ちょっとバックして", "カメラに何が映ってる？"])
 def test_requests_for_the_car_are_handed_over_without_the_model(text):
-    """PC の中の AI は「右に曲がってください」「見てみます」と答えていた"""
+    """NeuraCPU は「右に曲がってください」「見てみます」と答えていた"""
     operator, models, _ = make()
     reply = operator.ask(text)
     assert reply["answer"] == GUIDE
@@ -390,6 +391,117 @@ def test_exact_answers_choose_one_topic(text, topic):
 @pytest.mark.parametrize("text", NOT_EXACT)
 def test_questions_that_need_thought_are_left_to_the_model(text):
     assert exact_answer(text, shared_view(catalog())) is None
+
+
+# ------------------------------------------------------------------------ 会話の流れ
+
+
+def talk(*pairs, **reply):
+    return [
+        message
+        for question, answer in pairs
+        for message in (
+            {"role": "user", "text": question},
+            {"role": "assistant", "text": answer, **reply},
+        )
+    ]
+
+
+def test_the_whole_conversation_is_given_to_the_model():
+    operator, models, _ = make()
+    operator.ask("ほかの案は？", talk(*((f"質問{i}", f"答え{i}") for i in range(15))))
+    contents = [m.content for m in models[CLOUD].calls[-1]]
+    assert contents[1:3] == ["質問0", "答え0"] and "答え14" in contents
+
+
+def test_a_long_conversation_drops_the_oldest_exchanges_first():
+    operator, models, _ = make()
+    history = talk(*((f"質問{i}", f"答え{i}" + "あ" * 300) for i in range(60)))
+    operator.ask("ほかの案は？", history)
+    contents = [m.content for m in models[CLOUD].calls[-1]][1:-1]
+    assert contents[0].startswith("質問") and contents[0] != "質問0"
+    assert contents[-1].startswith("答え59")
+    assert sum(map(len, contents)) <= chat_module.CLOUD_TALK
+
+    operator.ask("ほかの案は？", history, model=LOCAL)
+    short = [m.content for m in models[LOCAL].calls[-1]][1:-1]
+    assert len(short) >= 4 and sum(map(len, short)) <= chat_module.LOCAL_TALK + len(short)
+    assert short[-1].startswith("答え59") and short[-1].endswith("…")
+
+
+def test_a_follow_up_searches_with_the_words_it_stands_for():
+    history = talk(("門番の試験の合格の条件は？", "…"), ("それはなぜ？", "…"))
+    search = chat_module._search_query
+    assert search("じゃあ右は？", history, False) == (
+        "門番の試験の合格の条件は？ それはなぜ？ じゃあ右は？"
+    )
+    alone = "カメラの映像の解像度はいくつになっている？"
+    assert search(alone, history, False) == alone
+
+
+def test_a_value_is_about_the_model_being_discussed():
+    view = shared_view(catalog())
+    old = {**view["models"][0], "version": "v005", "validation_deg": 9.9}
+    view["models"].append(old)
+    assert "v005" in exact_answer("誤差はどれくらい？", view, ["v005"]).text
+    assert "v006" in exact_answer("最新モデルの誤差はどれくらい？", view, ["v005"]).text
+    assert "v006" in exact_answer("誤差はどれくらい？", view).text
+    assert exact_answer("誤差はどれくらい？", view, ["v005", "v006"]) is None
+
+    about = chat_module._talking_about
+    assert about(talk(("v005 は？", "v006 より前の版です"), ("ありがとう", "はい"))) == ["v005"]
+    assert about(talk(("最新は？", "v006 です"))) == ["v006"]
+    assert about([]) == []
+
+
+# ------------------------------------------------------------------------ 履歴
+
+
+def turn(answer="v006 です", **reply):
+    return {"kind": "answer", "answer": answer, "sources": [], **reply}
+
+
+def test_chats_are_kept_apart_and_listed_by_the_latest_question(tmp_path):
+    chats = ChatHistory(tmp_path / "chats")
+    assert chats.list() == []
+    chats.add("chat-aaaa", "2026-12-16T10:00", "最新のモデルは？", turn())
+    chats.add("chat-bbbb", "2026-12-16T11:00", "止めて", turn(local_only=True))
+    chats.add("chat-aaaa", "2026-12-16T12:00", "それはいつ？", turn("昨日です"))
+    assert [(c["id"], c["title"], c["turns"]) for c in ChatHistory(tmp_path / "chats").list()] == [
+        ("chat-aaaa", "最新のモデルは？", 2),
+        ("chat-bbbb", "止めて", 1),
+    ]
+    assert [m["text"] for m in messages(chats.get("chat-aaaa"))][-2:] == [
+        "それはいつ？",
+        "昨日です",
+    ]
+    assert all(m["local_only"] for m in messages(chats.get("chat-bbbb")))
+
+
+def test_a_reply_that_arrives_late_stays_in_the_order_asked(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:05", "止めて", turn())
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn(kind="error"))
+    assert [t["question"] for t in chats.get("chat-aaaa")["turns"]] == ["条件は？", "止めて"]
+    assert [m["text"] for m in messages(chats.get("chat-aaaa"))] == ["止めて", "v006 です"]
+
+
+def test_a_deleted_chat_does_not_come_back_with_a_late_reply(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn())
+    chats.delete("chat-aaaa")
+    chats.add("chat-aaaa", "2026-12-16T10:01", "それは？", turn())
+    assert chats.list() == [] and chats.get("chat-aaaa") is None
+
+
+def test_a_broken_file_does_not_hide_the_other_chats(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn())
+    (tmp_path / "chat-bbbb.json").write_text("{", encoding="utf-8")
+    assert len(chats.list()) == 1
+    for bad in ("../secret", "a", None):
+        with pytest.raises(ValueError):
+            chats.get(bad)
 
 
 # ------------------------------------------------------------------------ 資料

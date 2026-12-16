@@ -24,14 +24,16 @@ from src.facts.shared_view import shared_view
 from src.llm_factory import LLMFactory
 from src.models import RobotStatus
 from src.operator_chat.docs import Passage, ProjectDocs, Ranker
-from src.operator_chat.exact import exact_answer
+from src.operator_chat.exact import exact_answer, versions
 from src.operator_chat.records import record_passages
 from src.operator_chat.stop import stopped_reply, wants_stop
 
 CLOUD, LOCAL = "gemini", "local"
-HISTORY_MESSAGES = 6
-HISTORY_CHARS = 600
-CLOUD_DOCS = 16
+# LLM に渡す、これまでのやり取り（新しい方から）の文字数の合計と、1つの答えの上限。
+# NeuraCPU は読める量が 4096 トークンで、読ませる量が待ち時間になるので短くする
+CLOUD_TALK, CLOUD_REPLY = 12000, 2000
+LOCAL_TALK, LOCAL_REPLY = 700, 160
+CLOUD_DOCS, CLOUD_TALK_DOCS = 16, 5
 # CPU では読ませる量がそのまま待ち時間になるので、関係のあるものだけを渡す
 LOCAL_RECORDS, LOCAL_DOCS, LOCAL_CHARS = 2, 3, 450
 LOCAL_TOKENS = 250
@@ -55,6 +57,8 @@ PROMPT = (
     f"「{NO_PLANS}」とだけ答える\n"
     "- どうすべきか、次に何をするかを聞かれたら、判断の材料になる記録（試験の結果、確認すること）を"
     "挙げて答える。最後に決めるのは利用者\n"
+    "- これまでのやり取りの続きとして答える。「それ」「さっきの」「じゃあ」が何を指すかは、"
+    "前のやり取りから読み取る。前に話したことを聞かれたら、前のやり取りの中身で答える\n"
     "- 聞かれたことに最初の1文で答える。比べる時や項目が多い時だけ、表か箇条書きを使う\n"
     "- 使った根拠の番号を、文の終わりに [1] のように付ける\n"
     "- このチャットは見るだけ。ツールの起動、採否の変更、デプロイを頼まれたら、"
@@ -181,7 +185,7 @@ class OperatorChat:
         text = text.strip()
         if wants_stop(text):
             return stopped_reply(self._stop())
-        # 知らない名前を Gemini とみなすと、「PC の中だけ」のつもりの質問が外へ出る
+        # 知らない名前を Gemini とみなすと、NeuraCPU のつもりの質問が外へ出る
         if model not in (CLOUD, LOCAL):
             raise ValueError(f"使えない AI です: {model}")
         topics = body_question(text)
@@ -194,13 +198,14 @@ class OperatorChat:
                 "sources": [GUIDE_SOURCE],
                 "local_only": model == LOCAL,
             }
-        exact = exact_answer(text, shared_view(self._catalog(), self._jobs()))
+        view = shared_view(self._catalog(), self._jobs())
+        exact = exact_answer(text, view, _talking_about(history))
         if exact is not None:
             return {
                 "kind": "record",
                 "answer": exact.text,
                 "sources": [{"title": exact.title, "href": exact.href}],
-                # 「PC の中だけ」を選んだ時のやり取りは、後で Gemini に替えても送らない
+                # NeuraCPU を選んだ時のやり取りは、後で Gemini に替えても送らない
                 "local_only": model == LOCAL,
             }
         return self._answer(text, history, model)
@@ -215,27 +220,26 @@ class OperatorChat:
             answer = format_state_answer(topics, status)
         return {"kind": "state", "answer": answer, "sources": [], "local_only": True}
 
-    def _evidence(self, query: str, model: str) -> Evidence:
+    def _evidence(self, text: str, query: str, model: str) -> Evidence:
         records = record_passages(shared_view(self._catalog(), self._jobs()))
         if model != LOCAL:
-            return Evidence([*records, *self._docs.search(query, CLOUD_DOCS)])
+            found = self._docs.search(text, CLOUD_DOCS)
+            # 続きの質問とは限らないので、前の話の資料は足すだけにする
+            more = self._docs.search(query, CLOUD_TALK_DOCS) if query != text else []
+            return Evidence([*records, *found, *(p for p in more if p not in found)])
         found = Ranker(records).search(query, LOCAL_RECORDS) or records[:1]
         found += self._docs.search(query, LOCAL_DOCS)
         return Evidence([p._replace(text=p.text[:LOCAL_CHARS]) for p in found])
 
     def _answer(self, text: str, history: Sequence[Dict[str, Any]], model: str) -> Dict[str, Any]:
-        # PC の中の AI には何を渡してもよいが、外へは local_only のやり取りを送らない
+        # NeuraCPU には何を渡してもよいが、外へは local_only のやり取りを送らない
         talk = list(history) if model == LOCAL else _without_local_only(history)
-        talk = talk[-HISTORY_MESSAGES:]
-        # 「それはどこ？」のような続きの質問は、前の質問の言葉も使って探す
-        before = next((m["text"] for m in reversed(talk) if m["role"] == "user"), "")
-        follows = len(text) <= 12 or re.search(r"それ|その|そこ|これ|この中|さっき|もっと", text)
-        query = f"{before} {text}" if before and follows else text
+        query = _search_query(text, talk, always=model != LOCAL)
 
         notes: List[str] = []
         if model == LOCAL:
             try:
-                # 「外へは送らない」を選んだ時のやり取りは、後で Gemini に替えても送らない
+                # NeuraCPU を選んだ時のやり取りは、後で Gemini に替えても送らない
                 return {**self._generate(text, query, talk, LOCAL, notes), "local_only": True}
             except Exception as error:
                 raise RuntimeError(_local_error(error)) from error
@@ -243,20 +247,23 @@ class OperatorChat:
             return self._generate(text, query, talk, CLOUD, notes)
         except Exception as error:
             reason = _cloud_error(error)
-        notes.append(f"{reason}。代わりに PC の中の AI で答えました（精度は下がります）")
+        notes.append(f"{reason}。代わりに NeuraCPU で答えました（精度は下がります）")
         try:
             return self._generate(text, query, talk, LOCAL, notes)
         except Exception as error:
             raise RuntimeError(f"{reason}。{_local_error(error)}") from error
 
     def _generate(self, text, query, talk, model, notes) -> Dict[str, Any]:
-        evidence = self._evidence(query, model)
+        evidence = self._evidence(text, query, model)
+        talk = _recent(
+            talk, *((LOCAL_TALK, LOCAL_REPLY) if model == LOCAL else (CLOUD_TALK, CLOUD_REPLY))
+        )
         today = date.today()
         day = f"{today.year}年{today.month}月{today.day}日"
         messages: List[BaseMessage] = [SystemMessage(content=PROMPT)]
-        for message in talk if model != LOCAL else talk[-2:]:
+        for message in talk:
             kind = HumanMessage if message["role"] == "user" else AIMessage
-            messages.append(kind(content=message["text"][:HISTORY_CHARS]))
+            messages.append(kind(content=message["text"]))
         messages.append(
             HumanMessage(content=f"# 根拠（今日は {day}）\n{evidence.text()}\n\n# 質問\n{text}")
         )
@@ -293,9 +300,60 @@ def _cloud_error(error: Exception) -> str:
 
 def _local_error(error: Exception) -> str:
     return (
-        "PC の中の AI（Ollama）で答えられませんでした。"
+        "NeuraCPU で答えられませんでした。"
         f"Ollama が動いているか確かめてください（{type(error).__name__}）"
     )
+
+
+# 前の話を受けた質問。言葉が足りないので、前の質問の言葉も使って資料を探す
+_FOLLOWS = re.compile(
+    r"それ|その|そっち|そこ|これ|この中|さっき|先ほど|もっと|もう少し|他に|ほかに|詳しく|続き|前の(?:話|質問)|"
+    r"^(?:じゃあ|では|で、|なら|だと|ということは|つまり)"
+)
+
+
+def _search_query(text: str, talk: Sequence[Dict[str, Any]], always: bool) -> str:
+    """質問に、前の質問の言葉を足す。「それは？」「じゃあ右は？」と続く時は、話の始まりまで戻る"""
+    if not (always or len(text) <= 12 or _FOLLOWS.search(text)):
+        return text
+    before: List[str] = []
+    for message in reversed(talk):
+        if message["role"] != "user":
+            continue
+        before.append(message["text"])
+        if len(before) == 3 or not (len(message["text"]) <= 12 or _FOLLOWS.search(message["text"])):
+            break
+    return " ".join([*reversed(before), text])
+
+
+def _talking_about(history: Sequence[Dict[str, Any]]) -> List[str]:
+    """いちばん最近、話に出たモデルの版。質問で名指しした版を、答えに並んだ版より優先する"""
+    for index in range(len(history) - 1, -1, -1):
+        if history[index]["role"] != "user":
+            continue
+        reply = " ".join(m["text"] for m in history[index + 1 : index + 2])
+        found = versions(history[index]["text"]) or versions(reply)
+        if found:
+            return found
+    return []
+
+
+def _recent(talk: Sequence[Dict[str, Any]], total: int, reply: int) -> List[Dict[str, Any]]:
+    """新しい方から、合計の文字数に収まる回まで。途中で切った答えは「…」で終える"""
+    kept: List[Dict[str, Any]] = []
+    for index in range(len(talk) - 1, -1, -1):
+        if talk[index]["role"] != "user":
+            continue
+        turn = [talk[index]]
+        for message in talk[index + 1 : index + 2]:
+            if message["role"] == "assistant":
+                text = message["text"]
+                turn.append({**message, "text": text[:reply] + "…" if len(text) > reply else text})
+        total -= sum(len(m["text"]) for m in turn)
+        if total < 0:
+            break
+        kept = turn + kept
+    return kept
 
 
 def _without_local_only(history: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:

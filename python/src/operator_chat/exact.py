@@ -6,7 +6,7 @@
 """
 
 import re
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional
 
 from src.operator_chat.records import LEVEL_TEXT, SIDE_TEXT, gate_text, rate_text, when_text
 
@@ -218,8 +218,18 @@ _NARROWER = {
 }
 
 
-def exact_answer(text: str, view: Dict[str, Any]) -> Optional[ExactAnswer]:
-    """値だけで答えになる質問なら、その答え。迷う時は None"""
+def versions(text: str) -> List[str]:
+    """文に出てくるモデルの版（重なりは除く）"""
+    return list(dict.fromkeys(re.findall(r"(?<![A-Za-z0-9])v\d{3}(?!\d)", text)))
+
+
+def exact_answer(
+    text: str, view: Dict[str, Any], talking_about: Collection[str] = ()
+) -> Optional[ExactAnswer]:
+    """値だけで答えになる質問なら、その答え。迷う時は None。
+
+    `talking_about` は直前までの話に出たモデルの版。「誤差は？」のように版を言わない質問で使う
+    """
     text = re.sub(r"\s", "", text)
     # 「門番の試験で、右へ避ける…」の「より」「月」などの語は、値を絞る話なので任せる
     if len(text) > 45 or _NEEDS_THOUGHT.search(re.sub(r"した(?:方|ほう)がいい", "", text)):
@@ -242,7 +252,12 @@ def exact_answer(text: str, view: Dict[str, Any]) -> Optional[ExactAnswer]:
             answer = _overview(topic, make(view))
             return answer._replace(href="#/runs") if topic == "runs" else answer
     in_use = summary["deployed"]["version"] if re.search(r"今の|使用中|使って", text) else None
-    version = named[0] if named else in_use or summary["latest"]
+    version = named[0] if named else in_use
+    if version is None and talking_about and not re.search(r"最新|新しい", text):
+        if len(talking_about) > 1:
+            return None  # どの版の話か、会話の流れから LLM に読み取らせる
+        (version,) = talking_about
+    version = version or summary["latest"]
     model = next((m for m in view["models"] if m["version"] == version), None)
     for name, make in model_topics:
         if name == topic and model:

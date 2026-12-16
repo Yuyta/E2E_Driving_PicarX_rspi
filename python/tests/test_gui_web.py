@@ -481,15 +481,37 @@ def test_chat_passes_the_question_and_records_only_the_time(running):
 
     app, port, _ = running
     app._chat = FakeChat()
-    history = [{"role": "user", "text": "前の質問", "extra": "x"}]
-    body = {"text": " 最新は？ ", "model": "gemini", "history": history}
+    body = {"text": " 最新は？ ", "model": "gemini", "chat": "chat-aaaa"}
     status, data = request(port, "POST", "/api/chat", body)
     assert status == 200 and json.loads(data)["answer"] == "v001 です"
-    kept = [{"role": "user", "text": "前の質問", "local_only": False}]
-    assert app._chat.asked == [("最新は？", kept, "gemini")]
+    assert app._chat.asked == [("最新は？", [], "gemini")]
     saved = timings_path().read_text(encoding="utf-8")
     assert json.loads(saved)["surface"] == "operator"
     assert "最新" not in saved
+
+
+def test_chat_continues_from_the_saved_history(running):
+    app, port, _ = running
+    app._chat = FakeChat()
+    for text, chat in (
+        ("最新は？", "chat-aaaa"),
+        ("別の話", "chat-bbbb"),
+        ("それは？", "chat-aaaa"),
+    ):
+        body = {"text": text, "model": "gemini", "chat": chat}
+        assert request(port, "POST", "/api/chat", body)[0] == 200
+    assert [m["text"] for m in app._chat.asked[-1][1]] == ["最新は？", "v001 です"]
+
+    listed = json.loads(request(port, "GET", "/api/chats")[1])
+    assert [(c["id"], c["title"]) for c in listed] == [
+        ("chat-aaaa", "最新は？"),
+        ("chat-bbbb", "別の話"),
+    ]
+    turns = json.loads(request(port, "GET", "/api/chats/chat-aaaa")[1])["turns"]
+    assert [t["question"] for t in turns] == ["最新は？", "それは？"]
+    assert request(port, "POST", "/api/chats/chat-aaaa/delete", {})[0] == 200
+    assert request(port, "GET", "/api/chats/chat-aaaa")[0] == 404
+    assert request(port, "GET", "/api/chats", token=None)[0] == 401
 
 
 def test_chat_stops_the_car_without_loading_the_model(running):
@@ -497,12 +519,15 @@ def test_chat_stops_the_car_without_loading_the_model(running):
     status, data = request(port, "POST", "/api/chat", {"text": "車を止めて", "model": "gemini"})
     assert status == 200 and json.loads(data)["stop"]["ok"]
     assert robot.calls == ["estop"] and app._chat is None
+    assert json.loads(data)["saved"] is False  # 履歴に残せなくても止める
 
 
 def test_chat_says_why_it_could_not_answer(running):
     app, port, _ = running
     app._chat = FakeChat(RuntimeError("Ollama が動いていません"))
-    status, data = request(port, "POST", "/api/chat", {"text": "最新は？", "model": "local"})
+    status, data = request(
+        port, "POST", "/api/chat", {"text": "最新は？", "model": "local", "chat": "chat-aaaa"}
+    )
     reply = json.loads(data)
     assert status == 200 and (reply["kind"], reply["local_only"]) == ("error", True)
     assert "Ollama" in reply["answer"]
@@ -514,7 +539,8 @@ def test_chat_says_why_it_could_not_answer(running):
         {"text": "", "model": "gemini"},
         {"text": "あ" * 501, "model": "gemini"},
         {"text": "最新は？", "model": "other"},
-        {"text": "最新は？", "model": "gemini", "history": [{"role": "system", "text": "x"}]},
+        {"text": "最新は？", "model": "gemini", "chat": "../x"},
+        {"text": "最新は？", "model": "gemini"},
     ],
 )
 def test_chat_rejects_bad_input(running, body):

@@ -31,7 +31,7 @@ from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from src import local_settings
@@ -42,6 +42,7 @@ from src.gui import components
 from src.gui.web.jobs import JobManager
 from src.gui.workflows import PATH_ARGS, PHASES, WORKFLOWS, WORKFLOWS_BY_ID
 from src.metrics import turn_timing
+from src.operator_chat import history as chat_history
 from src.operator_chat.stop import stopped_reply, wants_stop
 
 PYTHON_DIR = Path(__file__).resolve().parents[3]
@@ -61,10 +62,9 @@ MAP_CACHE_SIZE = 16
 # 統合チャットで選べる AI（id は src/operator_chat/chat.py の CLOUD と LOCAL）
 CHAT_MODELS = (
     {"id": "gemini", "label": "Gemini Flash-Lite"},
-    {"id": "local", "label": "PC の中だけ（遅い）"},
+    {"id": "local", "label": "NeuraCPU"},
 )
 CHAT_MAX_TEXT = 500
-CHAT_MAX_HISTORY = 20
 
 
 def _png_data_url(png: bytes) -> str:
@@ -96,28 +96,14 @@ def stop_car() -> str:
     return ", ".join(notes)
 
 
-def _chat_input(body: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]], str]:
+def _chat_input(body: Dict[str, Any]) -> Tuple[str, str]:
     text = str(body.get("text") or "").strip()
     if not text or len(text) > CHAT_MAX_TEXT:
         raise ValueError(f"質問は1〜{CHAT_MAX_TEXT}文字で入力してください")
     model = body.get("model")
     if model not in [choice["id"] for choice in CHAT_MODELS]:
         raise ValueError("AI の選択が正しくありません")
-    history = body.get("history") or []
-    if not isinstance(history, list):
-        raise ValueError("history は一覧で送ってください")
-    messages = []
-    for item in history[-CHAT_MAX_HISTORY:]:
-        if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
-            raise ValueError("history の形が正しくありません")
-        messages.append(
-            {
-                "role": item["role"],
-                "text": str(item.get("text") or ""),
-                "local_only": bool(item.get("local_only")),
-            }
-        )
-    return text, messages, model
+    return text, model
 
 
 class App:
@@ -141,6 +127,7 @@ class App:
         self._overview = Overview(self.base)
         self._chat = None
         self._chat_lock = threading.Lock()
+        self.chats = chat_history.ChatHistory(self.base / "data" / "chats")
         self._map_cache: Dict[Tuple, Tuple[Tuple, Dict[str, Any]]] = {}
         self._map_lock = threading.Lock()
 
@@ -281,14 +268,17 @@ class App:
         return {"models": CHAT_MODELS, "default": "gemini" if has_key else "local"}
 
     def chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        text, history, model = _chat_input(body)
+        """質問に答え、履歴に残す。`chat` は会話の id（画面が決める。新しい id なら新しい会話）"""
+        text, model = _chat_input(body)
+        chat_id, asked_at = body.get("chat"), chat_history.now()
         timing = turn_timing.TurnTiming("text", surface="operator")
         if wants_stop(text):
             reply = stopped_reply(self.emergency_stop())
         else:
             try:
+                history = chat_history.messages(self.chats.get(chat_id))
                 reply = self.operator_chat().ask(text, history, model)
-            except RuntimeError as exc:  # Gemini も PC の中の AI も答えられない
+            except RuntimeError as exc:  # Gemini も NeuraCPU も答えられない
                 reply = {"kind": "error", "answer": str(exc), "sources": [], "local_only": True}
         timing.kind, timing.model = reply["kind"], reply.get("model")
         timing.ok = reply["kind"] != "error"
@@ -297,6 +287,10 @@ class App:
             turn_timing.save(timing)  # 質問の内容は残さない
         except OSError:
             pass
+        try:
+            self.chats.add(chat_id, asked_at, text, reply)
+        except (OSError, ValueError):  # 残せなくても、答え（特に停止の結果）は返す
+            reply = {**reply, "saved": False}
         return reply
 
     def emergency_stop(self) -> Dict[str, Any]:
@@ -569,6 +563,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.settings())
             if parts == ["chat"]:
                 return self._json(200, app.chat_models())
+            if parts == ["chats"]:
+                return self._json(200, app.chats.list())
+            if len(parts) == 2 and parts[0] == "chats":
+                found = app.chats.get(parts[1])
+                if found is None:
+                    raise KeyError("チャット")
+                return self._json(200, found)
             if len(parts) == 3 and parts[0] == "runs" and parts[2] == "map":
                 drift = float((query.get("drift") or ["0"])[0])
                 corrections = (query.get("corrections") or ["1"])[0] != "0"
@@ -596,6 +597,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.start_job(body))
             if parts == ["chat"]:
                 return self._json(200, app.chat(body))
+            if len(parts) == 3 and parts[0] == "chats" and parts[2] == "delete":
+                app.chats.delete(parts[1])
+                return self._json(200, {"ok": True})
             if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "stop":
                 if app.jobs.get(parts[1]) is None:
                     raise KeyError(parts[1])

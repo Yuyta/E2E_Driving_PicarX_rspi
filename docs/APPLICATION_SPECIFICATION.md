@@ -615,7 +615,7 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 
 ##### 統合チャット（Control Center のチャット）
 
-開発と運用を手伝う係として、PiCar-X とモデルを三人称で答える。ロボットとの会話（§3）とは別の窓口で、分担と理由は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)。コードは `src/operator_chat/`、API は `GET /api/chat`（選べる AI）と `POST /api/chat`（質問）。
+開発と運用を手伝う係として、PiCar-X とモデルを三人称で答える。ロボットとの会話（§3）とは別の窓口で、分担と理由は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)。コードは `src/operator_chat/`、API は `GET /api/chat`（選べる AI）、`POST /api/chat`（質問）、`GET /api/chats`（履歴の一覧）、`GET /api/chats/<id>`、`POST /api/chats/<id>/delete`。
 
 1. **停止**（`stop.py`）: 車を止める頼みなら、LLM を呼ばずに画面上部の緊急停止と同じ処理（`App.emergency_stop`）を行う。「緊急停止を解除するには？」「ジョブを止めて」では止めない。Pi に届かなかった時は、届かなかったと答える
 2. **今の電池、距離、接続**: Pi の `/api/status` の値で、LLM を呼ばずに答える
@@ -627,8 +627,9 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 - 記録は事実の層（`facts/overview.py`）から取り、`facts/shared_view.py` に書いた欄だけを LLM に渡す（ROADMAP の D-10）。新しい欄を足す前に利用者に確認する。文書は操作マニュアル、`picarx_screens.md`、`picarx_profile.md`、本書、`E2E_SPECIFICATION.md` を、プロセスの中の検索（`docs.py`、文字の2つ組の BM25）で調べる。質問の言い方と文書の書き方が違う時のために、言い換えの表（`SYNONYMS`。「段差」→「床センサー」など）の語も弱めに探す。NeuraCPU の検索サーバーは使わない
 - 仕様は、聞いた時点の文書で答える。質問のたびにファイルの更新時刻と大きさを確かめ、変わっていれば読み直す（起動し直さなくてよい）。コードだけを変えて文書を直していない時は古い答えになるので、`tests/test_spec_documents.py` でファイル、引数、Pi の API の食い違いを調べる
 - 開発の予定には答えない。ROADMAP と、仕様書の中の計画の節は読まず、`docs/ROADMAP.md` を見るように伝える
-- AI は Gemini Flash-Lite（既定）と、PC の中の Ollama から選ぶ。Gemini が使えない時（無料枠の上限など）は PC の中の AI に替え、そのことを答えに書く。「PC の中だけ」を選んだ時のやり取り、停止、車体の状態は、後で Gemini に替えても送らない
-- やり取りはブラウザのタブの中（`sessionStorage`）だけに残す。サーバーは時間と種類だけを記録する（§3.8）
+- AI は Gemini Flash-Lite（既定）と NeuraCPU（`NEURACPU_MODEL` のモデルを PC の中の Ollama で動かす）から選ぶ。Gemini が使えない時（無料枠の上限など）は NeuraCPU に替え、そのことを答えに書く。NeuraCPU を選んだ時のやり取り、停止、車体の状態は、後で Gemini に替えても送らない
+- 同じチャットの中では、これまでのやり取りを LLM に渡し、続きの質問に答える。Gemini へは新しい方から合わせて12,000文字、NeuraCPU へは700文字まで（答えは1つ160文字まで。読める量が4096トークンのため）。資料は、質問に前の質問の言葉を足して探す。版を言わない質問（「誤差は？」）は、直前の話に出たモデルの値で答え、版が2つ以上なら LLM に任せる
+- 履歴は会話ごとに `python/data/chats/<id>.json`（`history.py`。Git に入らない）へ残し、「履歴」から開いて続けられる。自動では消さない。記憶 DB とは別で、ほかのチャットの中身は答えに使わない。時間の記録（§3.8）には、質問の内容を残さない
 
 ### 10.3 接続確認
 

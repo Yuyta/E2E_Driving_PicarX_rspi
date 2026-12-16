@@ -68,6 +68,7 @@ const ICONS = {
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M9 10.5h7M9 14h4"/>',
+  reload: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
 };
 document.querySelectorAll("i[data-icon]").forEach((i) => {
@@ -1649,6 +1650,7 @@ async function pollRobot(once) {
   try {
     const r = await api("/robot/status");
     state.robot = r;
+    document.getElementById("estop-reset").hidden = !(r.online && r.status.emergency_stop);
     if (r.online) {
       const st = r.status;
       const bat = st.sensors?.battery?.voltage;
@@ -1681,35 +1683,50 @@ document.getElementById("estop").addEventListener("click", async () => {
 /** 緊急停止の結果。ボタンとチャットの「止めて」で同じものを出す */
 function showEstop(r) {
   toast(`${r.robot}${r.stopped_jobs.length ? `・走行ジョブ ${r.stopped_jobs.length} 件を停止` : ""}`, r.ok ? "" : "error");
-  if (r.ok) {
-    modal({
-      title: "緊急停止中",
-      body: [h("div", {}, "Pi は緊急停止の状態です。解除するまで走行は拒否されます。"), h("div", { class: "muted small" }, "周囲の安全を確かめてから解除してください。")],
-      actions: (close) => [
-        h("button", { type: "button", class: "ghost", onclick: close }, "このまま"),
-        h("button", { type: "button", onclick: async () => { try { const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} }); toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error"); close(); } catch (err) { toast(err.message, "error"); } } }, "解除する"),
-      ],
-    });
-  }
+  if (r.ok) { confirmReset(); pollRobot(true); }
 }
+/** 緊急停止を解除するか聞く。停止のボタンとは別にして、押し間違えて解除しないようにする */
+function confirmReset() {
+  modal({
+    title: "車を緊急停止しています",
+    body: [h("div", {}, "解除するまで、車は走りません。"), h("div", { class: "muted small" }, "解除しても、車は動き出しません。周りの安全を確かめてから解除してください。")],
+    actions: (close) => [
+      h("button", { type: "button", class: "ghost", onclick: close }, "止めたままにする"),
+      h("button", { type: "button", onclick: async () => {
+        try {
+          const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} });
+          toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error");
+          close();
+          pollRobot(true);
+        } catch (err) { toast(err.message, "error"); }
+      } }, "停止を解除"),
+    ],
+  });
+}
+document.getElementById("estop-reset").addEventListener("click", confirmReset);
 
 /* ------------------------------------------------------------------ chat (統合チャット) */
 
 // 使い方と記録に答える。見るだけで、車は動かさない（「止めて」だけは緊急停止と同じ）。
-// 答えは src/operator_chat/。やり取りはこのタブの中だけに残す
+// 答えと履歴は src/operator_chat/。履歴はサーバーが data/chats に残す
 const chat = {
   panel: document.getElementById("chat"),
   toggle: document.getElementById("chat-toggle"),
   log: document.getElementById("chat-log"),
   text: document.getElementById("chat-text"),
   model: document.getElementById("chat-model"),
+  history: document.getElementById("chat-history"),
+  id: "",
   messages: [],
+  // 答えを待っている会話。履歴から開き直しても、待っている質問を出す
+  waiting: new Map(),
   ready: false,
 };
 const CHAT_EXAMPLES = ["Pi で使っているモデルはどれ？", "確認した方がいいことはある？", "モデルを Pi へ送るには？", "門番の試験の合格の条件は？"];
-const CHAT_PRIVACY = {
-  gemini: "質問と、答えに使う記録（モデル・データ・走行の数値など）と説明書・仕様書の抜粋を Gemini へ送ります。画像、ログ、ファイルの場所は送りません。",
-  local: "外へは何も送りません。PC の CPU で答えるので、30秒ほどかかり、間違いも増えます。",
+// 選んだ AI の説明。画面には出さず、マウスを重ねた時だけ出す
+const CHAT_MODEL_HELP = {
+  gemini: "質問とこれまでのやり取り、答えに使う記録の数値、説明書・仕様書の抜粋を Gemini へ送ります",
+  local: "PC の中だけで答えます（外へは送りません）",
 };
 const stored = (store, key, value) => {
   try { if (value === undefined) return store.getItem(key); store.setItem(key, value); } catch { /* 保存できなくても使える */ }
@@ -1762,28 +1779,78 @@ function chatMessage(m) {
       m.sources.map((src) => (src.href ? h("a", { href: src.href, onclick: () => { if (innerWidth <= 900) openChat(false); } }, src.title) : h("span", {}, src.title)))) : null);
 }
 function drawChat() {
+  chat.history.setAttribute("aria-pressed", "false");
   chat.log.replaceChildren(...(chat.messages.length ? chat.messages.map(chatMessage) : [
     h("div", { class: "chat-empty" },
       h("p", {}, "使い方と今の仕様、モデル・データ・走行の記録に答えます。"),
-      h("p", { class: "muted small" }, "見るだけで、ツールの起動や採否の変更はしません。「止めて」と送ると、緊急停止と同じように車を止めます。"),
       CHAT_EXAMPLES.map((q) => h("button", { type: "button", class: "ghost small", onclick: () => askChat(q) }, q)))]));
   chat.log.scrollTop = chat.log.scrollHeight;
-  stored(sessionStorage, "picarx-chat", JSON.stringify(chat.messages.filter((m) => !m.pending)));
+}
+/** 会話を切り替える。id がなければ新しい会話を始める（前の会話は履歴に残る） */
+function showChat(id, messages) {
+  chat.id = id || crypto.randomUUID();
+  chat.messages = messages || [];
+  stored(sessionStorage, "picarx-chat-id", chat.id);
+  drawChat();
+}
+const chatReply = (r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes });
+async function loadChat(id) {
+  if (chat.waiting.has(id)) return showChat(id, chat.waiting.get(id));
+  const { turns } = await api(`/chats/${id}`);
+  if (chat.waiting.has(id)) return; // 読み込む間に質問した
+  showChat(id, turns.flatMap((t) => [{ role: "user", text: t.question }, chatReply(t.reply)]));
+}
+async function drawHistory() {
+  const saved = await api("/chats");
+  // 最初の答えを待っている会話は、まだ保存されていない
+  const fresh = [...chat.waiting].filter(([id]) => !saved.some((c) => c.id === id)).map(([id, m]) => ({ id, title: m[0].text }));
+  const chats = [...fresh.reverse(), ...saved];
+  chat.history.setAttribute("aria-pressed", "true");
+  const open = (id) => loadChat(id).catch((err) => toast(err.message, "error"));
+  const remove = (c) => modal({
+    title: "チャットを削除",
+    body: h("p", {}, `「${c.title}」を履歴から削除します。元には戻せません。`),
+    actions: (close) => [
+      h("button", { type: "button", class: "ghost", onclick: close }, "やめる"),
+      h("button", { type: "button", class: "danger", onclick: async () => {
+        try {
+          await api(`/chats/${c.id}/delete`, { method: "POST", body: {} });
+          chat.waiting.delete(c.id);
+          close();
+          if (c.id === chat.id) showChat();
+          await drawHistory();
+        } catch (err) { toast(err.message, "error"); }
+      } }, "削除"),
+    ],
+  });
+  chat.log.replaceChildren(chats.length ? h("ul", { class: "chat-list" }, chats.map((c) => h("li", {},
+    h("button", { type: "button", class: "ghost", "aria-current": String(c.id === chat.id), onclick: () => open(c.id) },
+      h("span", {}, c.title), h("span", { class: "muted small" }, chat.waiting.has(c.id) ? "回答中" : fmtDate(c.updated_at))),
+    h("button", { type: "button", class: "ghost icon-only", title: "削除", "aria-label": `「${c.title}」を削除`, onclick: () => remove(c) }, "×"))))
+    : h("p", { class: "muted" }, "履歴はまだありません。"));
+  chat.log.scrollTop = 0;
 }
 async function askChat(text) {
   text = text.trim();
   if (!text) return;
   // 前の答えを待っている間も送れる（「止めて」を待たせない）
-  const history = chat.messages.filter((m) => !m.pending && m.kind !== "error").slice(-12).map(({ role, text: t, local_only }) => ({ role, text: t, local_only: !!local_only }));
+  const { id, messages } = chat;
   const waiting = { role: "assistant", pending: true };
-  chat.messages.push({ role: "user", text }, waiting);
+  messages.push({ role: "user", text }, waiting);
+  chat.waiting.set(id, messages);
   drawChat();
-  const done = (message) => { Object.assign(waiting, message, { pending: false }); drawChat(); };
+  const done = (message) => {
+    Object.assign(waiting, message, { pending: false });
+    if (!messages.some((m) => m.pending)) chat.waiting.delete(id);
+    // 待っている間に、ほかの会話や履歴の一覧へ移っていれば、その画面のままにする
+    if (chat.id === id && chat.history.getAttribute("aria-pressed") !== "true") drawChat();
+  };
   try {
-    const r = await api("/chat", { method: "POST", body: { text, history, model: chat.model.value || "gemini" } });
-    done({ text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes, local_only: r.local_only });
+    const r = await api("/chat", { method: "POST", body: { text, chat: id, model: chat.model.value || "gemini" } });
+    done(chatReply(r));
+    if (r.saved === false) toast("このやり取りを履歴に保存できませんでした", "error");
     if (r.stop) showEstop(r.stop);
-  } catch (err) { done({ text: err.message, kind: "error", local_only: true }); }
+  } catch (err) { done({ text: err.message, kind: "error" }); }
 }
 async function openChat(open) {
   chat.panel.hidden = !open;
@@ -1791,7 +1858,6 @@ async function openChat(open) {
   chat.toggle.setAttribute("aria-expanded", String(open));
   stored(sessionStorage, "picarx-chat-open", open ? "1" : "");
   if (!open) return;
-  drawChat();
   if (chat.ready) return;
   try {
     const r = await api("/chat");
@@ -1802,16 +1868,23 @@ async function openChat(open) {
     syncChatModel();
   } catch (err) { toast(err.message, "error"); }
 }
-function syncChatModel() { document.getElementById("chat-privacy").textContent = CHAT_PRIVACY[chat.model.value] || ""; }
+function syncChatModel() { chat.model.title = CHAT_MODEL_HELP[chat.model.value] || ""; }
 chat.toggle.addEventListener("click", async () => { const open = chat.panel.hidden; await openChat(open); if (open) chat.text.focus(); });
 document.getElementById("chat-close").addEventListener("click", () => { openChat(false); chat.toggle.focus(); });
-document.getElementById("chat-clear").addEventListener("click", () => { chat.messages = []; drawChat(); chat.text.focus(); });
+document.getElementById("chat-new").addEventListener("click", () => { showChat(); chat.text.focus(); });
+chat.history.addEventListener("click", () => {
+  if (chat.history.getAttribute("aria-pressed") === "true") drawChat();
+  else drawHistory().catch((err) => toast(err.message, "error"));
+});
 chat.model.addEventListener("change", () => { stored(localStorage, "picarx-chat-model", chat.model.value); syncChatModel(); });
 const sendChat = () => { const t = chat.text.value; chat.text.value = ""; askChat(t); };
 document.getElementById("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
 // 日本語の変換を決める Enter では送らない
 chat.text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } });
-try { chat.messages = JSON.parse(stored(sessionStorage, "picarx-chat") || "[]"); } catch { chat.messages = []; }
+// 画面を開き直しても、同じ会話を続ける
+const lastChat = stored(sessionStorage, "picarx-chat-id");
+showChat(lastChat);
+if (lastChat) loadChat(lastChat).catch(() => { /* まだ何も聞いていない会話 */ });
 if (stored(sessionStorage, "picarx-chat-open")) openChat(true);
 
 /* ------------------------------------------------------------------ views: settings */
@@ -1959,7 +2032,11 @@ async function render() {
   }
 }
 window.addEventListener("hashchange", render);
-document.getElementById("refresh").addEventListener("click", async () => { await loadCatalog(true); render(); toast("最新の状態を読み直しました"); });
+document.getElementById("refresh").addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try { await loadCatalog(true); render(); toast("表示を最新にしました"); } catch (err) { toast(err.message, "error"); } finally { button.disabled = false; }
+});
 document.getElementById("menu-toggle").addEventListener("click", () => document.body.classList.toggle("menu-open"));
 // 表示の明暗の切り替え。ボタンには押すと何になるかを出す（「テーマ」だけでは分からないため）
 const themeButton = document.getElementById("theme-toggle");

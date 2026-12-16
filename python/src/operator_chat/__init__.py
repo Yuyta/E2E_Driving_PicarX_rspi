@@ -6,4 +6,5 @@
 - docs: プロジェクトの文書の検索
 - records: 許可した欄の記録を、LLM に渡す文章にする
 - chat: 根拠を集めて LLM に答えさせる
+- history: 過去のチャットの保存（data/chats）
 """
