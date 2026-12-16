@@ -67,6 +67,7 @@ const ICONS = {
   play: '<path d="M7 4l13 8-13 8z"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M9 10.5h7M9 14h4"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
 };
 document.querySelectorAll("i[data-icon]").forEach((i) => {
@@ -631,25 +632,6 @@ function stat(label, value, unit, foot) {
   return h("div", { class: "card stat" }, h("span", { class: "label" }, label), h("span", { class: "value" }, value, unit ? h("small", {}, unit) : null), foot ? h("span", { class: "foot" }, foot) : null);
 }
 
-function collectAlerts(c) {
-  const alerts = [];
-  for (const m of c.models) {
-    for (const ch of m.checks) if (ch.level !== "ok") alerts.push({ level: ch.level, text: `${m.version}: ${ch.message}`, href: `#/models/${m.version}` });
-    if (m.stage === "candidate") alerts.push({ level: "info", text: `${m.version} の採否が未判断です`, href: `#/models/${m.version}` });
-    if (m.field.body_mismatch) alerts.push({ level: "warn", text: `${m.version}: 学習時と違う車体での走行が ${m.field.body_mismatch} 件`, href: `#/models/${m.version}?tab=走行・デプロイ` });
-    if (m.field.fingerprint_mismatch) alerts.push({ level: "error", text: `${m.version}: 学習データのハッシュが合わない走行が ${m.field.fingerprint_mismatch} 件`, href: `#/models/${m.version}` });
-  }
-  const inc = c.summary.incomplete_sessions || [];
-  if (inc.length) alerts.push({ level: "warn", text: `ラベルのないセッションが ${inc.length} 件: ${inc.map((x) => x.session_id).join(", ")}`, href: "#/data" });
-  if (c.summary.unused_sessions.length) alerts.push({ level: "info", text: `どのモデルの学習にも使っていないセッションが ${c.summary.unused_sessions.length} 件`, href: "#/data" });
-  const dep = c.summary.deployed, run = c.summary.last_pi_run;
-  if (c.summary.body_error) alerts.push({ level: "error", text: `configs/body.toml を読めません: ${c.summary.body_error}`, href: "#/body" });
-  else if (!(c.bodies || []).length) alerts.push({ level: "info", text: "車体の版が未登録です。車体の画面で登録してください", href: "#/body" });
-  if (dep.version && run && run.model_version !== dep.version) alerts.push({ level: "warn", text: `デプロイの記録 ${dep.version} と Pi の最後の走行の版 ${run.model_version} が違います`, href: "#/deploy" });
-  if (dep.version && !c.models.find((m) => m.version === dep.version)?.usable) alerts.push({ level: "warn", text: `Pi で使用中の ${dep.version} は「有効」ではありません`, href: `#/models/${dep.version}` });
-  return alerts;
-}
-
 /** 開発の流れ（MLOps のフェーズ）ごとの今の状態。押すとそのフェーズの画面へ */
 function pipeline(c) {
   const sm = c.summary;
@@ -682,7 +664,7 @@ async function viewOverview(root) {
       fact("Pi の最後の走行で使った版", sm.last_pi_run?.model_version, sm.last_pi_run ? `${fmtDate(sm.last_pi_run.started_at)} の走行` : "走行の記録なし"),
       fact("最新のモデル", sm.latest, latest ? `${fmtDate(latest.created_at)} 作成・${STAGES[latest.stage]}` : ""),
       fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "まだない")));
-  const alerts = collectAlerts(c);
+  const alerts = c.alerts;
   const jobs = await api("/jobs");
   root.append(
     h("p", { class: "lead" }, "データ収集から学習、評価、デプロイ、実走行までを管理します。"),
@@ -1497,7 +1479,7 @@ async function viewDeploy(root) {
   const sm = c.summary;
   const deps = [...(c.deployments || [])].reverse();
   const ACTION = { push: "デプロイして使用中に", install: "デプロイのみ", rollback: "戻した" };
-  const alerts = collectAlerts(c).filter((a) => a.href === "#/deploy" || /Pi で使用中/.test(a.text));
+  const alerts = c.alerts.filter((a) => a.href === "#/deploy" || /Pi で使用中/.test(a.text));
   const models = [...c.models].sort((a, b) => Number(b.usable) - Number(a.usable) || String(b.version).localeCompare(String(a.version)));
   root.append(h("div", { class: "stack" },
     h("p", { class: "lead" }, "有効なモデルを Pi へ送り、使用中にします。問題があれば1つ前の版へ戻せます。"),
@@ -1694,21 +1676,143 @@ async function pollJobs() {
   setTimeout(pollJobs, 3000);
 }
 document.getElementById("estop").addEventListener("click", async () => {
-  try {
-    const r = await api("/robot/emergency_stop", { method: "POST", body: {} });
-    toast(`${r.robot}${r.stopped_jobs.length ? `・走行ジョブ ${r.stopped_jobs.length} 件を停止` : ""}`, r.ok ? "" : "error");
-    if (r.ok) {
-      modal({
-        title: "緊急停止中",
-        body: [h("div", {}, "Pi は緊急停止の状態です。解除するまで走行は拒否されます。"), h("div", { class: "muted small" }, "周囲の安全を確かめてから解除してください。")],
-        actions: (close) => [
-          h("button", { type: "button", class: "ghost", onclick: close }, "このまま"),
-          h("button", { type: "button", onclick: async () => { try { const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} }); toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error"); close(); } catch (err) { toast(err.message, "error"); } } }, "解除する"),
-        ],
-      });
-    }
-  } catch (err) { toast(err.message, "error"); }
+  try { showEstop(await api("/robot/emergency_stop", { method: "POST", body: {} })); } catch (err) { toast(err.message, "error"); }
 });
+/** 緊急停止の結果。ボタンとチャットの「止めて」で同じものを出す */
+function showEstop(r) {
+  toast(`${r.robot}${r.stopped_jobs.length ? `・走行ジョブ ${r.stopped_jobs.length} 件を停止` : ""}`, r.ok ? "" : "error");
+  if (r.ok) {
+    modal({
+      title: "緊急停止中",
+      body: [h("div", {}, "Pi は緊急停止の状態です。解除するまで走行は拒否されます。"), h("div", { class: "muted small" }, "周囲の安全を確かめてから解除してください。")],
+      actions: (close) => [
+        h("button", { type: "button", class: "ghost", onclick: close }, "このまま"),
+        h("button", { type: "button", onclick: async () => { try { const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} }); toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error"); close(); } catch (err) { toast(err.message, "error"); } } }, "解除する"),
+      ],
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ chat (統合チャット) */
+
+// 使い方と記録に答える。見るだけで、車は動かさない（「止めて」だけは緊急停止と同じ）。
+// 答えは src/operator_chat/。やり取りはこのタブの中だけに残す
+const chat = {
+  panel: document.getElementById("chat"),
+  toggle: document.getElementById("chat-toggle"),
+  log: document.getElementById("chat-log"),
+  text: document.getElementById("chat-text"),
+  model: document.getElementById("chat-model"),
+  messages: [],
+  ready: false,
+};
+const CHAT_EXAMPLES = ["Pi で使っているモデルはどれ？", "確認した方がいいことはある？", "モデルを Pi へ送るには？", "門番の試験の合格の条件は？"];
+const CHAT_PRIVACY = {
+  gemini: "質問と、答えに使う記録（モデル・データ・走行の数値など）と説明書・仕様書の抜粋を Gemini へ送ります。画像、ログ、ファイルの場所は送りません。",
+  local: "外へは何も送りません。PC の CPU で答えるので、30秒ほどかかり、間違いも増えます。",
+};
+const stored = (store, key, value) => {
+  try { if (value === undefined) return store.getItem(key); store.setItem(key, value); } catch { /* 保存できなくても使える */ }
+  return null;
+};
+
+/** 返事の文字を画面の部品にする。使うのは段落、箇条書き、表、`コード`、**太字** だけ（HTML は入れない） */
+function richText(text) {
+  const inline = (t) => t.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part) =>
+    part.startsWith("`") && part.length > 2 ? h("code", {}, part.slice(1, -1))
+      : part.startsWith("**") && part.length > 4 ? h("b", {}, part.slice(2, -2)) : part);
+  const out = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith("|")) {
+      const rows = [];
+      for (; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+        const cells = lines[i].trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        if (!cells.every((c) => /^:?-+:?$/.test(c))) rows.push(cells);
+      }
+      i--;
+      out.push(h("div", { class: "chat-table" }, h("table", {},
+        h("thead", {}, h("tr", {}, rows[0].map((c) => h("th", {}, inline(c))))),
+        h("tbody", {}, rows.slice(1).map((r) => h("tr", {}, r.map((c) => h("td", {}, inline(c)))))))));
+      continue;
+    }
+    const item = line.match(/^(?:[-*・]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      const tag = /^\d/.test(line) ? "ol" : "ul";
+      const last = out[out.length - 1];
+      const list = last?.tagName === tag.toUpperCase() ? last : h(tag);
+      if (list !== last) out.push(list);
+      list.append(h("li", {}, inline(item[1])));
+      continue;
+    }
+    out.push(h("p", {}, inline(line.replace(/^#+\s*/, ""))));
+  }
+  return out;
+}
+
+function chatMessage(m) {
+  if (m.role === "user") return h("div", { class: "chat-msg user" }, m.text);
+  if (m.pending) return h("div", { class: "chat-msg" }, h("span", { class: "spinner" }), " 考えています…");
+  return h("div", { class: `chat-msg ${m.kind === "error" || (m.kind === "stop" && !m.ok) ? "error" : ""}` },
+    richText(m.text),
+    (m.notes || []).map((n) => h("div", { class: "chat-note" }, healthBadge("warn"), h("span", {}, n))),
+    m.sources?.length ? h("div", { class: "chat-sources" }, h("span", { class: "muted" }, "根拠"),
+      m.sources.map((src) => (src.href ? h("a", { href: src.href, onclick: () => { if (innerWidth <= 900) openChat(false); } }, src.title) : h("span", {}, src.title)))) : null);
+}
+function drawChat() {
+  chat.log.replaceChildren(...(chat.messages.length ? chat.messages.map(chatMessage) : [
+    h("div", { class: "chat-empty" },
+      h("p", {}, "使い方と今の仕様、モデル・データ・走行の記録に答えます。"),
+      h("p", { class: "muted small" }, "見るだけで、ツールの起動や採否の変更はしません。「止めて」と送ると、緊急停止と同じように車を止めます。"),
+      CHAT_EXAMPLES.map((q) => h("button", { type: "button", class: "ghost small", onclick: () => askChat(q) }, q)))]));
+  chat.log.scrollTop = chat.log.scrollHeight;
+  stored(sessionStorage, "picarx-chat", JSON.stringify(chat.messages.filter((m) => !m.pending)));
+}
+async function askChat(text) {
+  text = text.trim();
+  if (!text) return;
+  // 前の答えを待っている間も送れる（「止めて」を待たせない）
+  const history = chat.messages.filter((m) => !m.pending && m.kind !== "error").slice(-12).map(({ role, text: t, local_only }) => ({ role, text: t, local_only: !!local_only }));
+  const waiting = { role: "assistant", pending: true };
+  chat.messages.push({ role: "user", text }, waiting);
+  drawChat();
+  const done = (message) => { Object.assign(waiting, message, { pending: false }); drawChat(); };
+  try {
+    const r = await api("/chat", { method: "POST", body: { text, history, model: chat.model.value || "gemini" } });
+    done({ text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes, local_only: r.local_only });
+    if (r.stop) showEstop(r.stop);
+  } catch (err) { done({ text: err.message, kind: "error", local_only: true }); }
+}
+async function openChat(open) {
+  chat.panel.hidden = !open;
+  document.body.classList.toggle("chat-open", open);
+  chat.toggle.setAttribute("aria-expanded", String(open));
+  stored(sessionStorage, "picarx-chat-open", open ? "1" : "");
+  if (!open) return;
+  drawChat();
+  if (chat.ready) return;
+  try {
+    const r = await api("/chat");
+    chat.model.replaceChildren(...r.models.map((m) => h("option", { value: m.id }, m.label)));
+    const saved = stored(localStorage, "picarx-chat-model");
+    chat.model.value = r.models.some((m) => m.id === saved) ? saved : r.default;
+    chat.ready = true;
+    syncChatModel();
+  } catch (err) { toast(err.message, "error"); }
+}
+function syncChatModel() { document.getElementById("chat-privacy").textContent = CHAT_PRIVACY[chat.model.value] || ""; }
+chat.toggle.addEventListener("click", async () => { const open = chat.panel.hidden; await openChat(open); if (open) chat.text.focus(); });
+document.getElementById("chat-close").addEventListener("click", () => { openChat(false); chat.toggle.focus(); });
+document.getElementById("chat-clear").addEventListener("click", () => { chat.messages = []; drawChat(); chat.text.focus(); });
+chat.model.addEventListener("change", () => { stored(localStorage, "picarx-chat-model", chat.model.value); syncChatModel(); });
+const sendChat = () => { const t = chat.text.value; chat.text.value = ""; askChat(t); };
+document.getElementById("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+// 日本語の変換を決める Enter では送らない
+chat.text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } });
+try { chat.messages = JSON.parse(stored(sessionStorage, "picarx-chat") || "[]"); } catch { chat.messages = []; }
+if (stored(sessionStorage, "picarx-chat-open")) openChat(true);
 
 /* ------------------------------------------------------------------ views: settings */
 

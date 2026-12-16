@@ -199,6 +199,7 @@ def _gate_summary(report: Optional[Dict[str, Any]], onnx_sha256: Optional[str]):
         "reasons": list(report.get("reasons") or []),
         "cases": (report.get("suite") or {}).get("cases"),
         "by_kind": report.get("by_kind") or {},
+        "min_rate": (report.get("criteria") or {}).get("min_rate") or {},
         "baseline_version": baseline.get("version"),
         "baseline_by_kind": baseline.get("by_kind") or {},
         "regressed_frames": len(baseline.get("regressed_frames") or []),

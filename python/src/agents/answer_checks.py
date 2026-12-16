@@ -5,6 +5,7 @@
 """
 
 import re
+import unicodedata
 from typing import List
 
 from src.neuracpu.client import SearchResult
@@ -45,6 +46,36 @@ def ungrounded_numbers(answer: str, evidence: str) -> List[str]:
     """
     found = set(NUMBER.findall(evidence))
     return [number for number in NUMBER.findall(answer) if number not in found]
+
+
+# 根拠と照らす名前: 英数字の語（コマンド、ファイル、製品名）、「」や `` で囲んだ語、長いカタカナ語
+LATIN_TERM = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:[./:-][A-Za-z0-9_]+)*")
+QUOTED_TERM = re.compile(r"「([^「」]{2,30})」|`([^`\n]{2,60})`")
+KATAKANA_TERM = re.compile(r"[ァ-ヴー]{5,}")
+# 言い換えに使う普通の言葉と、この車の名前は、根拠になくてもよい
+COMMON_TERMS = {"picar-x", "pc", "ai", "ok", "クリック", "パソコン", "ロボットカー", "メートル"}
+COMMON_TERMS |= {"センチメートル", "ミリメートル", "キロメートル", "スマートフォン"}
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text)).lower()
+
+
+def ungrounded_terms(answer: str, evidence: str) -> List[str]:
+    """答えにあって根拠にない名前を返す（「stop オペレーション」「/var/log/…」など）。
+
+    evidence には質問の文も入れて渡す。質問の言葉をそのまま使った答えは、作り話ではない
+    """
+    found = _plain(evidence)
+    answer = CITATION.sub("", answer)
+    terms = [first or second for first, second in QUOTED_TERM.findall(answer)]
+    terms += LATIN_TERM.findall(answer) + KATAKANA_TERM.findall(answer)
+    missing = []
+    for term in dict.fromkeys(terms):
+        plain = _plain(term).strip("。、")
+        if plain and plain not in found and plain not in COMMON_TERMS:
+            missing.append(term)
+    return missing
 
 
 def best_sentence(question: str, evidence: str) -> str:

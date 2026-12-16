@@ -6,16 +6,12 @@ Agent が自分の状況を推測で答えないよう、取得できない値�
 import re
 from typing import Iterable, List, Optional
 
-import httpx
-
+from src.facts.body import read_body, read_status, recent_stop_reasons
 from src.models import RobotStatus, SafetyEvent, SafetyReason
 from src.picarx_client.client import PicarxClient
 
 UNKNOWN = "不明"
 STATUS_TIMEOUT_SEC = 1.0
-RECENT_EVENT_LIMIT = 3
-# 期限切れは通常の走行でも起きるので、Agent へは危険による停止だけを伝える
-REPORTED_STOP_REASONS = {"obstacle", "cliff", "distance_unknown", "floor_unknown"}
 
 MODE_TEXT = {
     "idle": "停止中",
@@ -78,12 +74,8 @@ def _block_text(reason: Optional[SafetyReason]) -> str:
 
 
 def _event_text(events: Iterable[SafetyEvent]) -> str:
-    stops = [
-        REASON_TEXT.get(event.reason, event.reason)
-        for event in events
-        if event.kind == "reflex_stop" and event.reason in REPORTED_STOP_REASONS
-    ]
-    return "、".join(stops[-RECENT_EVENT_LIMIT:]) if stops else "なし"
+    stops = [REASON_TEXT.get(reason, reason) for reason in recent_stop_reasons(events)]
+    return "、".join(stops) if stops else "なし"
 
 
 def format_body_context(status: RobotStatus, events: Iterable[SafetyEvent] = ()) -> str:
@@ -105,15 +97,10 @@ def format_body_context(status: RobotStatus, events: Iterable[SafetyEvent] = ())
 
 async def fetch_body_context(client) -> str:
     """Pi から状態を取得する。取得できなくても会話は止めない。"""
-    try:
-        status = await client.get_status()
-    except (httpx.HTTPError, ValueError):
+    body = await read_body(client)
+    if body.status is None:
         return UNAVAILABLE_CONTEXT
-    try:
-        events = (await client.get_events()).events
-    except (httpx.HTTPError, ValueError):
-        events = []
-    return format_body_context(status, events)
+    return format_body_context(body.status, body.events)
 
 
 STATE_TOPICS = {
@@ -129,12 +116,20 @@ STATE_QUESTION = re.compile(
 )
 # 過去の話や記憶の指示は、今の実測値では答えられない
 NOT_CURRENT = re.compile(r"覚え|忘れ|前回|この前|さっき|昨日|きのう|先週|買")
+# 仕組みや決まりの質問も、今の値では答えられない。「段差を見つけるセンサーはどれ？」に
+# 「床の状態は異常なし」と答えていた（2026-12-16 の評価）
+ABOUT_DESIGN = re.compile(
+    r"しきい値|閾値|仕様|仕組み|直せ|直す|センサー(?:は|って)?(?:どれ|何|なに|どこ)|"
+    r"(?:何|いくつ|どれくらい|どのくらい)[^。]{0,8}(?:止まる|判定|検知)"
+)
 UNREACHABLE_ANSWER = "車体と通信できないため、分かりません。"
 
 
 def state_topics(text: str) -> List[str]:
     """今の車体の状態を聞く発言なら、その話題を返す。そうでなければ空を返す。"""
-    if NOT_CURRENT.search(text) or not STATE_QUESTION.search(text):
+    if not STATE_QUESTION.search(text):
+        return []
+    if NOT_CURRENT.search(text) or ABOUT_DESIGN.search(text):
         return []
     return [topic for topic, pattern in STATE_TOPICS.items() if pattern.search(text)]
 
@@ -180,8 +175,7 @@ async def answer_state_question(text: str, client) -> Optional[str]:
     topics = state_topics(text)
     if not topics:
         return None
-    try:
-        status = await (client or PicarxClient(timeout=STATUS_TIMEOUT_SEC)).get_status()
-    except (httpx.HTTPError, ValueError):
+    status = await read_status(client or PicarxClient(timeout=STATUS_TIMEOUT_SEC))
+    if status is None:
         return UNREACHABLE_ANSWER
     return format_state_answer(topics, status)

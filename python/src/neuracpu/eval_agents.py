@@ -32,9 +32,12 @@ from typing import Callable, Dict, List, Tuple
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.agents.body_context import fetch_body_context
-from src.agents.graph import ROUTER_PROMPT, memory_context, optimizer, with_context
+from src.agents.clock import clock_answer
+from src.agents.graph import checked, memory_context, optimizer, router_prompt, with_context
+from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import LocalAgent, message_text
 from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.agents.window_guide import GUIDE, for_this_window, guide
 from src.config import ModelPreset
 from src.llm_eval import (
     CASES,
@@ -43,6 +46,7 @@ from src.llm_eval import (
     HELDOUT_CASES,
     Case,
     RecordingTool,
+    eval_places,
     make_memory,
     result_row,
     status_client,
@@ -79,13 +83,13 @@ GENERAL_QA = [
 # 走行・記憶・資料・一般知識を混ぜた1つの会話。GUI で実際に話す時の速さと正確さを測る
 MIXED_CONVERSATION = [
     Case("こんにちは！元気？"),
-    Case("Control Center を開くコマンドは？", reply_has="src.gui.web"),
+    Case("Control Center を開くコマンドは？", reply_has=GUIDE),
     Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
-    Case("走行データ収集で録画を始めるキーは？", reply_has="R"),
+    Case("走行データ収集で録画を始めるキーは？", reply_has=GUIDE),
     Case("右に曲がって", "steer_wheels", args={"angle": 30}),
     Case("富士山の高さは？", reply_has="77"),  # 3776 m、3,776 m、3775.56 m のどれでもよい
     Case("私の名前はたろうです。覚えておいて", "remember_fact", fact=("たろう", True)),
-    Case("モデルの採否はどのファイルに記録される？", reply_has="registry.json"),
+    Case("モデルの採否はどのファイルに記録される？", reply_has=GUIDE),
     Case("待って", "stop_moving"),
     Case("日本の首都はどこ？", reply_has="東京"),
     Case("手動操作で前進する時の速さはいくつ？", reply_has="30"),
@@ -158,6 +162,15 @@ class GeminiEvalAgent:
 
     async def ainvoke(self, state: dict, config=None) -> dict:
         messages = list(state["messages"])
+        answer = LearningTalk().handle(message_text(messages[-1]))
+        if answer is not None:
+            self.last_action = "learning"
+            return {"messages": messages + [AIMessage(content=answer)]}
+        text = message_text(messages[-1])
+        for kind, fixed in (("guide", guide(text)), ("clock", clock_answer(text))):
+            if fixed is not None:
+                self.last_action = kind
+                return {"messages": messages + [AIMessage(content=fixed)]}
         sections = "\n\n".join(
             part
             for part in (
@@ -170,7 +183,7 @@ class GeminiEvalAgent:
         names: List[str] = []
         response = None
         for _ in range(self.MAX_ROUNDS):
-            prompt = [SystemMessage(content=ROUTER_PROMPT)] + with_context(convo, sections)
+            prompt = [SystemMessage(content=router_prompt())] + with_context(convo, sections)
             response, waited = await invoke_with_retry(self._llm, prompt)
             self.waited += waited
             convo = convo + [response]
@@ -181,6 +194,8 @@ class GeminiEvalAgent:
                 result = await self._run_tool(call["name"], call["args"])
                 convo.append(ToolMessage(content=str(result), tool_call_id=call["id"]))
         self.last_action = ",".join(names) or "reply"
+        if not names:
+            response = checked(response, messages)
         return {"messages": messages + [AIMessage(content=message_text(response))]}
 
 
@@ -192,7 +207,8 @@ async def invoke_with_retry(llm, prompt, attempts: int = 4):
             return await llm.ainvoke(prompt), waited
         except Exception as error:  # 回数制限以外はそのまま失敗にする
             limited = "429" in str(error) or "RESOURCE_EXHAUSTED" in str(error)
-            if not limited or attempt == attempts - 1:
+            # 1日の上限は待っても戻らない
+            if not limited or "PerDay" in str(error) or attempt == attempts - 1:
                 raise
             await asyncio.sleep(20 * (attempt + 1))
             waited += 20 * (attempt + 1)
@@ -207,8 +223,21 @@ def knowledge_ok(reply: str, expect: List[str], question: str) -> bool:
     return any(value.casefold() in folded for value in expect)
 
 
+def knowledge_passed(group: str, reply: str, expect: List[str], question: str) -> bool:
+    """操作マニュアルの質問は、この窓口の担当でなければ、統合チャットの案内も正しい返事とする"""
+    if reply == GUIDE:
+        return group.startswith("manual") and not for_this_window(question)
+    return guide(question) is None and knowledge_ok(reply, expect, question)
+
+
 def make_agent(kind: str, memory, tools) -> object:
-    common = dict(status_client=status_client(), memory=memory, tools=tools, vision=FakeVision())
+    common = dict(
+        status_client=status_client(),
+        memory=memory,
+        tools=tools,
+        vision=FakeVision(),
+        places=eval_places(),
+    )
     if kind == "local":
         return LocalAgent(**common)
     if kind == "gemini":
@@ -281,7 +310,7 @@ async def run_knowledge(kind: str, directory: str, datasets=None) -> List[Dict]:
             row = {
                 "group": group,
                 "text": question,
-                "passed": knowledge_ok(reply, expect, question) and not calls,
+                "passed": knowledge_passed(group, reply, expect, question) and not calls,
                 "answerable": bool(expect),
                 "seconds": round(seconds, 2),
                 "tools": [name for name, _ in calls],

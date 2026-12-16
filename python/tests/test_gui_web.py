@@ -460,3 +460,72 @@ def test_saved_maps_are_listed_and_opened(running):
     data = json.loads(body)
     assert status == 200 and data["size_m"] == 2.5 and data["path_points"] >= 1
     assert data["image"].startswith("data:image/png;base64,")
+
+
+# ---------------------------------------------------------------- 統合チャット
+
+
+class FakeChat:
+    def __init__(self, error=None):
+        self.asked, self.error = [], error
+
+    def ask(self, text, history, model):
+        self.asked.append((text, history, model))
+        if self.error:
+            raise self.error
+        return {"kind": "answer", "answer": "v001 です", "sources": [], "model": model}
+
+
+def test_chat_passes_the_question_and_records_only_the_time(running):
+    from src.metrics.turn_timing import timings_path
+
+    app, port, _ = running
+    app._chat = FakeChat()
+    history = [{"role": "user", "text": "前の質問", "extra": "x"}]
+    body = {"text": " 最新は？ ", "model": "gemini", "history": history}
+    status, data = request(port, "POST", "/api/chat", body)
+    assert status == 200 and json.loads(data)["answer"] == "v001 です"
+    kept = [{"role": "user", "text": "前の質問", "local_only": False}]
+    assert app._chat.asked == [("最新は？", kept, "gemini")]
+    saved = timings_path().read_text(encoding="utf-8")
+    assert json.loads(saved)["surface"] == "operator"
+    assert "最新" not in saved
+
+
+def test_chat_stops_the_car_without_loading_the_model(running):
+    app, port, robot = running
+    status, data = request(port, "POST", "/api/chat", {"text": "車を止めて", "model": "gemini"})
+    assert status == 200 and json.loads(data)["stop"]["ok"]
+    assert robot.calls == ["estop"] and app._chat is None
+
+
+def test_chat_says_why_it_could_not_answer(running):
+    app, port, _ = running
+    app._chat = FakeChat(RuntimeError("Ollama が動いていません"))
+    status, data = request(port, "POST", "/api/chat", {"text": "最新は？", "model": "local"})
+    reply = json.loads(data)
+    assert status == 200 and (reply["kind"], reply["local_only"]) == ("error", True)
+    assert "Ollama" in reply["answer"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"text": "", "model": "gemini"},
+        {"text": "あ" * 501, "model": "gemini"},
+        {"text": "最新は？", "model": "other"},
+        {"text": "最新は？", "model": "gemini", "history": [{"role": "system", "text": "x"}]},
+    ],
+)
+def test_chat_rejects_bad_input(running, body):
+    app, port, _ = running
+    app._chat = FakeChat()
+    assert request(port, "POST", "/api/chat", body)[0] == 400
+    assert request(port, "POST", "/api/chat", {"text": "x"}, token=None)[0] == 401
+    assert not app._chat.asked
+
+
+def test_chat_model_choices_match_the_agent():
+    from src.operator_chat.chat import CLOUD, LOCAL
+
+    assert [choice["id"] for choice in server.CHAT_MODELS] == [CLOUD, LOCAL]

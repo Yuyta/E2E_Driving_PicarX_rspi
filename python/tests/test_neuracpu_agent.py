@@ -12,6 +12,7 @@ from src.agents.answer_checks import (
     spoken,
     ungrounded_numbers,
 )
+from src.agents.claims import NOT_DONE
 from src.agents.graph import create_agent_graph
 from src.agents.local_agent import Motion, Reply
 from src.agents.neuracpu_agent import (
@@ -36,6 +37,7 @@ from src.agents.utterance_rules import (
     is_follow_up,
     naming,
 )
+from src.agents.window_guide import GUIDE
 from src.config import ModelPreset
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
@@ -348,7 +350,7 @@ async def test_ungrounded_number_without_a_quotable_sentence_is_not_spoken():
     source = Source("manual.html", "Control Center はブラウザで開きます", "manual.html", "行 7-16")
     search = FakeSearch({"local": SearchResult(True, "local", "local", [source])})
     agent = make_agent({"action": "search_local"}, answer="8080 番を開きます。", search=search)
-    reply = await say(agent, "Control Center はどのアドレス？")
+    reply = await say(agent, "会話の画面はどのアドレス？")
 
     assert "8080" not in reply.additional_kwargs["speech"]
     assert reply.additional_kwargs["speech"] == NO_SURE_ANSWER
@@ -475,12 +477,12 @@ async def test_questions_are_answered_later_in_the_order_they_were_asked():
     route = {"action": "search_local"}
     agent, delivered = deferred_agent(StartingSearch(6), route, route, route)
     await say(agent, "▲を押すと何秒進む？")
-    await say(agent, "Control Centerを開くコマンドは？")
+    await say(agent, "声で話すには何を押す？")
     await say(agent, "▲を押すと何秒進む？")  # 同じ質問は1回だけ答える
     await agent._deferred_task
     assert [said for said, _ in delivered] == [
         "▲を押すと何秒進む？",
-        "Control Centerを開くコマンドは？",
+        "声で話すには何を押す？",
     ]
 
 
@@ -593,7 +595,7 @@ async def test_general_fact_question_is_answered_by_the_knowledge_model():
 async def test_document_question_with_no_match_does_not_make_things_up():
     search = FakeSearch({"local": SearchResult(True, "local"), "web": SearchResult(True, "web")})
     agent = make_agent({"action": "search_local"}, search=search, answer="1.5kgです。")
-    reply = await say(agent, "PiCar-X の車体の重さは何グラム？")
+    reply = await say(agent, "この車の値段はいくら？")
 
     assert reply.content == NOT_FOUND
     agent._answer_llm.ainvoke.assert_not_awaited()
@@ -603,7 +605,7 @@ async def test_screen_question_is_not_a_camera_question():
     agent = make_agent(direct=True, answer="概要があります。")
     vision = AsyncMock()
     agent._vision = vision
-    await say(agent, "Control Center のサイドバーには一番上に何がある？")
+    await say(agent, "会話の画面の一番上のボタンは何？")
     vision.describe.assert_not_awaited()
     assert agent.last_action == "direct:search_local"
 
@@ -788,3 +790,45 @@ def test_warm_up_uses_the_same_prompts_as_the_agent(monkeypatch):
     assert router[1][0].content == NEURACPU_PROMPT and "format" in router[0]
     assert answer[1][0].content == ANSWER_PROMPT
     assert knowledge[1][0].content == CHAT_PROMPT
+
+
+async def test_question_for_the_other_window_is_guided_without_search_or_llm():
+    agent = make_agent(direct=True)
+    reply = await say(agent, "門番の試験の合格の条件は？")
+    assert reply.content == GUIDE
+    assert agent.last_action == "guide"
+    assert agent._search.calls == []
+    agent._llm.ainvoke.assert_not_awaited()
+
+
+async def test_project_question_without_a_source_is_not_answered_from_the_web():
+    """この車の話らしい質問に、Web の別の話で答えていた（2026-12-16 の評価）"""
+    search = FakeSearch({"local": SearchResult(True, "local"), "web": WIKI})
+    agent = make_agent({"action": "search_local"}, search=search)
+    reply = await say(agent, "学習の部屋はある？")
+    assert reply.content == GUIDE
+    assert [kind for kind, _ in search.calls] == ["local"]
+
+
+async def test_names_that_are_not_in_the_source_are_not_spoken():
+    """「緊急停止を解除するには、stop オペレーションを実行します」と答えていた"""
+    text = "画面の「緊急停止を解除」を押すと、また走れます。"
+    source = Source("profile.md", text, "profile.md", "")
+    search = FakeSearch({"local": SearchResult(True, "local", "local", [source])})
+    wrong = "stop オペレーションを実行します。"
+    agent = make_agent({"action": "search_local"}, answer=wrong, search=search)
+    reply = await say(agent, "緊急停止を解除するには？")
+    assert "オペレーション" not in reply.content
+    assert "画面の「緊急停止を解除」を押すと" in reply.content
+
+
+async def test_work_that_was_not_done_is_not_claimed():
+    agent = make_agent({"action": "reply", "text": "写真を撮影して、保存しました。"})
+    reply = await say(agent, "きれいな景色だね")
+    assert reply.content == NOT_DONE
+
+
+async def test_free_answer_to_a_question_of_the_other_window_is_replaced_by_the_guide():
+    agent = make_agent({"action": "reply", "text": "64GB です。"})
+    reply = await say(agent, "試験のコツは？")
+    assert reply.content == GUIDE

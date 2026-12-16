@@ -15,7 +15,6 @@ import asyncio
 import re
 import sqlite3
 import time
-from pathlib import Path
 from typing import Callable, List, NamedTuple, Optional
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -29,6 +28,7 @@ from src.agents.answer_checks import (
     leaks_internal_names,
     spoken,
     ungrounded_numbers,
+    ungrounded_terms,
 )
 from src.agents.body_context import answer_state_question
 from src.agents.local_agent import (
@@ -41,14 +41,23 @@ from src.agents.local_agent import (
     LocalAgent,
     Reply,
     action_schema,
+    checked_free_answer,
+    fixed_reply,
     message_text,
     parse_action,
-    place_reply,
+)
+from src.agents.profile import (
+    ABILITY_SECTION,
+    NAME_SECTION,
+    PROFILE_FILE,
+    SCREEN_SECTION,
+    profile_sections,
 )
 from src.agents.utterance_rules import (
     ASKS_NAME,
     ASKS_USER_NAME,
     HOW_TO,
+    LIVE,
     LOCAL_CUES,
     OWN_THINGS,
     QUESTION,
@@ -67,6 +76,13 @@ from src.agents.utterance_rules import (
     is_fact_question,
     is_follow_up,
     naming,
+)
+from src.agents.window_guide import (
+    GUIDE,
+    about_project,
+    found_in_other_window,
+    likely_other_window,
+    maybe_other_window,
 )
 from src.config import settings
 from src.llm_factory import LLMFactory
@@ -140,6 +156,7 @@ ANSWER_PROMPT_WEB = (
 
 MEMORY_MISS = ("見つかりません", "分かりません", "わかりません", "ありません")
 NOT_FOUND = "調べましたが、答えは見つかりませんでした。"
+NO_LIVE = "天気やニュースのような今の情報は、調べる手段がないので分かりません。"
 SEARCH_FAILED = "調べられませんでした。"
 # 検索が使えなかった理由ごとの、読み上げる短い言葉。詳しい理由は画面にだけ出す
 SEARCH_FAILED_SPEECH = {
@@ -163,25 +180,17 @@ PREFACE_MAX_CHARS = 30
 PREPARING_DETAIL = "NeuraCPU の検索サーバーはまだ準備中です（資料の索引を作っています）"
 
 
-PROFILE_FILE = Path(__file__).resolve().parents[1] / "neuracpu" / "knowledge" / "picarx_profile.md"
 # 自己紹介の質問と、答えが書いてある節
 PROFILE_TOPICS = (
-    (re.compile(r"できる|できること|何が|何を"), "会話でできること"),
-    (re.compile(r"どこ|ボタン|画面|場所"), "会話・手動操作の画面のどこに何があるか"),
-    (re.compile(r"."), "名前と正体"),
+    (re.compile(r"できる|できること|何が|何を"), ABILITY_SECTION),
+    (re.compile(r"どこ|ボタン|画面|場所"), SCREEN_SECTION),
+    (re.compile(r"."), NAME_SECTION),
 )
 
 
 def profile_section(text: str) -> Optional[Source]:
     """自己紹介の資料から、質問に合う節を返す。資料がなければ None"""
-    try:
-        document = PROFILE_FILE.read_text(encoding="utf-8")
-    except OSError:
-        return None
-    sections = {}
-    for block in document.split("\n## ")[1:]:
-        title, _, body = block.partition("\n")
-        sections[title.strip()] = body.strip()
+    sections = profile_sections()
     for pattern, title in PROFILE_TOPICS:
         if pattern.search(text) and title in sections:
             return Source(PROFILE_FILE.name, sections[title], PROFILE_FILE.name, title)
@@ -406,10 +415,10 @@ class NeuraCPUAgent(LocalAgent):
         self.last_action = None
         self._said = text
         # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
-        place = self._places.handle(text)
-        if place is not None:
-            self.last_action = place.kind
-            return place_reply(place)
+        fixed = fixed_reply(self._places, self._learning, text)
+        if fixed is not None:
+            self.last_action, reply = fixed
+            return reply
         quick = self._name_or_greeting(text)
         if quick is not None:
             return quick
@@ -564,7 +573,23 @@ class NeuraCPUAgent(LocalAgent):
         response = await self._knowledge_llm.ainvoke(
             [SystemMessage(content=CHAT_PROMPT), HumanMessage(content=text)]
         )
-        return message_text(response).strip() or NOT_UNDERSTOOD
+        answer = message_text(response).strip()
+        return checked_free_answer(text, answer) or NOT_UNDERSTOOD
+
+    async def _unfounded(self, text: str) -> Optional[Reply]:
+        """担当外らしい質問に、LLM が根拠なしで（一般知識や Web で）答えようとした時の返事。
+
+        手元の資料に関係する箇所があるか、この車や開発の言葉があれば案内する。どちらもなければ、
+        ただの一般の質問（「光の速さは？」）なので None
+        """
+        if not likely_other_window(text):
+            return None
+        if not about_project(text):
+            result = await self._first_search("local", text, EVIDENCE_CHARS)
+            if not (result.ok and result.sources):
+                return None
+        self.last_action = "guide"
+        return Reply(GUIDE, GUIDE)
 
     async def _knowledge(self, text: str) -> Reply | str:
         """一般知識の質問に、知識の多いモデルで答える"""
@@ -584,6 +609,10 @@ class NeuraCPUAgent(LocalAgent):
             if len(drives) == 1 and drives[0] != name:
                 name = drives[0]
         self.last_action = name
+        if name in ("reply", "knowledge", "search_web"):
+            guided = await self._unfounded(text)
+            if guided is not None:
+                return guided
         if name in ("search_local", "search_web"):
             return await self._answer_from_search(name.removeprefix("search_"), text)
         if name == "knowledge":
@@ -628,12 +657,28 @@ class NeuraCPUAgent(LocalAgent):
         # 正確で速かった（Web は記事違いで外れ、Wikipedia の待ちで18秒かかった）
         if result.ok and not result.sources and self._is_general_fact(kind, question, asked):
             return await self._knowledge(question)
+        # この車や開発の質問を、資料にないからと Web の別の話で答えない
+        # （「データの保存先を変えたい」にゲーム機の記事で答えた）
+        if (
+            kind == "local"
+            and result.ok
+            and not result.sources
+            and (about_project(question) or maybe_other_window(question))
+        ):
+            self.last_action = "guide"
+            return Reply(GUIDE, GUIDE)
+        # この画面や車のことは Web にない（「この画面で声の大きさは？」に別の記事で答えた）
+        if kind == "local" and result.ok and not result.sources and OWN_THINGS.search(question):
+            return NOT_FOUND
         # 資料に無ければ Web、Web で見つからなければ資料も見る
         if result.ok and not result.sources:
             fallback = "web" if kind == "local" else "local"
             other = await self._search.search(fallback, question, evidence_chars(fallback))
             if other.ok and other.sources:
                 result = other
+        # 百科事典には今日の天気も相場もない。「明日は傘がいる？」に、歌の記事で答えた
+        if result.kind == "web" and result.provider == "wikipedia" and LIVE.search(question):
+            return NO_LIVE
         if result.ok and result.sources:
             reply = await self._answer(result, asked or question)
             self._remember_topic(
@@ -672,14 +717,18 @@ class NeuraCPUAgent(LocalAgent):
         return message_text(await self._answer_llm.ainvoke(messages)).strip()
 
     async def _answer(self, result: SearchResult, question: str) -> Reply:
+        # 答えが他の画面の説明にあるなら、統合チャットの担当（docs/CHAT_RESPONSIBILITY_PLAN.md）
+        if result.kind == "local" and found_in_other_window(question, result.sources):
+            self.last_action = "guide"
+            return Reply(GUIDE, GUIDE)
         answer = (await self._generate(result, question)) or NOT_FOUND
         # 「出典：[1]」のように中身のない答えは、根拠の中で質問に一番合う文を伝える
         if is_broken_answer(answer):
             sentence = best_sentence(question, format_evidence(result))
             answer = f"資料には「{sentence}」とあります。" if sentence else NOT_FOUND
-        # 手元の資料や記憶にない数字を言ったら、数字を含む根拠の一文をそのまま伝える
-        # （作り話を読み上げない）。Web は記事の一部しか渡さず、
-        # モデルの知識で正しく補うこともあるので置き換えない
+        # 手元の資料や記憶にない数字や名前を言ったら、根拠の一文をそのまま伝える
+        # （作り話を読み上げない。「stop オペレーションを実行します」など）。
+        # Web は記事の一部しか渡さず、モデルの知識で正しく補うこともあるので置き換えない
         if result.kind != "web":
             sources_text = "\n".join(source.text for source in result.sources)
             if ungrounded_numbers(spoken(answer), sources_text):
@@ -689,5 +738,13 @@ class NeuraCPUAgent(LocalAgent):
                 else:
                     # 引用できる一文がなければ、根拠のない数字（「8080」など）を読み上げない
                     answer = NO_SURE_ANSWER
+            elif ungrounded_terms(spoken(answer), f"{format_evidence(result)}\n{question}"):
+                sentence = best_sentence(question, format_evidence(result))
+                quotable = sentence and len(sentence) <= QUOTE_MAX_CHARS
+                answer = f"資料には「{sentence}」とあります。" if quotable else NO_SURE_ANSWER
+        missed = answer == NO_SURE_ANSWER or any(marker in answer for marker in MEMORY_MISS)
+        if result.kind == "local" and missed and about_project(question):
+            self.last_action = "guide"
+            return Reply(GUIDE, GUIDE)
         speech = spoken(answer)
         return Reply(f"{answer}\n（出典: {cite(result)}）", speech)

@@ -31,15 +31,18 @@ from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from src import local_settings
 from src.e2e.registry import lineage, stages
 from src.e2e.training.provenance import git_state
+from src.facts.overview import Overview
 from src.gui import components
 from src.gui.web.jobs import JobManager
 from src.gui.workflows import PATH_ARGS, PHASES, WORKFLOWS, WORKFLOWS_BY_ID
+from src.metrics import turn_timing
+from src.operator_chat.stop import stopped_reply, wants_stop
 
 PYTHON_DIR = Path(__file__).resolve().parents[3]
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -55,6 +58,13 @@ BROWSE_LIMIT = 1000
 # 地図の描き直し: 舵の中心のずれの補正の上限と、覚えておく結果の数
 MAX_DRIFT_DPS = 90.0
 MAP_CACHE_SIZE = 16
+# 統合チャットで選べる AI（id は src/operator_chat/chat.py の CLOUD と LOCAL）
+CHAT_MODELS = (
+    {"id": "gemini", "label": "Gemini Flash-Lite"},
+    {"id": "local", "label": "PC の中だけ（遅い）"},
+)
+CHAT_MAX_TEXT = 500
+CHAT_MAX_HISTORY = 20
 
 
 def _png_data_url(png: bytes) -> str:
@@ -86,6 +96,30 @@ def stop_car() -> str:
     return ", ".join(notes)
 
 
+def _chat_input(body: Dict[str, Any]) -> Tuple[str, List[Dict[str, Any]], str]:
+    text = str(body.get("text") or "").strip()
+    if not text or len(text) > CHAT_MAX_TEXT:
+        raise ValueError(f"質問は1〜{CHAT_MAX_TEXT}文字で入力してください")
+    model = body.get("model")
+    if model not in [choice["id"] for choice in CHAT_MODELS]:
+        raise ValueError("AI の選択が正しくありません")
+    history = body.get("history") or []
+    if not isinstance(history, list):
+        raise ValueError("history は一覧で送ってください")
+    messages = []
+    for item in history[-CHAT_MAX_HISTORY:]:
+        if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
+            raise ValueError("history の形が正しくありません")
+        messages.append(
+            {
+                "role": item["role"],
+                "text": str(item.get("text") or ""),
+                "local_only": bool(item.get("local_only")),
+            }
+        )
+    return text, messages, model
+
+
 class App:
     """画面から呼ぶ処理。HTTP の扱いと分けてテストできるようにする"""
 
@@ -104,21 +138,16 @@ class App:
         self._robot_factory = robot
         self._robot = None
         self._robot_lock = threading.Lock()
-        self._catalog_cache: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
-        self._catalog_lock = threading.Lock()
+        self._overview = Overview(self.base)
+        self._chat = None
+        self._chat_lock = threading.Lock()
         self._map_cache: Dict[Tuple, Tuple[Tuple, Dict[str, Any]]] = {}
         self._map_lock = threading.Lock()
 
     # ---------------------------------------------------------------- catalog
 
     def catalog(self, fresh: bool = False) -> Dict[str, Any]:
-        with self._catalog_lock:
-            at, cached = self._catalog_cache
-            if cached is not None and not fresh and time.monotonic() - at < 3.0:
-                return cached
-            catalog = lineage.default_catalog(self.base)
-            self._catalog_cache = (time.monotonic(), catalog)
-            return catalog
+        return self._overview.read(fresh)
 
     def components(self) -> Dict[str, Any]:
         """「構成」画面: 部品の一覧と、部品ごとの版（Pi の状態は /api/robot/status で別に読む）"""
@@ -128,7 +157,7 @@ class App:
         result = stages.set_stage(
             self.base / "models", version, str(body.get("stage")), str(body.get("note") or "")
         )
-        self._catalog_cache = (0.0, None)
+        self._overview.forget()
         return result
 
     def verify(self, version: str) -> Dict[str, Any]:
@@ -203,7 +232,7 @@ class App:
         except ValueError as exc:
             raise ValueError(f"引数を読めません: {exc}") from exc
         job = self.jobs.start(workflow, args)
-        self._catalog_cache = (0.0, None)
+        self._overview.forget()
         return job.public()
 
     # ---------------------------------------------------------------- robot
@@ -222,6 +251,53 @@ class App:
             return {"online": False, "error": type(exc).__name__}
         data = status.model_dump() if hasattr(status, "model_dump") else dict(status)
         return {"online": True, "status": data}
+
+    # ---------------------------------------------------------------- 統合チャット
+
+    def _status_or_none(self):
+        try:
+            return self.robot().get_status_sync()
+        except Exception:  # 車体の電源が入っていない時など
+            return None
+
+    def operator_chat(self):
+        """会話の AI は読み込みに数秒かかるので、使う時に用意する"""
+        with self._chat_lock:
+            if self._chat is None:
+                from src.operator_chat.chat import OperatorChat
+
+                self._chat = OperatorChat(
+                    catalog=self.catalog,
+                    jobs=lambda: [job.public() for job in self.jobs.list()],
+                    status=self._status_or_none,
+                    stop=self.emergency_stop,
+                )
+            return self._chat
+
+    def chat_models(self) -> Dict[str, Any]:
+        """チャットの欄を開いた時に呼ぶ。選べる AI を返し、裏で読み込みを始める"""
+        threading.Thread(target=self.operator_chat, daemon=True).start()
+        has_key = bool(os.environ.get("GEMINI_API_KEY"))
+        return {"models": CHAT_MODELS, "default": "gemini" if has_key else "local"}
+
+    def chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        text, history, model = _chat_input(body)
+        timing = turn_timing.TurnTiming("text", surface="operator")
+        if wants_stop(text):
+            reply = stopped_reply(self.emergency_stop())
+        else:
+            try:
+                reply = self.operator_chat().ask(text, history, model)
+            except RuntimeError as exc:  # Gemini も PC の中の AI も答えられない
+                reply = {"kind": "error", "answer": str(exc), "sources": [], "local_only": True}
+        timing.kind, timing.model = reply["kind"], reply.get("model")
+        timing.ok = reply["kind"] != "error"
+        timing.mark(turn_timing.REPLY_READY)
+        try:
+            turn_timing.save(timing)  # 質問の内容は残さない
+        except OSError:
+            pass
+        return reply
 
     def emergency_stop(self) -> Dict[str, Any]:
         """緊急停止。動いているジョブがあれば、それも止める"""
@@ -491,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.robot_status())
             if parts == ["settings"]:
                 return self._json(200, app.settings())
+            if parts == ["chat"]:
+                return self._json(200, app.chat_models())
             if len(parts) == 3 and parts[0] == "runs" and parts[2] == "map":
                 drift = float((query.get("drift") or ["0"])[0])
                 corrections = (query.get("corrections") or ["1"])[0] != "0"
@@ -516,6 +594,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.verify(parts[1]))
             if parts == ["jobs"]:
                 return self._json(201, app.start_job(body))
+            if parts == ["chat"]:
+                return self._json(200, app.chat(body))
             if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "stop":
                 if app.jobs.get(parts[1]) is None:
                     raise KeyError(parts[1])

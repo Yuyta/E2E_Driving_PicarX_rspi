@@ -46,6 +46,8 @@ ROUTE_OF = {
     "look": "look",
     "reply": "chat",
     "search_local": "local",
+    # 他の画面の使い方の質問は、資料で答える代わりに統合チャットを案内する（window_guide.py）
+    "guide": "local",
     "search_web": "web",
 }
 # NeuraCPU の cli.py の判断をそのまま写したもの
@@ -110,6 +112,7 @@ class FakeAnswer:
 async def run_model(model: str, directory: str, conversation: bool = False):
     from src.agents.local_agent import MAX_REPLY_TOKENS, action_schema
     from src.agents.neuracpu_agent import NEURACPU_ACTIONS
+    from src.llm_eval import eval_places
 
     llm = LLMFactory.create_local(
         model=model,
@@ -147,6 +150,7 @@ async def run_model(model: str, directory: str, conversation: bool = False):
                 tools=tools,
                 vision=vision,
                 sleep=asyncio.sleep,
+                places=eval_places(),
             )
         agent.last_action = None
         started = time.perf_counter()

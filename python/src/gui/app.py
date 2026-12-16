@@ -625,7 +625,7 @@ class PicarxMainWindow(QMainWindow):
                 messages = result.get("messages", [])
                 response, speech = self._reply_from_messages(messages)
                 self._chat_messages.extend(messages[len(self._chat_messages) :])
-                # 記憶は Gemini にも渡すので、場所の話は残さない（場所は場所グラフが覚えている）
+                # 記憶は Gemini にも渡すので、場所と学習状況の話は残さない（どちらも元の記録がある）
                 if not (messages and messages[-1].additional_kwargs.get(LOCAL_ONLY)):
                     self._remember_turn(text, speech)
                 self._append_chat(f"<b>Assistant:</b> {response}")
