@@ -175,6 +175,14 @@ WORKFLOWS = (
         (("150秒（車体が動く）", "--seconds 150 --i-understand-the-car-will-move"),),
         id="auto_collector",
     ),
+    Workflow(
+        "場所の画像集め",
+        "車を手で持ち、合図に合わせて部屋を写す（場所の認識用）",
+        "src.e2e.places.carry_gui",
+        "collect",
+        kind="window",
+        id="place_carry",
+    ),
     # ---------------------------------------------------------------- 2 データ整備
     Workflow(
         "データ確認・ラベル",
@@ -253,8 +261,8 @@ WORKFLOWS = (
         id="evaluate",
     ),
     Workflow(
-        "門番の試験",
-        "門番のタグの場面でモデルを採点。不合格なら Pi へ送らない",
+        "ゲート試験",
+        "ゲート試験のタグの場面でモデルを採点。不合格なら Pi へ送らない",
         "src.e2e.evaluation.gate",
         "evaluate",
         arguments="--model_dir models/v006",
@@ -337,9 +345,9 @@ WORKFLOWS = (
         "operate",
         arguments="--run data/runs",
         examples=(
-            ("走行を選んで画像と地図を保存", "--run data/runs --save_map"),
-            ("舵の中心のずれを補正して窓で見る", "--run data/runs --drift_dps 14 --show"),
-            ("保存した地図を窓で見る", "--map data/maps --show"),
+            ("最新の走行の画像と地図を保存", "--run data/runs --save_map"),
+            ("最新の走行を、舵のずれを補正して窓で見る", "--run data/runs --drift_dps 14 --show"),
+            ("最後に保存した地図を窓で見る", "--map data/maps --show"),
         ),
         id="map_replay",
     ),

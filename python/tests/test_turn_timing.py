@@ -74,6 +74,12 @@ def test_records_hold_no_conversation_text(tmp_path):
     assert set(record) == {"at", "input", "kind", "model", "ok", "stt_sec", "first_audio_sec"}
 
 
+def test_the_operator_chat_is_counted_apart():
+    timing = TurnTiming("text", surface="operator")
+    timing.kind, timing.ok = "answer", True
+    assert {key[0] for key in summarize([timing.record()])} == {"operator:answer"}
+
+
 def test_records_hold_the_route_when_the_agent_reports_one(tmp_path):
     path = tmp_path / "t.jsonl"
     timing = TurnTiming("voice")

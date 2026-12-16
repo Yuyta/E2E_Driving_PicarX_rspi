@@ -51,8 +51,11 @@ def summarize(
     for record in records:
         if not record.get("ok") or str(record.get("at") or "") < since:
             continue
+        kind = record.get("kind") or "-"
+        if record.get("surface"):  # 統合チャット。声の目標がある会話とは分ける
+            kind = f"{record['surface']}:{kind}"
         key: Tuple[str, ...] = (
-            record.get("kind") or "-",
+            kind,
             record.get("model") or "-",
             record.get("input") or "-",
         )

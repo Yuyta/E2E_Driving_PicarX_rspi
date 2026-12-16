@@ -1,4 +1,4 @@
-"""門番の試験（回帰テスト）: タグからの場面集め、採点、合否、比べる元、Pi へ送る前の確認"""
+"""ゲート試験（回帰テスト）: タグからの場面集め、採点、合否、比べる元、Pi へ送る前の確認"""
 
 import json
 import shutil
@@ -121,7 +121,7 @@ def test_cases_come_from_the_data_viewer_tags(tmp_path: Path):
     store = AnnotationStore(tmp_path / "annotations")
     tag(store, session, [0, 1], "gate:right")
     tag(store, session, [2], "gate:straight")
-    tag(store, session, [3], "脚")  # 門番ではないタグは使わない
+    tag(store, session, [3], "脚")  # ゲート試験のタグではないので使わない
     tag(store, session, [5], "門番:まっすぐ")  # 改名前の古い名前も使える
     store.session(session).set_field(["frame_000002.jpg"], "intent", "right")
     store.save()
@@ -297,9 +297,9 @@ def test_a_person_can_send_without_the_gate_by_giving_a_reason(monkeypatch):
     monkeypatch.setattr(pi, "push", lambda *a, **k: 0)
     argv = ["--host", "pi@rspi", "push", "--model_dir", str(V006)]
     assert pi.main(argv + ["--skip_gate", "  "]) == 1  # 理由のない省略は認めない
-    assert pi.main(argv + ["--skip_gate", "門番の場面をまだ選んでいない"]) == 0
+    assert pi.main(argv + ["--skip_gate", "ゲート試験の場面をまだ選んでいない"]) == 0
     event = load_deployments()[-1]
-    assert event["ok"] and event["detail"] == "gate skipped: 門番の場面をまだ選んでいない"
+    assert event["ok"] and event["detail"] == "gate skipped: ゲート試験の場面をまだ選んでいない"
 
 
 def test_push_goes_ahead_when_the_gate_passes(monkeypatch):

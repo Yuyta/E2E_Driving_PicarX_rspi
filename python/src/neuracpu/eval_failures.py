@@ -33,7 +33,7 @@ from langchain_core.messages import HumanMessage
 
 from src.agents.neuracpu_agent import NeuraCPUAgent
 from src.config import settings
-from src.llm_eval import RecordingTool, make_memory, status_client
+from src.llm_eval import RecordingTool, eval_places, make_memory, status_client
 from src.neuracpu.client import NeuraCPUClient, loopback_url_error
 from src.neuracpu.eval_routing import FakeVision
 from src.neuracpu.launcher import LocalLauncher
@@ -199,6 +199,7 @@ async def run_case(name: str, directory: Path) -> List[Dict]:
                 memory=memory,
                 tools=tools,
                 vision=FakeVision(),
+                places=eval_places(),
             )
             started = time.perf_counter()
             result = await agent.ainvoke({"messages": [HumanMessage(content=text)]})

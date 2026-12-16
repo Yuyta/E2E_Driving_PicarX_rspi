@@ -43,7 +43,7 @@ class Job:
     def public(self) -> Dict:
         data = asdict(self)
         data.pop("lines")
-        data["command"] = "python -m " + " ".join([self.module, *map(shlex.quote, self.args)])
+        data["command"] = f"uv run python -m {shlex.join([self.module, *self.args])}"
         data["line_count"] = self.line_offset + len(self.lines)
         return data
 

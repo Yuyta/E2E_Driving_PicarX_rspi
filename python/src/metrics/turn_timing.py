@@ -61,10 +61,12 @@ class TurnTiming:
         started: Optional[float] = None,
         stt_sec: Optional[float] = None,
         clock: Callable[[], float] = time.monotonic,
+        surface: str = "robot",
     ):
         self._clock = clock
         self.started = started if started is not None else clock()
         self.input_kind = input_kind  # text または voice
+        self.surface = surface  # 会話の窓口。robot または operator（統合チャット）
         self.stt_sec = stt_sec
         self.kind = "llm"  # llm、look、stop、speech_command
         self.model: Optional[str] = None
@@ -87,6 +89,7 @@ class TurnTiming:
         return {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "input": self.input_kind,
+            **({"surface": self.surface} if self.surface != "robot" else {}),
             "kind": self.kind,
             "model": self.model,
             "ok": self.ok,

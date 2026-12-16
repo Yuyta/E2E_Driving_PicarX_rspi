@@ -50,11 +50,13 @@ AROUND_SCALE = 0.7
 # 今見えている物を聞く発言。過去の話は記憶で答えるので含めない
 LOOK_QUESTION = re.compile(
     r"(何|なに)(が|か)(見え|写|映|ある|置)|見えるもの|見えてる|見えますか|"
-    r"(周り|まわり).{0,6}(様子|どう|見)|見(回|まわ|渡)(す|し|せ)|カメラ.{0,6}(見|映|写)|"
+    r"(周り|まわり|部屋).{0,6}(様子|どう|見)|見(回|まわ|渡)(す|し|せ)|カメラ.{0,6}(見|映|写)|"
     r"(映|写)っ(た|てる|ている)(もの|物)"
 )
 # 正面だけでなく、左右も見る発言
 AROUND = re.compile(r"周り|まわり|周囲|見(回|まわ|渡)(す|し|せ)|左右")
+# カメラの仕組みや性能の質問。「カメラ映像の遅れは？」に、見えた物を答えていた
+ABOUT_CAMERA = re.compile(r"遅れ|遅延|解像度|何枚|何度|フレームレート|角度|設定|仕組み|しきい値")
 PAST_WORDS = re.compile(r"さっき|昨日|きのう|前回|この前|先週|覚え")
 # 動いてから見る頼みごと。先に見ると動く前の画像になるので、先には見ない
 MOTION_WORDS = re.compile(
@@ -67,7 +69,9 @@ FRONT_ONLY = "カメラを振れなかったので、正面だけ見ました。
 
 
 def is_look_question(text: str) -> bool:
-    return bool(LOOK_QUESTION.search(text)) and not PAST_WORDS.search(text)
+    if PAST_WORDS.search(text) or ABOUT_CAMERA.search(text):
+        return False
+    return bool(LOOK_QUESTION.search(text))
 
 
 class Look(NamedTuple):

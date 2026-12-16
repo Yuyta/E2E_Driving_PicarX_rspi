@@ -187,7 +187,7 @@ def _stage_fields(stage: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _gate_summary(report: Optional[Dict[str, Any]], onnx_sha256: Optional[str]):
-    """門番の試験の結果（`gate.json`、`evaluation/gate.py`）の要約。試していなければ None"""
+    """ゲート試験の結果（`gate.json`、`evaluation/gate.py`）の要約。試していなければ None"""
     if not report:
         return None
     baseline = report.get("baseline") or {}
@@ -199,6 +199,7 @@ def _gate_summary(report: Optional[Dict[str, Any]], onnx_sha256: Optional[str]):
         "reasons": list(report.get("reasons") or []),
         "cases": (report.get("suite") or {}).get("cases"),
         "by_kind": report.get("by_kind") or {},
+        "min_rate": (report.get("criteria") or {}).get("min_rate") or {},
         "baseline_version": baseline.get("version"),
         "baseline_by_kind": baseline.get("by_kind") or {},
         "regressed_frames": len(baseline.get("regressed_frames") or []),
@@ -328,11 +329,11 @@ def model_checks(model: Dict[str, Any], sessions_by_id: Dict[str, Dict[str, Any]
     if gate is not None:
         # 試していないモデルには印を付けない（Pi へ送る時に deploy.pi が試す）
         if not gate["current"]:
-            add("gate", "warn", "門番の試験の後に model.onnx が変わった（試し直す）")
+            add("gate", "warn", "ゲート試験の後に model.onnx が変わった（試し直す）")
         elif gate["passed"]:
-            add("gate", "ok", f"門番の試験に合格（{gate['cases']} フレーム）")
+            add("gate", "ok", f"ゲート試験に合格（{gate['cases']} フレーム）")
         else:
-            add("gate", "warn", "門番の試験に不合格: " + "; ".join(gate["reasons"][:2]))
+            add("gate", "warn", "ゲート試験に不合格: " + "; ".join(gate["reasons"][:2]))
 
     for session_id, recorded_hash in model["annotations"].items():
         current = sessions_by_id.get(session_id, {}).get("annotation_hash")

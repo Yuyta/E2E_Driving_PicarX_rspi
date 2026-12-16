@@ -151,8 +151,38 @@ def set_property(widget, name: str, value) -> None:
     widget.style().polish(widget)
 
 
-def header(title: str, subtitle: str = "", mark: str = "P"):
-    """画面の上の帯。右側に部品を足せるように (帯, 右側のレイアウト) を返す"""
+def icon_pixmap(icon: str, color: str, size: int):
+    """色の付いた角丸の四角に、白い線のアイコン（24x24 の SVG の中身）を描く"""
+    from PySide6.QtCore import QByteArray, QRectF, Qt
+    from PySide6.QtGui import QColor, QPainter, QPixmap
+    from PySide6.QtSvg import QSvgRenderer
+
+    ratio = 2  # 高い解像度で描いて、拡大された画面でもにじまないようにする
+    side = size * ratio
+    pixmap = QPixmap(side, side)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor(color))
+    painter.drawRoundedRect(0, 0, side, side, side * 0.3, side * 0.3)
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" '
+        f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{icon}</svg>'
+    )
+    inset = side * 0.2
+    QSvgRenderer(QByteArray(svg.encode("utf-8"))).render(
+        painter, QRectF(inset, inset, side - 2 * inset, side - 2 * inset)
+    )
+    painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
+
+
+def header(title: str, subtitle: str = "", mark: str = "P", icon_svg: str = ""):
+    """画面の上の帯。右側に部品を足せるように (帯, 右側のレイアウト) を返す。
+
+    icon_svg は画面の目的を表す線のアイコン（24x24 の SVG の中身）。なければ mark の文字"""
     from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
 
     bar = QFrame()
@@ -162,6 +192,8 @@ def header(title: str, subtitle: str = "", mark: str = "P"):
     row.setSpacing(12)
     icon = QLabel(mark)
     icon.setObjectName("headerMark")
+    if icon_svg:
+        icon.setPixmap(icon_pixmap(icon_svg, ACCENT, 36))
     row.addWidget(icon)
     text = QVBoxLayout()
     text.setSpacing(0)

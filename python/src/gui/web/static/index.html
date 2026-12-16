@@ -49,12 +49,30 @@
         <h1 id="page-title">概要</h1>
         <div class="topbar-right">
           <span id="robot-pill" class="pill neutral" title="Pi の API サーバーへの接続"><span class="dot"></span>Pi 確認中…</span>
-          <button id="refresh" class="ghost small" type="button" title="最新の状態を読み直す">更新</button>
-          <button id="estop" class="estop" type="button" title="車体を緊急停止し、動いている走行ジョブも止める">■ 緊急停止</button>
+          <button id="chat-toggle" class="ghost small" type="button" title="使い方や記録をチャットで聞く" aria-controls="chat" aria-expanded="false"><i data-icon="chat"></i><span>チャット</span></button>
+          <button id="refresh" class="ghost small" type="button" title="モデル・データ・走行の記録を読み直して、この画面に反映します"><i data-icon="reload"></i><span>表示を最新に</span></button>
+          <button id="estop-reset" type="button" hidden>停止を解除</button>
+          <button id="estop" class="estop" type="button" title="車をすぐに止めます。走行中のジョブも止まり、解除するまで車は走りません">■ 車を緊急停止</button>
         </div>
       </header>
       <main id="view" tabindex="-1"></main>
     </div>
+    <aside id="chat" class="chat" aria-label="チャット" hidden>
+      <header>
+        <h2>チャット</h2>
+        <button id="chat-new" class="ghost small" type="button">新しいチャット</button>
+        <button id="chat-history" class="ghost small" type="button" aria-pressed="false">履歴</button>
+        <button id="chat-close" class="ghost icon-only" type="button" aria-label="チャットを閉じる">×</button>
+      </header>
+      <div id="chat-log" class="chat-log" aria-live="polite"></div>
+      <form id="chat-form">
+        <textarea id="chat-text" rows="2" maxlength="500" placeholder="使い方や記録を聞く（Enter で送信、Shift+Enter で改行）" aria-label="質問"></textarea>
+        <div class="chat-foot">
+          <label>AI <select id="chat-model"></select></label>
+          <button type="submit">送信</button>
+        </div>
+      </form>
+    </aside>
   </div>
   <div id="modal-root"></div>
   <div id="toasts" aria-live="polite"></div>

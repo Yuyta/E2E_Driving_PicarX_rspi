@@ -1,7 +1,7 @@
 /* PiCar-X Control Center — 外部のライブラリを使わない画面（サーバーは src/gui/web/server.py） */
 "use strict";
 
-const TOKEN = document.querySelector('meta[name="picarx-token"]').content;
+let TOKEN = document.querySelector('meta[name="picarx-token"]').content;
 const STAGES = {
   candidate: "候補",
   approved: "有効",
@@ -67,6 +67,8 @@ const ICONS = {
   play: '<path d="M7 4l13 8-13 8z"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-8 8H4l2-3.2A8 8 0 1 1 21 12z"/><path d="M9 10.5h7M9 14h4"/>',
+  reload: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
 };
 document.querySelectorAll("i[data-icon]").forEach((i) => {
@@ -219,12 +221,35 @@ function setPagePhase(route) {
 
 /* ------------------------------------------------------------------ api */
 
+/* トークンはサーバーの起動ごとに変わる。開いたままの画面から緊急停止も送れるよう、新しいトークンを
+   受け取って送り直す（断られた要求は何も実行していないので、2回は動かない） */
+let renewing = null;
+let restarted = false; // 画面のファイルも新しいかもしれないので、次に画面を移る時に読み直す
+function renewToken() {
+  renewing ||= (async () => {
+    try {
+      const page = new DOMParser().parseFromString(await (await fetch("/", { cache: "no-store" })).text(), "text/html");
+      const token = page.querySelector('meta[name="picarx-token"]')?.content;
+      if (!token || token === TOKEN) return false;
+      TOKEN = token;
+      restarted = true;
+      return true;
+    } finally { renewing = null; }
+  })();
+  return renewing;
+}
+
 async function api(path, { method = "GET", body } = {}) {
-  const headers = { "X-PicarX-Token": TOKEN };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const send = () => {
+    const headers = { "X-PicarX-Token": TOKEN };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  };
   let res;
   try {
-    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const used = TOKEN;
+    res = await send();
+    if (res.status === 401 && (used !== TOKEN || await renewToken())) res = await send();
   } catch {
     // ブラウザの「Failed to fetch」はサーバーに届かなかった時に出る
     throw new Error("Control Center のサーバーが止まっています。`uv run python -m src.gui.web` で起動し直し、ページを開き直してください");
@@ -420,13 +445,13 @@ function table(cols, rows, { onRow, empty = "データがありません", sortK
 
 /* ------------------------------------------------------------------ modal */
 
-function modal({ title, body, actions }) {
+function modal({ title, body, actions, wide }) {
   const root = document.getElementById("modal-root");
   const close = () => { root.replaceChildren(); document.removeEventListener("keydown", onKey); };
   const onKey = (e) => { if (e.key === "Escape") close(); };
   document.addEventListener("keydown", onKey);
   const back = h("div", { class: "modal-back", onclick: (e) => { if (e.target === back) close(); } },
-    h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
+    h("div", { class: wide ? "modal wide" : "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
       h("header", {}, h("h2", {}, title)),
       h("div", { class: "body" }, body),
       h("footer", {}, actions(close))));
@@ -544,7 +569,7 @@ async function launch(workflowId, presetArgs) {
   const warnBox = h("div", { class: "warn-box small", hidden: true }, "このモデルはまだ「有効」ではありません。先に採否を決めることを勧めます。");
   const current = () => composeArgs(rest.value, fields);
   const refresh = () => {
-    preview.textContent = `python -m ${wf.module} ${current()}`;
+    preview.textContent = `uv run python -m ${wf.module} ${current()}`;
     const m = /models\/([A-Za-z0-9_.-]+)/.exec(current());
     warnBox.hidden = !(wf.id === "deploy_push" && m && !approved.includes(m[1]));
   };
@@ -631,25 +656,6 @@ function stat(label, value, unit, foot) {
   return h("div", { class: "card stat" }, h("span", { class: "label" }, label), h("span", { class: "value" }, value, unit ? h("small", {}, unit) : null), foot ? h("span", { class: "foot" }, foot) : null);
 }
 
-function collectAlerts(c) {
-  const alerts = [];
-  for (const m of c.models) {
-    for (const ch of m.checks) if (ch.level !== "ok") alerts.push({ level: ch.level, text: `${m.version}: ${ch.message}`, href: `#/models/${m.version}` });
-    if (m.stage === "candidate") alerts.push({ level: "info", text: `${m.version} の採否が未判断です`, href: `#/models/${m.version}` });
-    if (m.field.body_mismatch) alerts.push({ level: "warn", text: `${m.version}: 学習時と違う車体での走行が ${m.field.body_mismatch} 件`, href: `#/models/${m.version}?tab=走行・デプロイ` });
-    if (m.field.fingerprint_mismatch) alerts.push({ level: "error", text: `${m.version}: 学習データのハッシュが合わない走行が ${m.field.fingerprint_mismatch} 件`, href: `#/models/${m.version}` });
-  }
-  const inc = c.summary.incomplete_sessions || [];
-  if (inc.length) alerts.push({ level: "warn", text: `ラベルのないセッションが ${inc.length} 件: ${inc.map((x) => x.session_id).join(", ")}`, href: "#/data" });
-  if (c.summary.unused_sessions.length) alerts.push({ level: "info", text: `どのモデルの学習にも使っていないセッションが ${c.summary.unused_sessions.length} 件`, href: "#/data" });
-  const dep = c.summary.deployed, run = c.summary.last_pi_run;
-  if (c.summary.body_error) alerts.push({ level: "error", text: `configs/body.toml を読めません: ${c.summary.body_error}`, href: "#/body" });
-  else if (!(c.bodies || []).length) alerts.push({ level: "info", text: "車体の版が未登録です。車体の画面で登録してください", href: "#/body" });
-  if (dep.version && run && run.model_version !== dep.version) alerts.push({ level: "warn", text: `デプロイの記録 ${dep.version} と Pi の最後の走行の版 ${run.model_version} が違います`, href: "#/deploy" });
-  if (dep.version && !c.models.find((m) => m.version === dep.version)?.usable) alerts.push({ level: "warn", text: `Pi で使用中の ${dep.version} は「有効」ではありません`, href: `#/models/${dep.version}` });
-  return alerts;
-}
-
 /** 開発の流れ（MLOps のフェーズ）ごとの今の状態。押すとそのフェーズの画面へ */
 function pipeline(c) {
   const sm = c.summary;
@@ -682,7 +688,7 @@ async function viewOverview(root) {
       fact("Pi の最後の走行で使った版", sm.last_pi_run?.model_version, sm.last_pi_run ? `${fmtDate(sm.last_pi_run.started_at)} の走行` : "走行の記録なし"),
       fact("最新のモデル", sm.latest, latest ? `${fmtDate(latest.created_at)} 作成・${STAGES[latest.stage]}` : ""),
       fact("最新の有効なモデル", sm.latest_approved, sm.latest_approved ? "採用済みでトレーサビリティに誤りなし" : "まだない")));
-  const alerts = collectAlerts(c);
+  const alerts = c.alerts;
   const jobs = await api("/jobs");
   root.append(
     h("p", { class: "lead" }, "データ収集から学習、評価、デプロイ、実走行までを管理します。"),
@@ -898,11 +904,11 @@ function modelEval(m, c) {
     m.evaluation ? card("オフライン評価", "", h("dl", { class: "kv" }, Object.entries(m.evaluation).flatMap(([k, val]) => [h("dt", { class: "mono" }, k), h("dd", {}, typeof val === "number" ? fmt(val, 4) : JSON.stringify(val))]))) : null);
 }
 
-// 門番の試験（gate.json）。合格しないモデルは deploy.pi が Pi へ送らない
+// ゲート試験（gate.json）。合格しないモデルは deploy.pi が Pi へ送らない
 function gateCard(m) {
   const g = m.gate;
-  const sub = "門番のタグの場面を1フレームずつ採点";
-  if (!g) return card("門番の試験", sub, h("div", { class: "empty" }, "未実施。Pi へ送る時に試します"));
+  const sub = "ゲート試験のタグの場面を1フレームずつ採点";
+  if (!g) return card("ゲート試験", sub, h("div", { class: "empty" }, "未実施。Pi へ送る時に試します"));
   const kinds = [["left", "左へ避ける"], ["right", "右へ避ける"], ["straight", "まっすぐ"]];
   const rows = kinds.filter(([k]) => g.by_kind[k]?.cases).map(([k, label]) => {
     const kind = g.by_kind[k];
@@ -912,7 +918,7 @@ function gateCard(m) {
         [null, g.baseline_version || "比べる元", base?.rate == null ? "—" : `${fmt(base.rate * 100, 0)}%`]] };
   });
   const verdict = !g.current ? "試した後にモデルが変わった" : g.passed ? "合格" : "不合格";
-  return card("門番の試験", sub, h("div", { class: "stack" },
+  return card("ゲート試験", sub, h("div", { class: "stack" },
     h("div", { class: "row" }, h("b", {}, verdict), h("span", { class: "muted small" }, `${fmtInt(g.cases)} フレーム・${fmtDate(g.tested_at, true)}`
       + (g.regressed_frames ? `・前は合格して今回不合格 ${fmtInt(g.regressed_frames)}` : ""))),
     rows.length ? hbars(rows, { max: 1, title: "種類ごとの合格率" }) : null,
@@ -1252,16 +1258,20 @@ function runsTable(runs) {
   ], runs, { onRow: (r) => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`), empty: "走行の記録はありません。「走行記録の取り込み」で Pi から取り込みます" });
 }
 
-/* 地図（src/e2e/mapping/replay.py と同じ描き直し）。格子は 1 m ごと */
+/* 地図（絵と凡例は src/e2e/mapping/picture.py が作る） */
 const MAP_DRIFT_DPS = 14; // 2026-11 の床の走行で、舵 0 のまま毎秒約 14° 左へ曲がっていた
-function mapLegend() {
-  const item = (color, text, box = true) => h("span", {}, h("i", { class: box ? "box" : "", style: { background: color } }), text);
-  return h("div", { class: "legend" },
-    item("rgb(216,240,216)", "通れた"), item("rgb(255,102,51)", "物がある"), item("rgb(40,45,50)", "まだ分からない"),
-    item("rgb(50,200,240)", "通った道", false), item("rgb(0,120,255)", "最後の位置と向き"), h("span", {}, "格子は 1 m"));
+function mapLevels(levels) {
+  return h("div", { class: "map-shares" },
+    h("div", { class: "map-bar", "aria-hidden": "true" }, levels.map((l) => h("i", { style: { width: `${l.share * 100}%`, background: l.color } }))),
+    h("div", { class: "small" }, levels.map((l) => h("span", {}, `${l.text} `, h("b", {}, `${fmt(l.share * 100, 0)}%`)))));
 }
-function mapImage(src, alt) {
-  return h("img", { class: "map-img", src, alt });
+function mapPanels(m, name) {
+  return [
+    ...m.panels.map((p) => card(p.title, p.mode === "quality" ? `計測 ${fmt(m.seen_m2, 1)} m²` : "",
+      h("img", { class: "map-img", src: p.image, alt: `${name} の${p.title}` }),
+      p.mode === "quality" ? mapLevels(m.levels) : null,
+      h("div", { class: "legend" }, p.legend.map((i) => h("span", {}, h("img", { src: i.image, alt: "" }), i.text))))),
+    m.note ? h("p", { class: "muted small" }, m.note) : null];
 }
 function segButtons(options, current, onPick) {
   const wrap = h("div", { class: "seg", role: "group" });
@@ -1287,13 +1297,13 @@ async function viewRun(root, [runId], query) {
       const m = await api(`/runs/${encodeURIComponent(runId)}/map?${q}`);
       const s = m.summary;
       body.replaceChildren(
-        card("地図", "指令からの推定", mapLegend(), mapImage(m.image, `走行 ${runId} の地図`)),
-        h("div", { class: "stack" },
+        ...mapPanels(m, `走行 ${runId}`).filter(Boolean),
+        ...[
           card("要点", "", h("dl", { class: "kv" },
-            h("dt", {}, "推定の道のり"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
-            h("dt", {}, "動いた時間"), h("dd", {}, `自律 ${fmt(s.auto_s, 1)} 秒、人の操作 ${fmt(s.human_s, 1)} 秒`),
-            h("dt", {}, "向きの変化の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
-            h("dt", {}, "舵を切っていた時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
+            h("dt", {}, "推定距離"), h("dd", {}, `${fmt(s.path_m, 2)} m`),
+            h("dt", {}, "走行時間"), h("dd", {}, `自律走行 ${fmt(s.auto_s, 1)} 秒、手動操縦 ${fmt(s.human_s, 1)} 秒`),
+            h("dt", {}, "旋回量の合計"), h("dd", {}, `${s.heading_change_deg >= 0 ? "+" : ""}${fmt(s.heading_change_deg, 0)}°（左回りが正）`),
+            h("dt", {}, "操舵時間"), h("dd", {}, `右 ${fmt(s.right_turn_s, 1)} 秒、左 ${fmt(s.left_turn_s, 1)} 秒`),
             h("dt", {}, "記録"), h("dd", {}, `${fmtInt(s.steps)} 件`),
             s.skipped_takeovers.length ? [h("dt", {}, "飛ばした引き継ぎ"), h("dd", {}, `${s.skipped_takeovers.join(", ")}（開始時刻が不明）`)] : null,
             h("dt", {}, "校正"), h("dd", {}, `速度 1 あたり ${fmt(m.calibration.cm_s_per_unit, 3)} cm/s、ホイールベース ${fmt(m.calibration.wheelbase_cm, 1)} cm`))),
@@ -1301,19 +1311,19 @@ async function viewRun(root, [runId], query) {
             h("dt", {}, "モデル"), h("dd", {}, run.model_version ? h("a", { class: "mono", href: `#/models/${run.model_version}` }, run.model_version) : "—"),
             h("dt", {}, "開始"), h("dd", {}, fmtDate(run.started_at)),
             h("dt", {}, "介入"), h("dd", {}, `人 ${run.human} 回、安全機能 ${run.safety} 回`),
-            h("dt", {}, "終わった理由"), h("dd", {}, run.end_reason || "—"))) : null));
+            h("dt", {}, "終わった理由"), h("dd", {}, run.end_reason || "—"))) : null].filter(Boolean));
     } catch (err) {
       body.replaceChildren(h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `地図を描けません: ${err.message}`)));
     }
   };
   root.append(h("div", { class: "stack" },
-    h("p", { class: "lead" }, "記録した速度と舵角から道を推定し、前方の距離を書いた地図です。空転や舵のずれの分、実際の道とずれます。"),
+    h("p", { class: "lead" }, "自己位置は指令値からの推定。地図全体の歪みは信頼度に含みません。"),
     h("div", { class: "row" },
       h("a", { class: "small", href: "#/runs" }, "← 走行記録"),
-      h("span", { class: "muted small" }, "舵の中心のずれ"),
-      segButtons([[0, "補正しない"], [MAP_DRIFT_DPS, `左へ ${MAP_DRIFT_DPS}°/秒`]], drift === MAP_DRIFT_DPS ? MAP_DRIFT_DPS : drift ? drift : 0, (v) => { drift = v; load(); }),
-      h("span", { class: "muted small" }, "人の操作"),
-      segButtons([[true, "含める"], [false, "含めない"]], corrections, (v) => { corrections = v; load(); })),
+      h("span", { class: "muted small" }, "舵ずれ補正"),
+      segButtons([[0, "なし"], [MAP_DRIFT_DPS, `左 ${MAP_DRIFT_DPS} 度/秒`]], drift === MAP_DRIFT_DPS ? MAP_DRIFT_DPS : drift ? drift : 0, (v) => { drift = v; load(); }),
+      h("span", { class: "muted small" }, "手動操縦"),
+      segButtons([[true, "含む"], [false, "除く"]], corrections, (v) => { corrections = v; load(); })),
     body));
   await load();
 }
@@ -1325,7 +1335,8 @@ function savedMapsCard(maps) {
       const m = await api(`/maps/${encodeURIComponent(row.name)}`);
       modal({
         title: `地図 ${m.name}`,
-        body: [h("div", { class: "muted small" }, `${fmt(m.size_m, 1)} m 四方、探索済み ${fmt(m.explored * 100, 1)}%`), mapLegend(), mapImage(m.image, `地図 ${m.name}`)],
+        wide: m.panels.length > 1,
+        body: [h("div", { class: "muted small" }, `${fmt(m.size_m, 1)} m 四方、探索済み ${fmt(m.explored * 100, 1)}%`), h("div", { class: `grid map-grid${m.panels.length > 1 ? "" : " one"}` }, mapPanels(m, `地図 ${m.name}`))],
         actions: (close) => [h("button", { type: "button", onclick: close }, "閉じる")],
       });
     } catch (err) { toast(err.message, "error"); }
@@ -1497,7 +1508,7 @@ async function viewDeploy(root) {
   const sm = c.summary;
   const deps = [...(c.deployments || [])].reverse();
   const ACTION = { push: "デプロイして使用中に", install: "デプロイのみ", rollback: "戻した" };
-  const alerts = collectAlerts(c).filter((a) => a.href === "#/deploy" || /Pi で使用中/.test(a.text));
+  const alerts = c.alerts.filter((a) => a.href === "#/deploy" || /Pi で使用中/.test(a.text));
   const models = [...c.models].sort((a, b) => Number(b.usable) - Number(a.usable) || String(b.version).localeCompare(String(a.version)));
   root.append(h("div", { class: "stack" },
     h("p", { class: "lead" }, "有効なモデルを Pi へ送り、使用中にします。問題があれば1つ前の版へ戻せます。"),
@@ -1604,7 +1615,7 @@ async function viewJob(root, [id]) {
 /* ------------------------------------------------------------------ views: manual */
 
 // 画面（ウィンドウ）のツールは、マニュアルの画面の説明へつなぐ
-const MANUAL_GUI = { app: "gui-app", collector: "gui-collector", data_viewer: "gui-viewer" };
+const MANUAL_GUI = { app: "gui-app", collector: "gui-collector", data_viewer: "gui-viewer", place_carry: "gui-places" };
 const manualHref = (id) => `#/manual?s=${MANUAL_GUI[id] || `tool-${id}`}`;
 
 async function viewManual(root, _p, query) {
@@ -1667,6 +1678,7 @@ async function pollRobot(once) {
   try {
     const r = await api("/robot/status");
     state.robot = r;
+    document.getElementById("estop-reset").hidden = !(r.online && r.status.emergency_stop);
     if (r.online) {
       const st = r.status;
       const bat = st.sensors?.battery?.voltage;
@@ -1694,21 +1706,214 @@ async function pollJobs() {
   setTimeout(pollJobs, 3000);
 }
 document.getElementById("estop").addEventListener("click", async () => {
-  try {
-    const r = await api("/robot/emergency_stop", { method: "POST", body: {} });
-    toast(`${r.robot}${r.stopped_jobs.length ? `・走行ジョブ ${r.stopped_jobs.length} 件を停止` : ""}`, r.ok ? "" : "error");
-    if (r.ok) {
-      modal({
-        title: "緊急停止中",
-        body: [h("div", {}, "Pi は緊急停止の状態です。解除するまで走行は拒否されます。"), h("div", { class: "muted small" }, "周囲の安全を確かめてから解除してください。")],
-        actions: (close) => [
-          h("button", { type: "button", class: "ghost", onclick: close }, "このまま"),
-          h("button", { type: "button", onclick: async () => { try { const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} }); toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error"); close(); } catch (err) { toast(err.message, "error"); } } }, "解除する"),
-        ],
-      });
-    }
-  } catch (err) { toast(err.message, "error"); }
+  try { showEstop(await api("/robot/emergency_stop", { method: "POST", body: {} })); } catch (err) { toast(err.message, "error"); }
 });
+/** 緊急停止の結果。ボタンとチャットの「止めて」で同じものを出す */
+function showEstop(r) {
+  toast(`${r.robot}${r.stopped_jobs.length ? `・走行ジョブ ${r.stopped_jobs.length} 件を停止` : ""}`, r.ok ? "" : "error");
+  if (r.ok) { confirmReset(); pollRobot(true); }
+}
+/** 緊急停止を解除するか聞く。停止のボタンとは別にして、押し間違えて解除しないようにする */
+function confirmReset() {
+  modal({
+    title: "車を緊急停止しています",
+    body: [h("div", {}, "解除するまで、車は走りません。"), h("div", { class: "muted small" }, "解除しても、車は動き出しません。周りの安全を確かめてから解除してください。")],
+    actions: (close) => [
+      h("button", { type: "button", class: "ghost", onclick: close }, "止めたままにする"),
+      h("button", { type: "button", onclick: async () => {
+        try {
+          const x = await api("/robot/emergency_stop/reset", { method: "POST", body: {} });
+          toast(x.ok ? "緊急停止を解除しました" : `解除できません（${x.error}）`, x.ok ? "" : "error");
+          close();
+          pollRobot(true);
+        } catch (err) { toast(err.message, "error"); }
+      } }, "停止を解除"),
+    ],
+  });
+}
+document.getElementById("estop-reset").addEventListener("click", confirmReset);
+
+/* ------------------------------------------------------------------ chat (統合チャット) */
+
+// 使い方と記録に答える。見るだけで、車は動かさない（「止めて」だけは緊急停止と同じ）。
+// 答えと履歴は src/operator_chat/。履歴はサーバーが data/chats に残す
+const chat = {
+  panel: document.getElementById("chat"),
+  toggle: document.getElementById("chat-toggle"),
+  log: document.getElementById("chat-log"),
+  text: document.getElementById("chat-text"),
+  model: document.getElementById("chat-model"),
+  history: document.getElementById("chat-history"),
+  id: "",
+  messages: [],
+  // 答えを待っている会話。履歴から開き直しても、待っている質問を出す
+  waiting: new Map(),
+  ready: false,
+};
+const CHAT_EXAMPLES = ["Pi で使っているモデルはどれ？", "確認した方がいいことはある？", "モデルを Pi へ送るには？", "ゲート試験の合格の条件は？"];
+// 選んだ AI の説明。画面には出さず、マウスを重ねた時だけ出す
+const CHAT_MODEL_HELP = {
+  gemini: "質問とこれまでのやり取り、答えに使う記録の数値、説明書・仕様書の抜粋を Gemini へ送ります",
+  local: "PC の中だけで答えます（外へは送りません）",
+};
+const stored = (store, key, value) => {
+  try { if (value === undefined) return store.getItem(key); store.setItem(key, value); } catch { /* 保存できなくても使える */ }
+  return null;
+};
+
+/** 返事の文字を画面の部品にする。使うのは段落、箇条書き、表、`コード`、**太字** だけ（HTML は入れない） */
+function richText(text) {
+  const inline = (t) => t.split(/(`[^`]+`|\*\*[^*]+\*\*)/).map((part) =>
+    part.startsWith("`") && part.length > 2 ? h("code", {}, part.slice(1, -1))
+      : part.startsWith("**") && part.length > 4 ? h("b", {}, part.slice(2, -2)) : part);
+  const out = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (line.startsWith("|")) {
+      const rows = [];
+      for (; i < lines.length && lines[i].trim().startsWith("|"); i++) {
+        const cells = lines[i].trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+        if (!cells.every((c) => /^:?-+:?$/.test(c))) rows.push(cells);
+      }
+      i--;
+      out.push(h("div", { class: "chat-table" }, h("table", {},
+        h("thead", {}, h("tr", {}, rows[0].map((c) => h("th", {}, inline(c))))),
+        h("tbody", {}, rows.slice(1).map((r) => h("tr", {}, r.map((c) => h("td", {}, inline(c)))))))));
+      continue;
+    }
+    const item = line.match(/^(?:[-*・]|\d+[.)])\s+(.*)$/);
+    if (item) {
+      const tag = /^\d/.test(line) ? "ol" : "ul";
+      const last = out[out.length - 1];
+      const list = last?.tagName === tag.toUpperCase() ? last : h(tag);
+      if (list !== last) out.push(list);
+      list.append(h("li", {}, inline(item[1])));
+      continue;
+    }
+    out.push(h("p", {}, inline(line.replace(/^#+\s*/, ""))));
+  }
+  return out;
+}
+
+function chatMessage(m) {
+  if (m.role === "user") return h("div", { class: "chat-msg user" }, m.text);
+  if (m.pending) return h("div", { class: "chat-msg" }, h("span", { class: "spinner" }), " 考えています…");
+  return h("div", { class: `chat-msg ${m.kind === "error" || (m.kind === "stop" && !m.ok) ? "error" : ""}` },
+    richText(m.text),
+    (m.notes || []).map((n) => h("div", { class: "chat-note" }, healthBadge("warn"), h("span", {}, n))),
+    m.sources?.length ? h("div", { class: "chat-sources" }, h("span", { class: "muted" }, "根拠"),
+      m.sources.map((src) => (src.href ? h("a", { href: src.href, onclick: () => { if (innerWidth <= 900) openChat(false); } }, src.title) : h("span", {}, src.title)))) : null);
+}
+function drawChat() {
+  chat.history.setAttribute("aria-pressed", "false");
+  chat.log.replaceChildren(...(chat.messages.length ? chat.messages.map(chatMessage) : [
+    h("div", { class: "chat-empty" },
+      h("p", {}, "使い方と今の仕様、モデル・データ・走行の記録に答えます。"),
+      CHAT_EXAMPLES.map((q) => h("button", { type: "button", class: "ghost small", onclick: () => askChat(q) }, q)))]));
+  chat.log.scrollTop = chat.log.scrollHeight;
+}
+/** 会話を切り替える。id がなければ新しい会話を始める（前の会話は履歴に残る） */
+function showChat(id, messages) {
+  chat.id = id || crypto.randomUUID();
+  chat.messages = messages || [];
+  stored(sessionStorage, "picarx-chat-id", chat.id);
+  drawChat();
+}
+const chatReply = (r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes });
+async function loadChat(id) {
+  if (chat.waiting.has(id)) return showChat(id, chat.waiting.get(id));
+  const { turns } = await api(`/chats/${id}`);
+  if (chat.waiting.has(id)) return; // 読み込む間に質問した
+  showChat(id, turns.flatMap((t) => [{ role: "user", text: t.question }, chatReply(t.reply)]));
+}
+async function drawHistory() {
+  const saved = await api("/chats");
+  // 最初の答えを待っている会話は、まだ保存されていない
+  const fresh = [...chat.waiting].filter(([id]) => !saved.some((c) => c.id === id)).map(([id, m]) => ({ id, title: m[0].text }));
+  const chats = [...fresh.reverse(), ...saved];
+  chat.history.setAttribute("aria-pressed", "true");
+  const open = (id) => loadChat(id).catch((err) => toast(err.message, "error"));
+  const remove = (c) => modal({
+    title: "チャットを削除",
+    body: h("p", {}, `「${c.title}」を履歴から削除します。元には戻せません。`),
+    actions: (close) => [
+      h("button", { type: "button", class: "ghost", onclick: close }, "やめる"),
+      h("button", { type: "button", class: "danger", onclick: async () => {
+        try {
+          await api(`/chats/${c.id}/delete`, { method: "POST", body: {} });
+          chat.waiting.delete(c.id);
+          close();
+          if (c.id === chat.id) showChat();
+          await drawHistory();
+        } catch (err) { toast(err.message, "error"); }
+      } }, "削除"),
+    ],
+  });
+  chat.log.replaceChildren(chats.length ? h("ul", { class: "chat-list" }, chats.map((c) => h("li", {},
+    h("button", { type: "button", class: "ghost", "aria-current": String(c.id === chat.id), onclick: () => open(c.id) },
+      h("span", {}, c.title), h("span", { class: "muted small" }, chat.waiting.has(c.id) ? "回答中" : fmtDate(c.updated_at))),
+    h("button", { type: "button", class: "ghost icon-only", title: "削除", "aria-label": `「${c.title}」を削除`, onclick: () => remove(c) }, "×"))))
+    : h("p", { class: "muted" }, "履歴はまだありません。"));
+  chat.log.scrollTop = 0;
+}
+async function askChat(text) {
+  text = text.trim();
+  if (!text) return;
+  // 前の答えを待っている間も送れる（「止めて」を待たせない）
+  const { id, messages } = chat;
+  const waiting = { role: "assistant", pending: true };
+  messages.push({ role: "user", text }, waiting);
+  chat.waiting.set(id, messages);
+  drawChat();
+  const done = (message) => {
+    Object.assign(waiting, message, { pending: false });
+    if (!messages.some((m) => m.pending)) chat.waiting.delete(id);
+    // 待っている間に、ほかの会話や履歴の一覧へ移っていれば、その画面のままにする
+    if (chat.id === id && chat.history.getAttribute("aria-pressed") !== "true") drawChat();
+  };
+  try {
+    const r = await api("/chat", { method: "POST", body: { text, chat: id, model: chat.model.value || "gemini" } });
+    done(chatReply(r));
+    if (r.saved === false) toast("このやり取りを履歴に保存できませんでした", "error");
+    if (r.stop) showEstop(r.stop);
+  } catch (err) { done({ text: err.message, kind: "error" }); }
+}
+async function openChat(open) {
+  chat.panel.hidden = !open;
+  document.body.classList.toggle("chat-open", open);
+  chat.toggle.setAttribute("aria-expanded", String(open));
+  stored(sessionStorage, "picarx-chat-open", open ? "1" : "");
+  if (!open) return;
+  if (chat.ready) return;
+  try {
+    const r = await api("/chat");
+    chat.model.replaceChildren(...r.models.map((m) => h("option", { value: m.id }, m.label)));
+    const saved = stored(localStorage, "picarx-chat-model");
+    chat.model.value = r.models.some((m) => m.id === saved) ? saved : r.default;
+    chat.ready = true;
+    syncChatModel();
+  } catch (err) { toast(err.message, "error"); }
+}
+function syncChatModel() { chat.model.title = CHAT_MODEL_HELP[chat.model.value] || ""; }
+chat.toggle.addEventListener("click", async () => { const open = chat.panel.hidden; await openChat(open); if (open) chat.text.focus(); });
+document.getElementById("chat-close").addEventListener("click", () => { openChat(false); chat.toggle.focus(); });
+document.getElementById("chat-new").addEventListener("click", () => { showChat(); chat.text.focus(); });
+chat.history.addEventListener("click", () => {
+  if (chat.history.getAttribute("aria-pressed") === "true") drawChat();
+  else drawHistory().catch((err) => toast(err.message, "error"));
+});
+chat.model.addEventListener("change", () => { stored(localStorage, "picarx-chat-model", chat.model.value); syncChatModel(); });
+const sendChat = () => { const t = chat.text.value; chat.text.value = ""; askChat(t); };
+document.getElementById("chat-form").addEventListener("submit", (e) => { e.preventDefault(); sendChat(); });
+// 日本語の変換を決める Enter では送らない
+chat.text.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendChat(); } });
+// 画面を開き直しても、同じ会話を続ける
+const lastChat = stored(sessionStorage, "picarx-chat-id");
+showChat(lastChat);
+if (lastChat) loadChat(lastChat).catch(() => { /* まだ何も聞いていない会話 */ });
+if (stored(sessionStorage, "picarx-chat-open")) openChat(true);
 
 /* ------------------------------------------------------------------ views: settings */
 
@@ -1854,8 +2059,15 @@ async function render() {
     if (seq === renderSeq) view.replaceChildren(h("div", { class: "alert error" }, healthBadge("error"), h("span", {}, `読み込めません: ${err.message}`)));
   }
 }
-window.addEventListener("hashchange", render);
-document.getElementById("refresh").addEventListener("click", async () => { await loadCatalog(true); render(); toast("最新の状態を読み直しました"); });
+window.addEventListener("hashchange", () => {
+  if (restarted && !chat.text.value && !chat.waiting.size) return location.reload();
+  render();
+});
+document.getElementById("refresh").addEventListener("click", async (e) => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  try { await loadCatalog(true); render(); toast("表示を最新にしました"); } catch (err) { toast(err.message, "error"); } finally { button.disabled = false; }
+});
 document.getElementById("menu-toggle").addEventListener("click", () => document.body.classList.toggle("menu-open"));
 // 表示の明暗の切り替え。ボタンには押すと何になるかを出す（「テーマ」だけでは分からないため）
 const themeButton = document.getElementById("theme-toggle");

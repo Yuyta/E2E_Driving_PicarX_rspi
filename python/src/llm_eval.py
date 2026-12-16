@@ -27,6 +27,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from src.agents.body_context import format_body_context
 from src.agents.graph import CONTEXT_HEADER, ROUTER_PROMPT
 from src.agents.local_agent import ACTION_SCHEMA, MAX_REPLY_TOKENS, LocalAgent
+from src.agents.place_talk import PlaceTalk
+from src.e2e.places.graph import PlaceStore
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
 from src.models import RobotStatus
@@ -202,6 +204,16 @@ def status_client() -> AsyncMock:
     return client
 
 
+def eval_places() -> PlaceTalk:
+    """評価だけで使う、空の場所の記憶。
+
+    渡さないと既定のファイルを使い、評価の「ここは書斎だよ」が利用者の家の場所の記録に書かれる
+    （2026-12-16 に起きた）
+    """
+    folder = Path(tempfile.mkdtemp(prefix="picarx_eval_"))
+    return PlaceTalk(PlaceStore(folder / "graph.json"))
+
+
 async def run_local_case(llm, case: Case, directory: str, name: str) -> dict:
     calls: List[Tuple[str, dict]] = []
     tools = {
@@ -221,7 +233,13 @@ async def run_local_case(llm, case: Case, directory: str, name: str) -> dict:
 
     memory.remember_fact = remember
     memory.forget_fact = forget
-    agent = LocalAgent(llm=llm, status_client=status_client(), memory=memory, tools=tools)
+    agent = LocalAgent(
+        llm=llm,
+        status_client=status_client(),
+        memory=memory,
+        tools=tools,
+        places=eval_places(),
+    )
     started = time.perf_counter()
     result = await agent.ainvoke({"messages": [HumanMessage(content=case.text)]})
     elapsed = time.perf_counter() - started
@@ -321,7 +339,13 @@ async def run_conversation(model: Optional[str]) -> dict:
             original_remember(key, value)
 
         memory.remember_fact = remember
-        agent = LocalAgent(llm=llm, status_client=status_client(), memory=memory, tools=tools)
+        agent = LocalAgent(
+        llm=llm,
+        status_client=status_client(),
+        memory=memory,
+        tools=tools,
+        places=eval_places(),
+    )
         history: List = []
         for case in CONVERSATION:
             calls.clear()

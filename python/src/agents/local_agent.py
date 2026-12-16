@@ -14,12 +14,15 @@ import asyncio
 import json
 import re
 import sqlite3
-from typing import Dict, List, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional, Tuple
 
 import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from src.agents.body_context import REASON_TEXT, answer_state_question
+from src.agents.claims import false_claim
+from src.agents.clock import clock_answer
+from src.agents.learning_talk import LearningTalk
 from src.agents.place_talk import (
     LOCAL_ONLY,
     TEACH_ME,
@@ -27,6 +30,7 @@ from src.agents.place_talk import (
     PlaceTalk,
     shared_place_talk,
 )
+from src.agents.window_guide import GUIDE, guide, invented
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
 from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
@@ -92,11 +96,25 @@ action の意味:
 
 # 否定、過去の話、引用は、今動いてほしいという指示ではない
 NOT_A_REQUEST = re.compile(
-    r"ないで|なくて|するな|進むな|動くな|禁止|やめ|昨日|きのう|前回|先週|「|英語"
+    r"ないで|なくて|するな|進むな|動くな|禁止|やめ|昨日|きのう|前回|先週|「|英語|"
+    # 車ではなく物やデータの話。「前のモデルに戻して」で後ろへ、「走った地図を見せて」で前へ
+    # 動いていた（2026-12-16 の評価で分かった）
+    # 「前に進んで画面から離れて」のように、動き方をはっきり言っている時は動かす
+    r"バックアップ|"
+    r"^(?!.*(?:前[にへ](?:進|走|出)|前進|直進|後ろ[にへ]|うしろ[にへ]|後退|下がっ|バックし|曲が))"
+    r".*(?:モデル|データ|地図|記録|画面|設定|写真|ファイル|ラベル)|"
+    # 終わった話。「運動会で走って一番だった」で前へ動いていた
+    r"(?:た|でした|たよ|たね|たんだ|たんだよ|たけど)[。！!]*$"
+)
+# 忘れる頼みごと。「タイヤを替えた日はいつだっけ？」で記憶を消そうとしていた
+FORGET_WORDS = re.compile(
+    r"忘れ|わすれ|消[しせすそ]|けして|削除|取り消|取消|なかったこと|間違い|違う|ちがう"
 )
 MOTION_WORDS = {
     "forward": re.compile(
-        r"前に|前へ|前進|進ん|進め|進む|すすん|すすめ|まっすぐ|真っすぐ|直進|行って|走"
+        r"前に|前へ|前進|進ん|進め|進む|すすん|すすめ|まっすぐ|真っすぐ|直進|行って|"
+        # 「テスト走行の結果を一覧にして」で進まないよう、「走」だけでは前進とみなさない
+        r"走(?:って|れ|ろう|ろ$|行して|り(?:出し|続け|なさい|ましょう))|はしって"
     ),
     "backward": re.compile(r"後ろ|うしろ|後退|バック|下が|さが|戻|もど"),
     "left": re.compile(r"左|ひだり"),
@@ -142,7 +160,7 @@ class Reply(NamedTuple):
 
     text: str
     speech: Optional[str] = None
-    # 場所の話。あとで Gemini に切り替えても送らず、会話の記憶にも残さない
+    # 場所や学習状況の話。あとで Gemini に切り替えても送らず、会話の記憶にも残さない
     local_only: bool = False
 
 
@@ -151,6 +169,35 @@ def place_reply(reply: PlaceReply) -> Reply:
     if reply.detail:
         return Reply(f"{reply.text}（詳細: {reply.detail}）", reply.text, local_only=True)
     return Reply(reply.text, local_only=True)
+
+
+def fixed_reply(
+    places: PlaceTalk, learning: LearningTalk, text: str
+) -> Optional[Tuple[str, Reply]]:
+    """LLM を呼ばずに決まる返事と、その種類。どの AI でも、会話の最初にここを通る。
+
+    場所、自分の学習状況、担当外の質問の案内、日付と時刻。どれでもなければ None
+    """
+    place = places.handle(text)
+    if place is not None:
+        return place.kind, place_reply(place)
+    answer = learning.handle(text)
+    if answer is not None:
+        return "learning", Reply(answer, local_only=True)
+    guided = guide(text)
+    if guided is not None:
+        return "guide", Reply(guided)
+    clock = clock_answer(text)
+    if clock is not None:
+        return "clock", Reply(clock)
+    return None
+
+
+def checked_free_answer(question: str, answer: str) -> str:
+    """資料も記録も使わずに書いた返事を調べる。作り話なら、案内か正しい返事に替える"""
+    if invented(question, answer):
+        return GUIDE
+    return false_claim(answer) or answer
 
 
 def reply_message(reply: Reply) -> AIMessage:
@@ -261,8 +308,10 @@ class LocalAgent:
         sleep=asyncio.sleep,
         vision=None,
         places: Optional[PlaceTalk] = None,
+        learning: Optional[LearningTalk] = None,
     ):
         self._places = places or shared_place_talk()
+        self._learning = learning or LearningTalk()
         self._llm = llm or LLMFactory.create_local(
             temperature=0.0, format=ACTION_SCHEMA, num_predict=MAX_REPLY_TOKENS
         )
@@ -285,9 +334,9 @@ class LocalAgent:
 
     async def _respond(self, messages: List[BaseMessage], latest: HumanMessage) -> Reply | str:
         text = message_text(latest)
-        place = self._places.handle(text)
-        if place is not None:
-            return place_reply(place)
+        fixed = fixed_reply(self._places, self._learning, text)
+        if fixed is not None:
+            return fixed[1]
         # 「周りの様子どう？」は車体の状態ではなく、見える物を聞いている
         if is_look_question(text):
             return await self._look(text)
@@ -348,11 +397,12 @@ class LocalAgent:
     async def _execute(self, action: LocalAction, text: str) -> Reply | str:
         name = action.action
         if name == "reply":
-            return action.text or NOT_UNDERSTOOD
+            # 根拠がないので、この車や開発の話には答えず、していないことは言わない
+            return checked_free_answer(text, action.text) or NOT_UNDERSTOOD
         if name == "remember":
             return self._remember(action, text)
         if name == "forget":
-            return self._forget(action)
+            return self._forget(action) if FORGET_WORDS.search(text) else NOT_UNDERSTOOD
         if name == "stop":
             return await self._stop()
         if name == "look":

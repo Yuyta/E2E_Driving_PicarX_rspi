@@ -6,9 +6,13 @@ from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
-from src.agents.local_agent import message_text, place_reply, reply_message
+from src.agents.claims import false_claim
+from src.agents.learning_talk import LearningTalk
+from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
+from src.agents.profile import SCREEN_SECTION, profile_sections
 from src.agents.state import AgentState
+from src.agents.window_guide import GUIDE
 from src.config import ModelPreset, settings
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
@@ -23,8 +27,30 @@ ROUTER_PROMPT = (
     "あなたはPiCar-Xのメインコントローラです。ユーザーの指示を達成するために適切なツールを呼び出すか、"
     "簡潔に回答してください。\n行動や記憶の指示には、説明せず必ずツールを呼び出してください。\n"
     "あなたの返事はそのまま読み上げられます。今見えている物を聞かれたら look を使います。"
-    "look は細い物を見落とすので、走行してよいかの根拠にしないでください。"
+    "look は細い物を見落とすので、走行してよいかの根拠にしないでください。\n"
+    "あなたの名前は、参考情報に利用者が付けた名前があればその名前、なければ PiCar-X です。"
 )
+
+
+def router_prompt() -> str:
+    """Gemini への指示。会話・手動操作の画面の説明を付ける。
+
+    説明がないと「緊急停止のボタンはどこ？」に「ボタンはありません」と答えた（2026-12-16）。
+    自己紹介の資料の他の節は、NeuraCPU だけに当てはまる文（Web で調べる、など）があるので渡さない。
+    """
+    screen = profile_sections().get(SCREEN_SECTION)
+    if not screen:
+        return ROUTER_PROMPT
+    return (
+        f"{ROUTER_PROMPT}\n\n"
+        "下は、利用者が見ている会話・手動操作の画面の説明です。この画面の使い方を聞かれた時だけ使い、"
+        "短く答えてください。\n"
+        "この説明にない画面やツールの使い方、走行のモデルとデータの管理や記録、この車の仕様を"
+        f"聞かれたり頼まれたりしたら、返事は「{GUIDE}」だけにします。"
+        "開発の予定を聞かれたら、返事は「それは分かりません」だけにします。\n"
+        "「AI のモデルを選ぶ欄」は会話に使う AI のもので、走行のモデルとは別です。\n"
+        f"# {SCREEN_SECTION}\n{screen}"
+    )
 
 
 def with_context(messages: List[BaseMessage], context: str) -> List[BaseMessage]:
@@ -53,20 +79,37 @@ def memory_context(memory, messages: List[BaseMessage]) -> str:
         return ""
 
 
-def answer_place_talk(places: PlaceTalk, messages: List[BaseMessage]) -> Optional[AIMessage]:
-    """場所の話なら、LLM を呼ばずに返事を作る。ツールの結果を読むために戻ってきた時は見ない"""
+def answer_on_pc(
+    places: PlaceTalk, learning: LearningTalk, messages: List[BaseMessage]
+) -> Optional[AIMessage]:
+    """場所と自分の学習状況の話（Gemini へ送らない話題）、担当外の案内、日付は LLM を呼ばない。
+
+    ツールの結果を読むために戻ってきた時は見ない。
+    """
     latest = messages[-1] if messages else None
     if not isinstance(latest, HumanMessage):
         return None
-    reply = places.handle(message_text(latest))
-    if reply is None:
+    text = message_text(latest)
+    fixed = fixed_reply(places, learning, text)
+    if fixed is None:
         return None
-    report_route(reply.kind)
-    return reply_message(place_reply(reply))
+    report_route(fixed[0])
+    return reply_message(fixed[1])
+
+
+def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
+    """ツールを一度も使わずに「覚えました」などと言い切った返事を、正しい返事に替える"""
+    if response.tool_calls or not messages or not isinstance(messages[-1], HumanMessage):
+        return response
+    instead = false_claim(message_text(response))
+    if instead is None:
+        return response
+    report_route("false_claim")
+    return reply_message(Reply(instead))
 
 
 def without_local_only(messages: List[BaseMessage]) -> List[BaseMessage]:
-    """場所のやり取り（発言と返事）を、Gemini へ送る履歴から外す（ROADMAP の D-10）"""
+    """場所と学習状況のやり取り（発言と返事）を、Gemini へ送る履歴から外す（ROADMAP の D-10）"""
     result: List[BaseMessage] = []
     for message in messages:
         if isinstance(message, AIMessage) and message.additional_kwargs.get(LOCAL_ONLY):
@@ -78,7 +121,11 @@ def without_local_only(messages: List[BaseMessage]) -> List[BaseMessage]:
 
 
 def create_agent_graph(
-    preset: Optional[ModelPreset] = None, status_client=None, memory=None, places=None
+    preset: Optional[ModelPreset] = None,
+    status_client=None,
+    memory=None,
+    places=None,
+    learning=None,
 ):
     """会話 Agent を作る。Gemini は LLM とツール実行を往復する1つの Agent にする。
 
@@ -90,27 +137,32 @@ def create_agent_graph(
     if selected == ModelPreset.OLLAMA_LOCAL:
         from src.agents.local_agent import LocalAgent
 
-        return LocalAgent(status_client=status_client, memory=memory, places=places)
+        return LocalAgent(
+            status_client=status_client, memory=memory, places=places, learning=learning
+        )
     if selected == ModelPreset.NEURACPU:
         from src.agents.neuracpu_agent import NeuraCPUAgent
 
-        return NeuraCPUAgent(status_client=status_client, memory=memory, places=places)
+        return NeuraCPUAgent(
+            status_client=status_client, memory=memory, places=places, learning=learning
+        )
 
     llm = LLMFactory.create(preset=preset).bind_tools(ALL_TOOLS)
     place_talk = places or shared_place_talk()
+    learning_talk = learning or LearningTalk()
 
     async def agent_node(state: AgentState) -> dict:
-        place = answer_place_talk(place_talk, state["messages"])
-        if place is not None:
-            return {"messages": [place]}
+        answer = answer_on_pc(place_talk, learning_talk, state["messages"])
+        if answer is not None:
+            return {"messages": [answer]}
         # トークン節約: 会話履歴の圧縮適用
         compressed_msgs = optimizer.compress_history(without_local_only(state["messages"]))
         body_context = await fetch_body_context(status_client)
         recalled = memory_context(memory or get_memory_store(), state["messages"])
         sections = "\n\n".join(section for section in (body_context, recalled) if section)
-        system_prompt = SystemMessage(content=ROUTER_PROMPT)
+        system_prompt = SystemMessage(content=router_prompt())
         response = await llm.ainvoke([system_prompt] + with_context(compressed_msgs, sections))
-        return {"messages": [response]}
+        return {"messages": [checked(response, state["messages"])]}
 
     def route_after_agent(state: AgentState) -> Literal["tools", "__end__"]:
         last_msg = state["messages"][-1]

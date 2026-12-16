@@ -6,7 +6,8 @@ Pi はイベントを再起動まで一定数だけ保持する。PC が起動�
 from datetime import datetime, timezone
 from typing import Optional
 
-from src.agents.body_context import REASON_TEXT, REPORTED_STOP_REASONS
+from src.agents.body_context import REASON_TEXT
+from src.facts.body import REPORTED_STOP_REASONS
 from src.models import SafetyEvent
 
 DIRECTION_TEXT = {"forward": "前進中", "backward": "後退中"}

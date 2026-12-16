@@ -4,8 +4,9 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from src.agents import profile
 from src.agents.body_context import UNAVAILABLE_CONTEXT, fetch_body_context, format_body_context
-from src.agents.graph import ROUTER_PROMPT, create_agent_graph
+from src.agents.graph import ROUTER_PROMPT, create_agent_graph, router_prompt
 from src.config import ModelPreset
 from src.memory.store import MemoryStore
 from src.models import EventsResponse, RobotStatus, SafetyEvent
@@ -111,4 +112,18 @@ async def test_every_router_turn_sends_the_current_state_to_the_llm():
     assert "推測しないこと" in context
     # 発言と固定の指示には混ぜない
     assert sent[-1].content == "電池どう？"
-    assert sent[0].content == ROUTER_PROMPT
+    assert sent[0].content == router_prompt()
+
+
+def test_gemini_is_told_where_things_are_on_the_screen():
+    """説明がないと「緊急停止のボタンはありません」と答えた（2026-12-16）"""
+    prompt = router_prompt()
+    assert prompt.startswith(ROUTER_PROMPT)
+    assert "緊急停止のボタン" in prompt and "右上" in prompt
+    # NeuraCPU だけに当てはまる節は渡さない
+    assert "NeuraCPU" not in prompt and "Web で調べます" not in prompt
+
+
+def test_gemini_still_works_without_the_profile(monkeypatch, tmp_path):
+    monkeypatch.setattr(profile, "PROFILE_FILE", tmp_path / "none.md")
+    assert router_prompt() == ROUTER_PROMPT

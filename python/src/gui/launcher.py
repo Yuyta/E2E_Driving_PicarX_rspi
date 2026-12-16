@@ -5,9 +5,8 @@ import shlex
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QProcess, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
-from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -47,38 +46,13 @@ WEB_PORT = 8765
 __all__ = ["WORKFLOWS", "Workflow", "LauncherWindow"]
 
 
-def phase_pixmap(phase: Phase, size: int) -> QPixmap:
-    """フェーズの色の角丸の四角に、白い線のアイコンを描く（Control Center と同じ絵）"""
-    ratio = 2  # 高い解像度で描いて、拡大された画面でもにじまないようにする
-    pixmap = QPixmap(size * ratio, size * ratio)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.Antialiasing)
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(phase.color))
-    painter.drawRoundedRect(
-        0, 0, size * ratio, size * ratio, size * ratio * 0.3, size * ratio * 0.3
-    )
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" '
-        f'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{phase.icon}</svg>'
-    )
-    inset = size * ratio * 0.2
-    QSvgRenderer(QByteArray(svg.encode("utf-8"))).render(
-        painter, QRectF(inset, inset, size * ratio - 2 * inset, size * ratio - 2 * inset)
-    )
-    painter.end()
-    pixmap.setDevicePixelRatio(ratio)
-    return pixmap
-
-
 class PhaseBadge(QLabel):
     """フェーズのアイコン。色だけに頼らず、絵と名前でも見分けられるようにする"""
 
     def __init__(self, phase: Phase, size: int = 26):
         super().__init__()
         self.setFixedSize(size, size)
-        self.setPixmap(phase_pixmap(phase, size))
+        self.setPixmap(theme.icon_pixmap(phase.icon, phase.color, size))
         self.setToolTip(f"{phase.title}: {phase.summary}")
 
 
@@ -255,7 +229,7 @@ class ArgumentsDialog(QDialog):
             args = shlex.join(self.argument_list())
         except ValueError:
             args = "（引数の書き方を確認してください）"
-        self.preview.setText(f"実行するコマンド: python -m {self.workflow.module} {args}")
+        self.preview.setText(f"実行するコマンド: uv run python -m {self.workflow.module} {args}")
 
 
 class LauncherWindow(QMainWindow):

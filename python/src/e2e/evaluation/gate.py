@@ -1,11 +1,11 @@
-"""門番の試験（回帰テスト）: 新しいモデルを、選んだ場面で1フレームずつ採点する（ROADMAP の M3）
+"""ゲート試験（回帰テスト）: 新しいモデルを、選んだ場面で1フレームずつ採点する（ROADMAP の M3）
 
 データビューアで、過去にぶつかった、詰まった、避け損ねた場面と、普通にまっすぐ走れた場面に
-門番のタグを付けておく。新しいモデル（Pi へ送る `model.onnx`）をそのフレームで動かし、
+ゲート試験のタグを付けておく。新しいモデル（Pi へ送る `model.onnx`）をそのフレームで動かし、
 避ける側へ切るか、まっすぐの所で曲がらないかを採点する。`deploy.pi push` は合格しないモデルを
 送らない（理由を表示し、人が明示すれば送れる）。
 
-門番のタグ（データビューアの「タグ」の候補から選ぶ）:
+ゲート試験のタグ（データビューアの「タグ」の候補から選ぶ）:
     gate:left      左へ切るべき場面。舵角が -turn_min_deg 以下で合格
     gate:right     右へ切るべき場面。舵角が +turn_min_deg 以上で合格
     gate:straight  曲がらない場面。舵角の大きさが straight_max_deg 以下で合格
@@ -14,7 +14,7 @@
 モデルへ渡す意図はタグで決める（記録の意図と注釈の上書きは使わない）。左右へ避ける場面は
 その向きの意図、まっすぐの場面はおまかせ（any）。走行モデルは「障害物を避けて進む」技能で、
 どちらへ曲がるかは意図で受け取り、おまかせではまっすぐ進む（ROADMAP の D-6）。いつ、どちらへ
-曲がるかは Pi の避ける判断（`avoidance.rs`）が超音波で決める。そこで門番は「避ける向きを
+曲がるかは Pi の避ける判断（`avoidance.rs`）が超音波で決める。そこでゲート試験は「避ける向きを
 渡されたら、その向きへはっきり切るか」と「何も渡されない時に、勝手に曲がらないか」を確かめる。
 記録の意図は人がパッドで押していた向きで、場面の正解とは限らない（2026-11-24、v006 の結果が
 画像ではなく記録の意図でほぼ決まっていたので改めた）。
@@ -154,7 +154,7 @@ def collect_cases(
     data_dirs: Sequence[Union[str, Path]] = DEFAULT_DATA_DIRS,
     store: Optional[AnnotationStore] = None,
 ) -> Tuple[List[GateCase], List[str]]:
-    """門番のタグの付いたフレームを集める。(場面, 注意) を返す
+    """ゲート試験のタグの付いたフレームを集める。(場面, 注意) を返す
 
     無いフォルダは飛ばす。1つのフレームに矛盾するタグ（左と右など）があれば GateError。
     画像や記録のないフレームは注意に入れて飛ばす（消したセッションのタグが残っている時など）。
@@ -177,7 +177,7 @@ def collect_cases(
             expects = {GATE_TAGS[t] for t in entry.get("tags", []) if t in GATE_TAGS}
             if len(expects) > 1:
                 raise GateError(
-                    f"{session_dir.name}/{frame} に矛盾する門番のタグがあります: {sorted(expects)}"
+                    f"{session_dir.name}/{frame} のゲート試験のタグが矛盾: {sorted(expects)}"
                 )
             if expects:
                 tagged[frame] = expects.pop()
@@ -457,7 +457,7 @@ def report_is_current(report: Optional[Dict[str, Any]], model_dir: Union[str, Pa
 
 
 def summary_lines(report: Dict[str, Any]) -> List[str]:
-    lines = [f"門番の試験: {report['model_version']}（{report['suite']['cases']} フレーム）"]
+    lines = [f"ゲート試験: {report['model_version']}（{report['suite']['cases']} フレーム）"]
     base = report.get("baseline")
     for name in EXPECTATIONS:
         kind = report["by_kind"][name]
@@ -509,7 +509,7 @@ def gate_model(
 
 
 def list_suite(cases: Sequence[GateCase], warnings: Sequence[str]) -> List[str]:
-    lines = [f"門番の場面: {len(cases)} フレーム"]
+    lines = [f"ゲート試験の場面: {len(cases)} フレーム"]
     counts: Dict[Tuple[str, str], int] = {}
     for case in cases:
         counts[(case.session_id, case.expect)] = counts.get((case.session_id, case.expect), 0) + 1

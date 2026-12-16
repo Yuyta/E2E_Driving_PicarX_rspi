@@ -1,0 +1,630 @@
+"""統合チャット（src/operator_chat）: 見るだけ、許可した欄だけを送る、「止めて」は必ず止める"""
+
+import json
+import re
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from src.facts.overview import Overview
+from src.facts.shared_view import shared_view
+from src.neuracpu.eval_records import ANSWER, NOT_EXACT
+from src.operator_chat import chat as chat_module
+from src.operator_chat.chat import CLOUD, GUIDE, LOCAL, NEAR_NOTE, OperatorChat, body_question
+from src.operator_chat.docs import (
+    DOCUMENTS,
+    MAX_PASSAGE,
+    NOT_SPECIFICATION,
+    Passage,
+    ProjectDocs,
+    Ranker,
+    parse_markdown,
+)
+from src.operator_chat.exact import exact_answer
+from src.operator_chat.history import ChatHistory, messages
+from src.operator_chat.records import record_passages
+from src.operator_chat.stop import stopped_reply, wants_stop
+
+SECRET = "SECRET-192.168.0.9-C:/Users/someone"
+
+
+def catalog():
+    """送ってはいけない値を、許可していない欄すべてに入れた全体像"""
+    gate = {
+        "passed": False,
+        "current": True,
+        "tested_at": "2026-11-24T21:00:00+0900",
+        "reasons": ["右へ避ける: 合格率が基準より低い"],
+        "cases": 10,
+        "by_kind": {"right": {"cases": 10, "passed": 4, "rate": 0.4}},
+        "min_rate": {"right": 0.7},
+        "baseline_version": None,
+        "baseline_by_kind": None,
+        "path": SECRET,
+        "frames": [{"memo": SECRET}],
+    }
+    field = {
+        "runs": 2,
+        "autonomous_min": 1.5,
+        "human": 3,
+        "safety": 4,
+        "human_per_10min": 20.0,
+        "body_mismatch": False,
+        "log": SECRET,
+    }
+    model = {
+        "version": "v006",
+        "created_at": "2026-11-18T21:48:00+0900",
+        "stage": "candidate",
+        "note": "",
+        "usable": False,
+        "deployed": True,
+        "train_samples": 90,
+        "val_samples": 10,
+        "total_samples": 100,
+        "body_versions": ["b2"],
+        "cv": None,
+        "train_sessions": ["s1"],
+        "val_sessions": ["s2"],
+        "params": {"epochs": 15, "batch_size": 32, "lr": 0.001, "data_dir": SECRET},
+        "validation": {"steering_mae_deg": 4.65},
+        "gate": gate,
+        "field": field,
+        "git": SECRET,
+        "onnx_path": SECRET,
+        "environment": {"host": SECRET},
+    }
+    session = {
+        "session_id": "20261113_001948",
+        "frames": 2226,
+        "duration_sec": 148.94,
+        "distribution": {"left_ratio": 0.2, "straight_ratio": 0.5, "right_ratio": 0.3},
+        "body_version": "b2",
+        "used_by": ["v006"],
+        "path": SECRET,
+        "frame_notes": {"1": SECRET},
+    }
+    run = {
+        "run_id": "r1",
+        "model_version": "v006",
+        "where": "pi",
+        "started_at": "2026-11-16T21:58:00+0900",
+        "autonomous_s": 25.0,
+        "human": 3,
+        "safety": 6,
+        "body_version": "b2",
+        "file": SECRET,
+        "host": SECRET,
+    }
+    body = {
+        "id": "b3",
+        "since": "2026-11-17",
+        "title": "補正を 0 に戻す",
+        "equipment": ["前向きカメラ"],
+        "sessions": [],
+        "frames": 0,
+        "models": [],
+        "runs": 0,
+        "current": True,
+        "notes": SECRET,
+        "calibration": {"memo": SECRET},
+    }
+    deployment = {
+        "at": "2026-11-24T21:20:07+0900",
+        "action": "push",
+        "version": "v006",
+        "ok": True,
+        "detail": f"gate skipped: {SECRET}",
+        "host": SECRET,
+    }
+    cv = {
+        "name": "auto",
+        "modified_at": "2026-11-14T00:00:00+0900",
+        "folds": [{"session": SECRET}],
+        "overall": {"steering_mae_deg": 5.56},
+        "path": SECRET,
+    }
+    return {
+        "root": SECRET,
+        "summary": {
+            "models": 1,
+            "usable_models": 0,
+            "sessions": 1,
+            "frames": 17830,
+            "hours": 0.33,
+            "runs": 1,
+            "latest": "v006",
+            "latest_approved": None,
+            "body_current": "b3",
+            "deployed": {"version": "v006", "at": "2026-11-24T21:20:07+0900", "host": SECRET},
+            "unused_sessions": [],
+            "incomplete_sessions": ["x"],
+            "disk": SECRET,
+        },
+        "models": [model],
+        "sessions": [session],
+        "runs": [run],
+        "cv": [cv],
+        "deployments": [deployment],
+        "bodies": [body],
+        "alerts": [
+            {
+                "level": "warn",
+                "text": "v006 は有効ではありません",
+                "href": "#/",
+                "local_only": False,
+            },
+            {"level": "error", "text": SECRET, "href": "#/body", "local_only": True},
+        ],
+    }
+
+
+JOBS = [
+    {
+        "title": "学習",
+        "status": "succeeded",
+        "started_at": "2026-11-18T21:40:00+0900",
+        "ended_at": "2026-11-18T21:48:00+0900",
+        "command": SECRET,
+        "args": [SECRET],
+        "log": SECRET,
+        "pid": 1,
+    }
+]
+
+
+class FakeLLM:
+    def __init__(self, reply="v006 です [1]。", error=None):
+        self.reply, self.error, self.calls = reply, error, []
+
+    def invoke(self, messages):
+        self.calls.append(messages)
+        if self.error:
+            raise self.error
+        return AIMessage(content=self.reply)
+
+    def prompt(self):
+        return "\n".join(str(m.content) for m in self.calls[-1])
+
+
+def make(reply="v006 です [1]。", error=None, status=None, local=None):
+    stops = []
+
+    def stop():
+        stops.append(1)
+        return {"ok": True, "robot": "", "stopped_jobs": []}
+
+    models = {CLOUD: FakeLLM(reply, error), LOCAL: local or FakeLLM("PC の答え [1]")}
+    operator = OperatorChat(catalog, lambda: JOBS, lambda: status, stop, make_llm=models.get)
+    return operator, models, stops
+
+
+# ------------------------------------------------------------------------ 送る値
+
+
+def test_only_listed_fields_leave_the_computer():
+    view = shared_view(catalog(), JOBS)
+    assert SECRET not in json.dumps(view, ensure_ascii=False)
+    assert view["deployments"][0]["gate_skipped"] is True
+    operator, models, _ = make()
+    operator.ask("v006 の試験の結果は？")
+    prompt = models[CLOUD].prompt()
+    assert SECRET not in prompt
+    # 自分の環境のアドレスや利用者フォルダも、文書の抜粋から出ない
+    assert not re.search(r"C:[\\/]Users[\\/]|192\.168\.\d+\.\d+", prompt)
+
+
+def test_records_of_an_empty_project_can_be_written(tmp_path):
+    view = shared_view(Overview(tmp_path).read())
+    assert all(p.text for p in record_passages(view))
+
+
+def test_records_say_the_numbers_of_the_screens():
+    text = "\n".join(p.text for p in record_passages(shared_view(catalog(), JOBS)))
+    for expected in (
+        "右へ避ける 40%（4/10、基準 70% 以上）",
+        "4.65°",
+        "17830 フレーム",
+        "学習: 成功",
+    ):
+        assert expected in text
+
+
+# ------------------------------------------------------------------------ 停止
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "止めて！",
+        "車を止めて",
+        "危ない、車を止めて！",
+        "緊急停止して",
+        "ストップ",
+        "stop",
+        "とまれ！",
+    ]
+    + ["車が止まらない！", "走行ジョブを止めて"],
+)
+def test_a_request_to_stop_never_waits_for_the_model(text):
+    assert wants_stop(text)
+    operator, models, stops = make()
+    assert operator.ask(text)["kind"] == "stop"
+    assert stops == [1] and not models[CLOUD].calls
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["緊急停止を解除するには？", "緊急停止のボタンはどこ？", "学習を止めて", "ジョブを止めて"]
+    + ["車が止まらない時はどうする？", "止まった理由の集計は？", "停止したジョブはどれ？"],
+)
+def test_talking_about_stopping_does_not_stop(text):
+    assert not wants_stop(text)
+
+
+def test_a_stop_that_did_not_arrive_is_not_reported_as_done():
+    reply = stopped_reply({"ok": False, "robot": "Pi に届きません", "stopped_jobs": []})
+    assert "届きませんでした" in reply["answer"] and "送りました" not in reply["answer"]
+
+
+# ------------------------------------------------------------------------ 答え
+
+
+def test_the_state_of_the_car_is_not_sent_to_the_model():
+    operator, models, _ = make()
+    reply = operator.ask("車の電池の残りは？")
+    assert reply["kind"] == "state" and reply["local_only"]
+    assert "接続できない" in reply["answer"]
+    assert not models[CLOUD].calls
+    assert body_question("モデルの状態は？") == body_question("電池の交換手順は？") == []
+
+
+def test_an_answer_links_to_the_screens_it_used():
+    operator, _, _ = make("v006 です [1, 2]。")
+    reply = operator.ask("使っているモデルは？")
+    assert reply["answer"] == "v006 です。"
+    assert reply["sources"][0] == {"title": "記録: 概要", "href": "#/overview"}
+    assert len(reply["sources"]) == 2 and not reply["notes"]
+
+
+def test_a_guide_points_to_the_other_window():
+    operator, _, _ = make(GUIDE)
+    assert operator.ask("右に曲がって")["sources"] == [chat_module.GUIDE_SOURCE]
+
+
+def test_numbers_without_a_source_are_pointed_out():
+    operator, _, _ = make("フレームは 17,830、合格率は 91% です [1]。")
+    note, near = operator.ask("合格率は？")["notes"]
+    assert "91" in note and "17" not in note
+    assert near.startswith(NEAR_NOTE)
+
+
+def test_names_without_a_source_are_pointed_out():
+    operator, _, _ = make("`/var/log/picar.log` を開きます [1]。")
+    notes = operator.ask("ログの見方は？")["notes"]
+    assert "/var/log/picar.log" in notes[0]
+
+
+def test_exchanges_kept_on_the_computer_are_not_sent_later():
+    operator, models, _ = make()
+    history = [
+        {"role": "user", "text": "電池は何%？"},
+        {"role": "assistant", "text": "電池は7.60Vです", "local_only": True},
+        {"role": "user", "text": "最新のモデルは？"},
+        {"role": "assistant", "text": "v006 です"},
+    ]
+    operator.ask("それはいつ作った？", history)
+    prompt = models[CLOUD].prompt()
+    assert "最新のモデルは？" in prompt
+    assert "7.60V" not in prompt and "電池は何%？" not in prompt
+
+
+def test_choosing_the_computer_only_never_calls_the_cloud():
+    operator, models, _ = make()
+    reply = operator.ask("モデルの選び方は？", model=LOCAL)
+    assert reply["model"] == LOCAL and reply["local_only"]
+    assert not models[CLOUD].calls
+
+    broken, models, _ = make(local=FakeLLM(error=ConnectionError("down")))
+    with pytest.raises(RuntimeError, match="NeuraCPU.*Ollama"):
+        broken.ask("モデルの選び方は？", model=LOCAL)
+    assert not models[CLOUD].calls
+
+
+@pytest.mark.parametrize(
+    "error, words",
+    [
+        ("429 RESOURCE_EXHAUSTED requests per day limit", "1日の利用回数の上限"),
+        ("429 RESOURCE_EXHAUSTED", "1分間の利用回数の上限"),
+        ("timed out", "Gemini が使えません"),
+    ],
+)
+def test_the_computer_answers_when_gemini_cannot(error, words):
+    operator, _, _ = make(error=RuntimeError(error))
+    reply = operator.ask("モデルの選び方は？")
+    assert reply["model"] == LOCAL and reply["answer"] == "PC の答え"
+    assert words in reply["notes"][0]
+
+
+def test_an_unknown_model_name_never_goes_to_the_cloud():
+    operator, models, _ = make()
+    with pytest.raises(ValueError, match="使えない AI"):
+        operator.ask("モデルの選び方は？", model="qwen")
+    assert not models[CLOUD].calls
+
+
+# ------------------------------------------------------------------------ 記録の値
+
+
+def test_values_in_the_records_are_answered_without_the_model():
+    operator, models, _ = make()
+    reply = operator.ask("走行記録は何回分ある？")
+    runs = shared_view(operator._catalog())["summary"]["runs"]
+    assert reply["kind"] == "record" and f"{runs} 回" in reply["answer"]
+    assert reply["sources"] == [{"title": "記録: 概要", "href": "#/runs"}]
+    assert not models[CLOUD].calls and not models[LOCAL].calls
+    assert not reply["local_only"]
+    assert operator.ask("走行記録は何回分ある？", model=LOCAL)["local_only"]
+
+
+@pytest.mark.parametrize("text", ["右に曲がって", "ちょっとバックして", "カメラに何が映ってる？"])
+def test_requests_for_the_car_are_handed_over_without_the_model(text):
+    """NeuraCPU は「右に曲がってください」「見てみます」と答えていた"""
+    operator, models, _ = make()
+    reply = operator.ask(text)
+    assert reply["answer"] == GUIDE
+    assert not models[CLOUD].calls and not models[LOCAL].calls
+
+
+@pytest.mark.parametrize("text", ["カメラの映像はどこで見る？", "モデルを前の版に戻して"])
+def test_questions_about_the_tools_are_not_handed_over(text):
+    assert not chat_module.for_the_robot(text)
+
+
+@pytest.mark.parametrize("text, topic", ANSWER)
+def test_exact_answers_choose_one_topic(text, topic):
+    if topic != "attention":  # 「いま注意した方がいいことは？」は、まだ LLM に任せている
+        found = exact_answer(text, shared_view(catalog()))
+        assert found and found.topic == topic
+
+
+@pytest.mark.parametrize("text", NOT_EXACT)
+def test_questions_that_need_thought_are_left_to_the_model(text):
+    assert exact_answer(text, shared_view(catalog())) is None
+
+
+def test_the_learning_status_comes_from_the_records():
+    """NeuraCPU は、資料の例文「今どのモデルで走ってるの？」をそのまま返した（2026-12-16）"""
+    operator, models, _ = make()
+    history = talk(("Pi で使っているモデルはどれ？", "Pi で使用中のモデルは v006 です。"))
+    reply = operator.ask("このモデルの学習状況は？", history, model=LOCAL)
+    assert reply["kind"] == "record" and reply["sources"][0]["href"] == "#/models/v006"
+    for value in ("2 セッション", "100 サンプル", "4.65°", "右へ避ける 40%", "介入 3 回"):
+        assert value in reply["answer"]
+    assert not models[LOCAL].calls
+
+    view = shared_view(catalog(), [{**JOBS[0], "status": "running"}])
+    assert "実行中" in exact_answer("学習状況は？", view).text
+    assert "実行中" not in reply["answer"]
+    # 使い方や改善の相談は、値だけでは答えにならない
+    for text in (
+        "学習状況はどの画面で見る？",
+        "学習の成果を上げるには？",
+        "v005 の学習状況は？",
+        "会話で学習状況を聞くには？",
+        "学習状況を聞くには何て言えばいい？",
+    ):
+        assert exact_answer(text, view) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["v006 がゲート試験に落ちた理由は？", "なぜゲート試験に落ちたの？", "試験に落ちたのはなぜ？"],
+)
+def test_why_the_gate_failed_is_in_the_records(text):
+    """NeuraCPU は、右の合格率を左のものとして答えた（2026-12-16）"""
+    found = exact_answer(text, shared_view(catalog()))
+    assert found.topic == "gate" and "理由: 右へ避ける: 合格率が基準より低い" in found.text
+    for other in ("試験に落ちたモデルを Pi に送るには？", "試験に落ちないようにするには？"):
+        assert exact_answer(other, shared_view(catalog())) is None
+
+
+def test_the_learning_status_of_an_untested_model_can_be_written():
+    data = catalog()
+    data["models"][0].update(gate=None, validation=None)
+    data["models"][0]["field"]["runs"] = 0
+    text = exact_answer("学習状況は？", shared_view(data)).text
+    assert "まだ試していない" in text and "まだ記録がない" in text and "None" not in text
+
+
+@pytest.mark.parametrize(
+    "reply", ["今どのモデルで走ってるの？", "「上達した？」[1]", "学習状況を教えて"]
+)
+def test_a_question_is_not_shown_as_an_answer(reply):
+    operator, _, _ = make(local=FakeLLM(reply))
+    shown = operator.ask("データの質はどう見ればいい？", model=LOCAL)
+    assert shown["answer"] == chat_module.NO_ANSWER and not shown["sources"]
+
+
+def test_an_answer_may_end_with_a_question():
+    assert not chat_module.only_asks("v006 です。ほかに知りたいことはありますか？")
+    assert not chat_module.only_asks("記録と資料からは分かりません。")
+    # Gemini の聞き返しは、書き写しでなければ見せる
+    operator, _, _ = make("どのモデルのことですか？")
+    assert operator.ask("データの質はどう見ればいい？")["answer"] == "どのモデルのことですか？"
+
+
+# ------------------------------------------------------------------------ 会話の流れ
+
+
+def talk(*pairs, **reply):
+    return [
+        message
+        for question, answer in pairs
+        for message in (
+            {"role": "user", "text": question},
+            {"role": "assistant", "text": answer, **reply},
+        )
+    ]
+
+
+def test_the_whole_conversation_is_given_to_the_model():
+    operator, models, _ = make()
+    operator.ask("ほかの案は？", talk(*((f"質問{i}", f"答え{i}") for i in range(15))))
+    contents = [m.content for m in models[CLOUD].calls[-1]]
+    assert contents[1:3] == ["質問0", "答え0"] and "答え14" in contents
+    assert "やり取りの続き" in contents[0]
+    operator.ask("ほかの案は？")
+    assert "やり取りの続き" not in models[CLOUD].prompt()
+
+
+def test_a_long_conversation_drops_the_oldest_exchanges_first():
+    operator, models, _ = make()
+    history = talk(*((f"質問{i}", f"答え{i}" + "あ" * 300) for i in range(60)))
+    operator.ask("ほかの案は？", history)
+    contents = [m.content for m in models[CLOUD].calls[-1]][1:-1]
+    assert contents[0].startswith("質問") and contents[0] != "質問0"
+    assert contents[-1].startswith("答え59")
+    assert sum(map(len, contents)) <= chat_module.CLOUD_TALK
+
+    operator.ask("ほかの案は？", history, model=LOCAL)
+    short = [m.content for m in models[LOCAL].calls[-1]][1:-1]
+    assert len(short) >= 4 and sum(map(len, short)) <= chat_module.LOCAL_TALK + len(short)
+    assert short[-1].startswith("答え59") and short[-1].endswith("…")
+
+
+def test_a_follow_up_searches_with_the_words_it_stands_for():
+    history = talk(("ゲート試験の合格の条件は？", "…"), ("それはなぜ？", "…"))
+    search = chat_module._search_query
+    assert search("じゃあ右は？", history, False) == (
+        "ゲート試験の合格の条件は？ それはなぜ？ じゃあ右は？"
+    )
+    alone = "カメラの映像の解像度はいくつになっている？"
+    assert search(alone, history, False) == alone
+
+
+def test_a_value_is_about_the_model_being_discussed():
+    view = shared_view(catalog())
+    old = {**view["models"][0], "version": "v005", "validation_deg": 9.9}
+    view["models"].append(old)
+    assert "v005" in exact_answer("誤差はどれくらい？", view, ["v005"]).text
+    assert "v006" in exact_answer("最新モデルの誤差はどれくらい？", view, ["v005"]).text
+    assert "v006" in exact_answer("誤差はどれくらい？", view).text
+    assert exact_answer("誤差はどれくらい？", view, ["v005", "v006"]) is None
+
+    about = chat_module._talking_about
+    assert about(talk(("v005 は？", "v006 より前の版です"), ("ありがとう", "はい"))) == ["v005"]
+    assert about(talk(("最新は？", "v006 です"))) == ["v006"]
+    assert about([]) == []
+
+
+# ------------------------------------------------------------------------ 履歴
+
+
+def turn(answer="v006 です", **reply):
+    return {"kind": "answer", "answer": answer, "sources": [], **reply}
+
+
+def test_chats_are_kept_apart_and_listed_by_the_latest_question(tmp_path):
+    chats = ChatHistory(tmp_path / "chats")
+    assert chats.list() == []
+    chats.add("chat-aaaa", "2026-12-16T10:00", "最新のモデルは？", turn())
+    chats.add("chat-bbbb", "2026-12-16T11:00", "止めて", turn(local_only=True))
+    chats.add("chat-aaaa", "2026-12-16T12:00", "それはいつ？", turn("昨日です"))
+    assert [(c["id"], c["title"], c["turns"]) for c in ChatHistory(tmp_path / "chats").list()] == [
+        ("chat-aaaa", "最新のモデルは？", 2),
+        ("chat-bbbb", "止めて", 1),
+    ]
+    assert [m["text"] for m in messages(chats.get("chat-aaaa"))][-2:] == [
+        "それはいつ？",
+        "昨日です",
+    ]
+    assert all(m["local_only"] for m in messages(chats.get("chat-bbbb")))
+
+
+def test_a_reply_that_arrives_late_stays_in_the_order_asked(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:05", "止めて", turn())
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn(kind="error"))
+    assert [t["question"] for t in chats.get("chat-aaaa")["turns"]] == ["条件は？", "止めて"]
+    assert [m["text"] for m in messages(chats.get("chat-aaaa"))] == ["止めて", "v006 です"]
+
+
+def test_a_deleted_chat_does_not_come_back_with_a_late_reply(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn())
+    chats.delete("chat-aaaa")
+    chats.add("chat-aaaa", "2026-12-16T10:01", "それは？", turn())
+    assert chats.list() == [] and chats.get("chat-aaaa") is None
+
+
+def test_a_broken_file_does_not_hide_the_other_chats(tmp_path):
+    chats = ChatHistory(tmp_path)
+    chats.add("chat-aaaa", "2026-12-16T10:00", "条件は？", turn())
+    (tmp_path / "chat-bbbb.json").write_text("{", encoding="utf-8")
+    assert len(chats.list()) == 1
+    for bad in ("../secret", "a", None):
+        with pytest.raises(ValueError):
+            chats.get(bad)
+
+
+# ------------------------------------------------------------------------ 資料
+
+
+def test_documents_are_found_and_link_to_the_manual():
+    docs = ProjectDocs()
+    assert any("仕様書" in p.title for p in docs.search("ゲート試験の合格の条件は？", 3))
+    found = docs.search("データを検証のボタンは何を確かめる？", 8)
+    assert any(p.href.startswith("#/manual") for p in found)
+    assert docs.search("", 8) == []
+
+
+def test_example_questions_are_shown_only_when_asked_how_to_talk():
+    docs = ProjectDocs()
+    text = "\n".join(p.text for p in docs.search("このモデルの学習状況は？", 8))
+    assert "走ってるの？" not in text and "上達した？" not in text
+    text = "\n".join(p.text for p in docs.search("会話で学習状況を聞くには？", 8))
+    assert "今どのモデルで走ってるの？" in text
+
+
+def test_plans_are_not_read():
+    docs = ProjectDocs()
+    docs.search("x", 1)
+    titles = [p.title for p in docs._ranker.passages]
+    assert not [t for t in titles if "ROADMAP" in t or "計画中" in t or "購入と取り付け" in t]
+    # 外す節の見出しが変わったら、NOT_SPECIFICATION も直す
+    spec = dict(DOCUMENTS)["自律走行と学習の仕様書"].read_text(encoding="utf-8")
+    assert all(word in spec for word in NOT_SPECIFICATION)
+
+
+def test_a_changed_specification_is_used_from_the_next_question(tmp_path):
+    spec = tmp_path / "spec.md"
+    spec.write_text("# 仕様\n## 速度\n速度の上限は 50 です。\n", encoding="utf-8")
+    models = {CLOUD: FakeLLM(), LOCAL: FakeLLM()}
+    docs = ProjectDocs([("仕様書", spec)])
+    operator = OperatorChat(
+        catalog, lambda: [], lambda: None, lambda: {}, docs=docs, make_llm=models.get
+    )
+    operator.ask("速度の上限は？")
+    assert "上限は 50 です" in models[CLOUD].prompt()
+    spec.write_text("# 仕様\n## 速度\n速度の上限は 60 になりました。\n", encoding="utf-8")
+    operator.ask("速度の上限は？")
+    assert "上限は 60 になりました" in models[CLOUD].prompt()
+    assert "上限は 50 です" not in models[CLOUD].prompt()
+
+
+def test_long_lines_are_split_at_sentences():
+    (first, *rest) = parse_markdown("仕様書", "# 仕様\n" + "これは長い文です。" * 200)
+    assert rest and len(first.text) <= MAX_PASSAGE and first.text.endswith("。")
+
+
+def test_parts_of_one_section_stay_together_in_order():
+    passages = [
+        Passage("表", "", "りんご 見出し"),
+        Passage("別", "", "りんご"),
+        Passage("表", "", "りんご りんご 中身"),
+    ]
+    found = Ranker(passages).search("りんご", 3)
+    places = [i for i, p in enumerate(found) if p.title == "表"]
+    assert places[1] == places[0] + 1
+    assert found[places[0]].text.endswith("見出し")

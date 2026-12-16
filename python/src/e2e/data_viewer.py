@@ -1682,7 +1682,7 @@ class DataViewer(QMainWindow):
     def _refresh_tag_choices(self) -> None:
         current = self.tag_input.currentText()
         self.tag_input.clear()
-        # 門番の試験のタグは、まだ誰も付けていなくても選べるようにする
+        # ゲート試験のタグは、まだ誰も付けていなくても選べるようにする
         tags = self.store.all_tags()
         self.tag_input.addItems(tags + [t for t in GATE_TAG_CHOICES if t not in tags])
         self.tag_input.setCurrentText(current)

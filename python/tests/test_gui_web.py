@@ -204,7 +204,7 @@ def test_job_runs_and_is_saved(tmp_path):
         lambda: json.loads(saved_path.read_text(encoding="utf-8"))["exit_code"] is not None
     )
     saved = json.loads(saved_path.read_text(encoding="utf-8"))
-    assert saved["exit_code"] == 0 and saved["command"] == "python -m hello_mod"
+    assert saved["exit_code"] == 0 and saved["command"] == "uv run python -m hello_mod"
     # 開き直しても履歴とログが読める
     again = JobManager(tmp_path, tmp_path / "jobs", python=sys.executable)
     assert again.lines(job.id)["lines"] == ["こんにちは", "done"]
@@ -235,6 +235,7 @@ def test_every_tool_has_a_manual_section(running):
     assert status == 200
     html = body.decode("utf-8")
     windows = {"app": "gui-app", "collector": "gui-collector", "data_viewer": "gui-viewer"}
+    windows["place_carry"] = "gui-places"
     missing = [
         w.key for w in WORKFLOWS if f'id="{windows.get(w.key, "tool-" + w.key)}"' not in html
     ]
@@ -411,7 +412,12 @@ def test_run_map_is_drawn_from_the_records(running):
     status, body = request(port, "GET", "/api/runs/20261201_000000/map?drift=14")
     assert status == 200
     data = json.loads(body)
-    assert data["image"].startswith("data:image/png;base64,")
+    assert [p["mode"] for p in data["panels"]] == ["shape", "quality"]
+    assert all(p["image"].startswith("data:image/png;base64,") for p in data["panels"])
+    assert "走行可能" in [i["text"] for i in data["panels"][0]["legend"]]
+    assert data["seen_m2"] > 0 and data["note"] is None
+    assert [level["text"] for level in data["levels"]] == ["高", "低", "矛盾"]
+    assert data["panels"][0]["legend"][0]["image"].startswith("data:image/png;base64,")
     assert data["summary"]["path_m"] > 0 and data["summary"]["right_turn_s"] > 0
     assert data["drift_dps"] == 14 and data["corrections"] is True
     assert data["calibration"]["wheelbase_cm"] > 0
@@ -458,4 +464,102 @@ def test_saved_maps_are_listed_and_opened(running):
     status, body = request(port, "GET", "/api/maps/home")
     data = json.loads(body)
     assert status == 200 and data["size_m"] == 2.5 and data["path_points"] >= 1
-    assert data["image"].startswith("data:image/png;base64,")
+    # 測った回数のない地図は、環境マップだけを出し、信頼度が出せないことを伝える
+    assert [p["mode"] for p in data["panels"]] == ["shape"]
+    assert data["panels"][0]["image"].startswith("data:image/png;base64,")
+    assert data["levels"] == [] and "信頼度は表示できません" in data["note"]
+
+
+# ---------------------------------------------------------------- 統合チャット
+
+
+class FakeChat:
+    def __init__(self, error=None):
+        self.asked, self.error = [], error
+
+    def ask(self, text, history, model):
+        self.asked.append((text, history, model))
+        if self.error:
+            raise self.error
+        return {"kind": "answer", "answer": "v001 です", "sources": [], "model": model}
+
+
+def test_chat_passes_the_question_and_records_only_the_time(running):
+    from src.metrics.turn_timing import timings_path
+
+    app, port, _ = running
+    app._chat = FakeChat()
+    body = {"text": " 最新は？ ", "model": "gemini", "chat": "chat-aaaa"}
+    status, data = request(port, "POST", "/api/chat", body)
+    assert status == 200 and json.loads(data)["answer"] == "v001 です"
+    assert app._chat.asked == [("最新は？", [], "gemini")]
+    saved = timings_path().read_text(encoding="utf-8")
+    assert json.loads(saved)["surface"] == "operator"
+    assert "最新" not in saved
+
+
+def test_chat_continues_from_the_saved_history(running):
+    app, port, _ = running
+    app._chat = FakeChat()
+    for text, chat in (
+        ("最新は？", "chat-aaaa"),
+        ("別の話", "chat-bbbb"),
+        ("それは？", "chat-aaaa"),
+    ):
+        body = {"text": text, "model": "gemini", "chat": chat}
+        assert request(port, "POST", "/api/chat", body)[0] == 200
+    assert [m["text"] for m in app._chat.asked[-1][1]] == ["最新は？", "v001 です"]
+
+    listed = json.loads(request(port, "GET", "/api/chats")[1])
+    assert [(c["id"], c["title"]) for c in listed] == [
+        ("chat-aaaa", "最新は？"),
+        ("chat-bbbb", "別の話"),
+    ]
+    turns = json.loads(request(port, "GET", "/api/chats/chat-aaaa")[1])["turns"]
+    assert [t["question"] for t in turns] == ["最新は？", "それは？"]
+    assert request(port, "POST", "/api/chats/chat-aaaa/delete", {})[0] == 200
+    assert request(port, "GET", "/api/chats/chat-aaaa")[0] == 404
+    assert request(port, "GET", "/api/chats", token=None)[0] == 401
+
+
+def test_chat_stops_the_car_without_loading_the_model(running):
+    app, port, robot = running
+    status, data = request(port, "POST", "/api/chat", {"text": "車を止めて", "model": "gemini"})
+    assert status == 200 and json.loads(data)["stop"]["ok"]
+    assert robot.calls == ["estop"] and app._chat is None
+    assert json.loads(data)["saved"] is False  # 履歴に残せなくても止める
+
+
+def test_chat_says_why_it_could_not_answer(running):
+    app, port, _ = running
+    app._chat = FakeChat(RuntimeError("Ollama が動いていません"))
+    status, data = request(
+        port, "POST", "/api/chat", {"text": "最新は？", "model": "local", "chat": "chat-aaaa"}
+    )
+    reply = json.loads(data)
+    assert status == 200 and (reply["kind"], reply["local_only"]) == ("error", True)
+    assert "Ollama" in reply["answer"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"text": "", "model": "gemini"},
+        {"text": "あ" * 501, "model": "gemini"},
+        {"text": "最新は？", "model": "other"},
+        {"text": "最新は？", "model": "gemini", "chat": "../x"},
+        {"text": "最新は？", "model": "gemini"},
+    ],
+)
+def test_chat_rejects_bad_input(running, body):
+    app, port, _ = running
+    app._chat = FakeChat()
+    assert request(port, "POST", "/api/chat", body)[0] == 400
+    assert request(port, "POST", "/api/chat", {"text": "x"}, token=None)[0] == 401
+    assert not app._chat.asked
+
+
+def test_chat_model_choices_match_the_agent():
+    from src.operator_chat.chat import CLOUD, LOCAL
+
+    assert [choice["id"] for choice in server.CHAT_MODELS] == [CLOUD, LOCAL]
