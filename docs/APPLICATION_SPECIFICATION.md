@@ -87,6 +87,9 @@ flowchart TD
 - `python/src/agents/graph.py`（Gemini の Agent）
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）
 - `python/src/agents/neuracpu_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
+- `python/src/agents/place_talk.py`（場所の話）、`python/src/agents/learning_talk.py`（学習状況の話）
+- `python/src/facts/`（事実の層。車体の状態、MLOps の全体像、学習状況。Control Center と会話の Agent が使う）
+- `python/src/operator_chat/`（統合チャット。Control Center のチャットの欄の答え）
 - `python/src/memory/store.py`、`python/src/memory/events.py`（記憶）
 - `python/src/voice/speaker.py`（発話）、`python/src/voice/breath.py`（読点の追加）、`python/src/voice/listener.py`（音声入力）
 - `python/src/vision/local_vlm.py`、`python/src/tools/vision_tool.py`（カメラ画像の認識）
@@ -148,7 +151,24 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 
 モデル変更時はLangGraphを再生成する。起動時の選択欄には、既定のモデル（Flash-Lite）を表示する。
 
-既定モデルは Gemini で、チャット内容は Gemini API へ送信される（意図した利用。ROADMAP の D-3）。
+既定モデルは Gemini で、チャット内容は Gemini API へ送信される（意図した利用。ROADMAP の D-3）。指示には、会話・手動操作の画面の説明（`picarx_profile.md` の「会話・手動操作の画面のどこに何があるか」の節だけ）も付けて送る（`graph.py` の `router_prompt`）。緊急停止のボタンの場所などに答えるため。
+
+この窓口の担当外の質問（ほかの画面の使い方、モデルとデータの管理、走行の記録、今の仕様）には、「それは、Control Center のチャットで聞いてください。」と案内する（`agents/window_guide.py`。分担は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)）。
+
+- 担当は、両方の窓口の例文（約620文、`agents/window_examples.py`）と発言の文字の並びを比べて決める。はっきり担当外なら、どのモデルでも LLM を呼ばずに案内する。場所の話と学習状況の話の後に見る。緊急停止、この画面、過去の会話の質問は案内しない
+- はっきりしない質問は、Gemini には指示の文で案内させる。ローカル LLM と NeuraCPU は、LLM が資料を使わずにこの車や開発の話を答えた時に、その答えを捨てて案内に替える。NeuraCPU は、検索で見つかった節がほかの画面の説明の時と、資料に見つからない時にも案内する
+- 言い方によっては案内できず、作り話で答えることがある（測った値は CHAT_RESPONSIBILITY_PLAN の「AI によらない検査の結果」）
+
+どのモデルの返事でも、次の誤りは AI に任せずに止める。
+
+| 止めるもの | 方法 | コード |
+|---|---|---|
+| 日付、曜日、時刻の誤り | PC の時計で答え、LLM を呼ばない。LLM が違う日付を言ったら替える | `agents/clock.py`、`agents/claims.py` |
+| していないことの報告（「撮影しました」「覚えました」「進みました」「見えます」） | ツールを使わなかった返事だけを調べ、していないと伝える文に替える | `agents/claims.py` |
+| 測っていない値（走った距離、速さ）と、資料を読まずに言った自分の作り（「RTX 4090 を使用しています」） | 測っていないと答えるか、統合チャットへ案内する | `agents/claims.py` |
+| 資料にない数字や名前（NeuraCPU の、手元の資料や記憶からの答え） | 答えを捨て、根拠の一文をそのまま伝える。なければ分からないと答える | `agents/answer_checks.py` |
+| 終わった話での走行（「運動会で走って一番だった」） | 走行の指示とみなさない（ローカル LLM と NeuraCPU） | `agents/local_agent.py` の `NOT_A_REQUEST` |
+| 頼んでいない記憶の削除 | 「忘れて」「消して」などの語がなければ消さない（ローカル LLM と NeuraCPU） | `agents/local_agent.py` の `FORGET_WORDS` |
 
 Gemini への要求は20秒で打ち切り、ライブラリの中では再試行しない。Gemini が答えられない時は、次の順で切り替える。
 
@@ -237,6 +257,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 - 各回の値はチャット欄に `[Time]` として出す
 - 会話の内容は保存しない。種類（`llm`、`look`、`stop`、`speech_command`）、実際に答えたモデル、入力の種類、時間だけを `python/data/turn_timings/timings.jsonl`（git の追跡外）に追記する
+- 統合チャット（Control Center）の回も同じファイルに残し、窓口の欄 `surface` を `operator` にする。集計では種類の前に `operator:` が付き、上の目標には数えない
 - 集計は `uv run python -m src.metrics.turn_report`。種類、モデル、入力ごとに中央値と90パーセンタイルを出す
 
 目標（2026-11-07 決定）:
@@ -308,11 +329,30 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 |---|---|
 | `uv run python -m src.neuracpu.eval_agents --agents local,neuracpu` | 答えの正しさと応答時間（従来のローカル LLM との比較） |
 | `uv run python -m src.neuracpu.eval_routing --conversation` | 行動の判断の正しさ |
+| `uv run python -m src.neuracpu.eval_surfaces --agents neuracpu,gemini` | 会話の窓口ごとの「答える質問」「案内する質問」の正しさ（M11）。`--rescore <結果の JSON>` で、LLM を呼ばずに採点し直す |
+| `uv run python -m src.neuracpu.eval_window_guide` | 担当の判定だけの正しさ（LLM を使わない。初めての言い方140問） |
 | `uv run python -m src.neuracpu.eval_evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
 | `uv run python -m src.neuracpu.eval_failures` | 検索が使えない時の表示、読み上げ、走行 |
 | `uv run python -m src.neuracpu.eval_data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |
 
 `knowledge_search.toml` の値、操作マニュアル（`manual.html`）、`src/neuracpu/knowledge/` を変えると、索引の区切りが変わって答えも変わるので、`eval_evidence` で測り直す。
+
+### 3.11 学習状況の質問
+
+自分の走行モデルの話は、どのモデルを選んでいても LLM を呼ばずに `LearningTalk`（`src/agents/learning_talk.py`）が答える。値は事実の層（`src/facts/learning.py`）から取り、Control Center の概要と同じ記録（配置、門番の試験、走行）を使う。
+
+| 聞き方の例 | 答え |
+|---|---|
+| 今どのモデルで走ってるの？ | 配置の記録で使用中の版と、入れた日 |
+| 苦手な動きは？、どっちによけるのが苦手？ | 門番の試験で基準に届かない種類と、種類ごとの合格率 |
+| 得意な動きは？ | 合格率がいちばん高い種類と、種類ごとの合格率 |
+| 上達した？ | 門番の試験で前のモデルと比べた記録があれば、種類ごとの変化。なければ「まだ分かりません」 |
+| 学習状況を教えて | 版、苦手な動き、自分で走った回数と時間、人の介入の回数 |
+
+- 試した後に `model.onnx` が変わっていれば、試験の結果は使わない
+- 使用中の版は PC の配置の記録による。PC を通さず Pi で変えた時は合わないので、「記録では」と付けて答える
+- この質問と返事は Gemini へ送らない（MLOps の値を送ると決めたのは統合チャットだけ。ROADMAP の D-10）。場所の話と同じく、履歴と記憶 DB から外す
+- 会話に使う AI のモデル、モデルの比較や採否、足りないデータの質問は扱わない
 
 ## 4. カメラ仕様
 
@@ -568,9 +608,27 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 - トレーサビリティ（共通）: どのモデルがどのデータから作られ、どこで走ったかをたどる。走行データ → 手作業のラベル → モデル → 交差検証・Pi での走行 の図。節を押すと元と先を強調する
 - ツール / ジョブ（共通）: フェーズの順に並べたツールの起動と、出力・結果の記録（`data/jobs`）
 - 起動の画面: フォルダやファイルを指す引数（`src/gui/workflows.py` の `PATH_ARGS`: 設定ファイル、データのフォルダ、結果の保存先、モデルなど）は、既定値の入った欄と「選ぶ…」にする。ブラウザは PC のパスを返せないので、サーバーの `/api/browse` がプロジェクト（`python/`）の中だけの一覧を返し、画面の中で選ぶ（外へ出るパスは断る）。ランチャーでは Qt のファイル選択を使う。それ以外の引数は「ほかの引数」に書き、実行するコマンドを下に表示する
+- チャット（画面の上のボタン、統合チャット）: 使い方と記録の質問に答える（下）
 - 操作マニュアル（サイドバーの一番下）: やりたいこと別の早見表、いつもの開発の流れ、各画面の使い方、ツールごとの使う場面と引数（`src/gui/web/static/manual.html`）。ツールの起動の画面とツールの一覧から、そのツールの説明へ移れる。ツールを足した時は説明も足す（`tests/test_gui_web.py` がすべてのツールの説明があることを確かめる）
 
 安全のため、127.0.0.1 だけで待ち受け、起動ごとのトークンと Host ヘッダーを確かめる（他のサイトのページから操作させない）。車体が動くツールは確認がないと起動しない。車体が動くジョブを止める時と、画面上部の緊急停止では、先に Pi の自律走行と走行を止めてから PC のプロセスを止める（Pi の自律走行は PC のプロセスを止めても続くため）。来歴とステージの仕組みは E2E_SPECIFICATION.md の §4.4 を参照。
+
+##### 統合チャット（Control Center のチャット）
+
+開発と運用を手伝う係として、PiCar-X とモデルを三人称で答える。ロボットとの会話（§3）とは別の窓口で、分担と理由は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)。コードは `src/operator_chat/`、API は `GET /api/chat`（選べる AI）と `POST /api/chat`（質問）。
+
+1. **停止**（`stop.py`）: 車を止める頼みなら、LLM を呼ばずに画面上部の緊急停止と同じ処理（`App.emergency_stop`）を行う。「緊急停止を解除するには？」「ジョブを止めて」では止めない。Pi に届かなかった時は、届かなかったと答える
+2. **今の電池、距離、接続**: Pi の `/api/status` の値で、LLM を呼ばずに答える
+3. **走行の指示と、今カメラに見える物の質問**: LLM を呼ばずに会話・手動操作の画面へ案内する
+4. **記録の値を1つ聞く質問**（`exact.py`）: 「走行記録は何回分ある？」「最新のモデルは？」などは、LLM を呼ばずに記録の値で答え、元の画面へのリンクを付ける。理由、比べる、日付で絞る質問は次へ回す
+5. **それ以外**: 根拠（記録と文書の抜粋）を集め、LLM を1回呼ぶ。答えの番号から「根拠」のリンクを作る。範囲外は会話・手動操作の画面へ案内する。根拠にない数字や名前が答えにあれば、注意と、資料でいちばん近い元の文を付ける
+
+- 見るだけ。車を動かすツール、ジョブの起動、採否の変更の道を持たない。記憶 DB は読まず、書かない。Web も調べない。声とカメラも使わない
+- 記録は事実の層（`facts/overview.py`）から取り、`facts/shared_view.py` に書いた欄だけを LLM に渡す（ROADMAP の D-10）。新しい欄を足す前に利用者に確認する。文書は操作マニュアル、`picarx_screens.md`、`picarx_profile.md`、本書、`E2E_SPECIFICATION.md` を、プロセスの中の検索（`docs.py`、文字の2つ組の BM25）で調べる。質問の言い方と文書の書き方が違う時のために、言い換えの表（`SYNONYMS`。「段差」→「床センサー」など）の語も弱めに探す。NeuraCPU の検索サーバーは使わない
+- 仕様は、聞いた時点の文書で答える。質問のたびにファイルの更新時刻と大きさを確かめ、変わっていれば読み直す（起動し直さなくてよい）。コードだけを変えて文書を直していない時は古い答えになるので、`tests/test_spec_documents.py` でファイル、引数、Pi の API の食い違いを調べる
+- 開発の予定には答えない。ROADMAP と、仕様書の中の計画の節は読まず、`docs/ROADMAP.md` を見るように伝える
+- AI は Gemini Flash-Lite（既定）と、PC の中の Ollama から選ぶ。Gemini が使えない時（無料枠の上限など）は PC の中の AI に替え、そのことを答えに書く。「PC の中だけ」を選んだ時のやり取り、停止、車体の状態は、後で Gemini に替えても送らない
+- やり取りはブラウザのタブの中（`sessionStorage`）だけに残す。サーバーは時間と種類だけを記録する（§3.8）
 
 ### 10.3 接続確認
 
@@ -612,7 +670,7 @@ cargo nextest run --locked --release --profile ci
 - Rust APIサーバーはPi上のカメラコマンド、TTSエンジン、PiCar-Xハードウェアに依存する。
 - `/api/audio/listen` はスタブであり、Pi では録音しない。音声入力は PC のマイクで行う（車載マイクは ROADMAP の M6）。
 - カメラの画像は PC のローカル VLM（`qwen3.5:4b`）で認識し、約7秒かかる。VLM は GUI の起動時に読み込み、30分残す。細い物を見落とすので、走行の安全の判断には使わない。Gemini の Agent には `look` ツールで説明の文章だけを渡す。
-- Agent は現在地と学習状況を参照できず、到着や完了を確かめる手段もない（M4、M5）。
+- 会話の Agent は、自分で今いる場所を見分けられない（教わった場所だけを覚えている、§3.9）。行き先への移動はできず、到着や完了を確かめる手段もない（M4、M5）。
 - 走行データの収集し直しと実走の評価は、装備の見直し（ROADMAP の M6）の後に行う。それまで会話から走らせる機能は、Pi の反射ループと TTL の範囲で使う。
 
 ## 13. 会話 Agent の目標仕様と実装の状況
@@ -634,8 +692,8 @@ cargo nextest run --locked --release --profile ci
 | いま言われたこと | PC のマイクとローカルの Whisper（§3.7） | 実装済み（PC のマイク）。車載は未実装 | M2、M6（車載） |
 | 過去の会話、人物の事実 | 記憶 DB | 実装済み | M2 |
 | 車体の出来事（安全停止、緊急停止、校正） | `/api/events` から記憶 DB へ保存 | 実装済み、実機で確認 | M2 |
-| 今いる場所 | 場所グラフ | なし | M4 |
-| 使用中のモデル、介入率、上達度 | モデルの `metadata.json`、走行の記録（`data/runs`）、介入の集計 | 記録と集計はある。Agent へは未接続 | M5 |
+| 今いる場所 | 場所グラフ | 教わった場所だけ実装済み（§3.9）。画像で見分けるのは試作で、会話には未接続 | M4 |
+| 使用中のモデル、介入の回数、上達 | 事実の層（`facts/learning.py`）。モデルの記録、門番の試験、走行の記録 | 実装済み（§3.11） | M5 |
 | 到着や完了の確かさ | 場所の認識、動きの推定、Pi の状態 | なし | M5 |
 
 ### 13.3 応答の組み立て
@@ -682,5 +740,6 @@ cargo nextest run --locked --release --profile ci
 ### 13.8 プライバシー
 
 - 室内画像、音声、会話、記憶 DB は git に追加しない
+- 統合チャットから Gemini へ送るのは、質問、プロジェクトの文書の抜粋、許可した欄の記録だけ（§10.2、ROADMAP の D-10）
 - 画像や音声など、新しい種類のデータをクラウドへ送る機能は、追加前に確認する（ROADMAP の D-3）
 - API は Bearer トークンで認証する（実装済み）。通信は暗号化していないので、車載マイクの音声を送る前に扱いを確認する
