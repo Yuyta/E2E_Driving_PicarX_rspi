@@ -334,6 +334,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 | `uv run python -m src.neuracpu.eval_surfaces --agents neuracpu,gemini` | 会話の窓口ごとの「答える質問」「案内する質問」の正しさ（M11）。`--rescore <結果の JSON>` で、LLM を呼ばずに採点し直す |
 | `uv run python -m src.neuracpu.eval_window_guide --meaning` | 担当の判定だけの正しさ（LLM を使わない。220問）。`--meaning` を外すと、文字の並びだけの値 |
 | `uv run python -m src.neuracpu.eval_self_questions --part test` | この車の作りや能力の質問で作り話をしないか、似た一般の質問と雑談を断りすぎないか（練習用45問、確かめ用70問） |
+| `uv run python -m src.neuracpu.eval_state_questions` | 今の電池・距離・床・走れるかを答える規則が、今の状態の質問だけを取るか（LLM を使わない。80問） |
 | `uv run python -m src.neuracpu.eval_evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
 | `uv run python -m src.neuracpu.eval_failures` | 検索が使えない時の表示、読み上げ、走行 |
 | `uv run python -m src.neuracpu.eval_data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |

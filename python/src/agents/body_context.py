@@ -6,6 +6,7 @@ Agent が自分の状況を推測で答えないよう、取得できない値�
 import re
 from typing import Iterable, List, Optional
 
+from src.agents.other_things import OTHER_THINGS
 from src.facts.body import read_body, read_status, recent_stop_reasons
 from src.models import RobotStatus, SafetyEvent, SafetyReason
 from src.picarx_client.client import PicarxClient
@@ -105,10 +106,15 @@ async def fetch_body_context(client) -> str:
 
 STATE_TOPICS = {
     "battery": re.compile(r"電池|バッテリー|充電|残量|ボルト"),
-    "distance": re.compile(r"距離|障害物|壁まで|何cm|何センチ"),
+    # 「何センチ」だけでは、身長や幅の質問かもしれない
+    "distance": re.compile(
+        r"距離|障害物|壁まで|(?:前|壁|物|障害物)[^。]{0,8}(?:何cm|何センチ)|近すぎ|空いて|ぶつかりそう"
+    ),
     "floor": re.compile(r"段差|床"),
-    "movable": re.compile(r"進める|動ける|走れる|下がれる|前進できる|後退できる"),
-    "summary": re.compile(r"状態|調子|様子"),
+    "movable": re.compile(
+        r"進める|動ける|動けそう|走れる|下がれる|前進できる|後退できる|バックできる|行ける"
+    ),
+    "summary": re.compile(r"状態|調子|様子|具合"),
 }
 STATE_QUESTION = re.compile(
     r"[?？]|どう|何|なに|いくつ|いくら|どれ|教えて|測って|はかって|調べて|確認|残って|大丈夫|"
@@ -116,6 +122,13 @@ STATE_QUESTION = re.compile(
 )
 # 過去の話や記憶の指示は、今の実測値では答えられない
 NOT_CURRENT = re.compile(r"覚え|忘れ|前回|この前|さっき|昨日|きのう|先週|買")
+# 今の値ではなく、もしもの時、やり方、画面の見方、ほかの場所や物の質問。「じゅうたんの上でも
+# 走れる？」に前進できるか、「乾電池を発明したのは誰？」に電池の残量を答えていた
+NOT_NOW = re.compile(
+    r"とき|時は|時に|時って|たら|れば|なら(?![いな])|場合|どうなる|どうし|するには|ようにする|コツ|"
+    r"画面|表示|どこに出|どこを見|発明|誰|歴史|単位|違い|身長|何の|どうやって|"
+    r"でも(?:走|動|進|行)|(?:所|場所|上|中|日|夜)でも|から[^。]{0,10}まで"
+)
 # 仕組みや決まりの質問も、今の値では答えられない。「段差を見つけるセンサーはどれ？」に
 # 「床の状態は異常なし」と答えていた（2026-12-16 の評価）
 ABOUT_DESIGN = re.compile(
@@ -132,7 +145,9 @@ def state_topics(text: str) -> List[str]:
     """今の車体の状態を聞く発言なら、その話題を返す。そうでなければ空を返す。"""
     if not STATE_QUESTION.search(text):
         return []
-    if NOT_CURRENT.search(text) or ABOUT_DESIGN.search(text):
+    if NOT_CURRENT.search(text) or ABOUT_DESIGN.search(text) or NOT_NOW.search(text):
+        return []
+    if OTHER_THINGS.search(text):
         return []
     return [topic for topic, pattern in STATE_TOPICS.items() if pattern.search(text)]
 

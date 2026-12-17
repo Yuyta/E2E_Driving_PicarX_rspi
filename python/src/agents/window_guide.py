@@ -16,6 +16,7 @@ from functools import lru_cache
 from typing import Iterable, Optional
 
 from src.agents.body_context import state_topics
+from src.agents.other_things import OTHER_THINGS
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
 from src.agents.window_meaning import shared_meaning
 from src.operator_chat.docs import MANUAL, parse_manual
@@ -47,12 +48,6 @@ _OTHER_WINDOW = re.compile(
     r"採否|デプロイ|ロールバック|マニフェスト|学習データ|走行記録|車体の版|過学習|反射ループ|占有格子|"
     r"(?<![A-Za-z])(?:ONNX|TTL)(?![A-Za-z])|(?<![A-Za-z])Pi[^。]{0,4}API|しきい値|閾値",
     re.I,
-)
-# はっきりほかの物の話。似た言葉（充電、タイヤ、データ）があっても、この車や開発の話ではない
-OTHER_THINGS = re.compile(
-    r"世界|日本|地球|人間|人の|動物|"
-    r"自動車|新幹線|電車|列車|飛行機|自転車|バイク|トラック|バス(?!ター)|パトカー|消防車|救急車|船|"
-    r"(?:スマホ|パソコン)(?:の(?!ブラウザ|画面)|が|って)|iPhone|テレビ|エアコン|冷蔵庫|洗濯機|掃除機"
 )
 
 

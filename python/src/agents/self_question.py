@@ -11,8 +11,8 @@
 
 import re
 
+from src.agents.other_things import OTHER_THINGS
 from src.agents.self_examples import ABOUT_CAR, NOT_ABOUT_CAR
-from src.agents.window_guide import OTHER_THINGS
 from src.agents.window_meaning import DATA_DIR, WindowMeaning
 
 # この車を指す言葉
