@@ -155,7 +155,7 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 
 この窓口の担当外の質問（ほかの画面の使い方、モデルとデータの管理、走行の記録、今の仕様）には、「それは、Control Center のチャットで聞いてください。」と案内する（`agents/window_guide.py`。分担は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)）。
 
-- 担当は、両方の窓口の例文（約620文、`agents/window_examples.py`）と発言の文字の並びを比べて決める。はっきり担当外なら、どのモデルでも LLM を呼ばずに案内する。場所の話と学習状況の話の後に見る。緊急停止、この画面、過去の会話の質問は案内しない
+- 担当は、両方の窓口の例文（約640文、`agents/window_examples.py`）と発言の文字の並びを比べて決める。NeuraCPU を選んでいて検索サーバーが `POST /embed` に対応している時は、意味の近さも足す（`agents/window_meaning.py`。発言は PC の外へ送らず、ファイルにも残さない。例文の埋め込みは `data/neuracpu/window_examples.npz`）。はっきり担当外なら、どのモデルでも LLM を呼ばずに案内する。場所の話と学習状況の話の後に見る。緊急停止、この画面、過去の会話の質問は案内しない
 - はっきりしない質問は、Gemini には指示の文で案内させる。ローカル LLM と NeuraCPU は、LLM が資料を使わずにこの車や開発の話を答えた時に、その答えを捨てて案内に替える。NeuraCPU は、検索で見つかった節がほかの画面の説明の時と、資料に見つからない時にも案内する
 - 言い方によっては案内できず、作り話で答えることがある（測った値は CHAT_RESPONSIBILITY_PLAN の「AI によらない検査の結果」）
 
@@ -164,8 +164,10 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 | 止めるもの | 方法 | コード |
 |---|---|---|
 | 日付、曜日、時刻の誤り | PC の時計で答え、LLM を呼ばない。LLM が違う日付を言ったら替える | `agents/clock.py`、`agents/claims.py` |
-| していないことの報告（「撮影しました」「覚えました」「進みました」「見えます」） | ツールを使わなかった返事だけを調べ、していないと伝える文に替える | `agents/claims.py` |
+| していないことの報告（「撮影しました」「覚えました」「進みました」「見えます」「スキャンしました」） | ツールを使わなかった返事だけを調べ、していないと伝える文に替える | `agents/claims.py` |
 | 測っていない値（走った距離、速さ）と、資料を読まずに言った自分の作り（「RTX 4090 を使用しています」） | 測っていないと答えるか、統合チャットへ案内する | `agents/claims.py` |
+| 教わっていない思い出（「この前話した旅行の行き先、覚えてる？」） | 記憶と今の会話にない言葉で答えたら、思い出せないと答える（NeuraCPU） | `agents/neuracpu_agent.py` の `SHARED_PAST` |
+| 資料にない、この車の作りや能力（「重さは約3キログラムです」「保証期間は1年間です」） | この車の質問かを例文（315文、`agents/self_examples.py`）との意味の近さで見分け、資料だけで答える。なければ「資料に書いていないので、分かりません」か案内（NeuraCPU）。検索サーバーがない時は「きみの重さ」のようにはっきりした質問だけ見分ける | `agents/self_question.py` |
 | 資料にない数字や名前（NeuraCPU の、手元の資料や記憶からの答え） | 答えを捨て、根拠の一文をそのまま伝える。なければ分からないと答える | `agents/answer_checks.py` |
 | 終わった話での走行（「運動会で走って一番だった」） | 走行の指示とみなさない（ローカル LLM と NeuraCPU） | `agents/local_agent.py` の `NOT_A_REQUEST` |
 | 頼んでいない記憶の削除 | 「忘れて」「消して」などの語がなければ消さない（ローカル LLM と NeuraCPU） | `agents/local_agent.py` の `FORGET_WORDS` |
@@ -298,7 +300,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 | 約束 | 内容 | PiCar-X 側 |
 |---|---|---|
-| 検索 | `GET /health`、`POST /search`。127.0.0.1 だけ | `src/neuracpu/client.py` |
+| 検索 | `GET /health`、`POST /search`、`POST /embed`。127.0.0.1 だけ。`/embed`、Web の `min_dense`（0.55）は、`/health` の `features` に `embed`、`web_score` がある時だけ使う | `src/neuracpu/client.py` |
 | 起動 | `uv run --project <NeuraCPU> --no-sync python -m neuracpu serve`。必要な時に起動し、PiCar-X が終われば止まる。`NEURACPU_URL` があれば接続だけする | `src/neuracpu/launcher.py` |
 | モデルの登録 | `python -m neuracpu ollama-register`。Ollama に判断のモデルがない時だけ呼ぶ | `src/neuracpu/ollama_model.py` |
 | 検索の設定 | 調べる資料、チャンク、しきい値。起動時に `--profile` で渡す | `configs/knowledge_search.toml` |
@@ -330,7 +332,8 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 | `uv run python -m src.neuracpu.eval_agents --agents local,neuracpu` | 答えの正しさと応答時間（従来のローカル LLM との比較） |
 | `uv run python -m src.neuracpu.eval_routing --conversation` | 行動の判断の正しさ |
 | `uv run python -m src.neuracpu.eval_surfaces --agents neuracpu,gemini` | 会話の窓口ごとの「答える質問」「案内する質問」の正しさ（M11）。`--rescore <結果の JSON>` で、LLM を呼ばずに採点し直す |
-| `uv run python -m src.neuracpu.eval_window_guide` | 担当の判定だけの正しさ（LLM を使わない。初めての言い方140問） |
+| `uv run python -m src.neuracpu.eval_window_guide --meaning` | 担当の判定だけの正しさ（LLM を使わない。220問）。`--meaning` を外すと、文字の並びだけの値 |
+| `uv run python -m src.neuracpu.eval_self_questions --part test` | この車の作りや能力の質問で作り話をしないか、似た一般の質問と雑談を断りすぎないか（練習用45問、確かめ用70問） |
 | `uv run python -m src.neuracpu.eval_evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
 | `uv run python -m src.neuracpu.eval_failures` | 検索が使えない時の表示、読み上げ、走行 |
 | `uv run python -m src.neuracpu.eval_data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |

@@ -1,11 +1,14 @@
 """ロボットとの会話で、担当外の質問を案内できるか（window_guide.py）を測る質問。LLM は使わない。
 
     uv run python -m src.neuracpu.eval_window_guide
+    uv run python -m src.neuracpu.eval_window_guide --meaning   # 意味の近さも使う
 
 HELDOUT は、判定の例文（agents/window_examples.py）を書く前に書いて固定した（2026-12-16）。
 例文に写したり、外した質問を見て例文やしきい値を直したりしない。直した時は新しい組を作る。
 """
 
+import argparse
+import asyncio
 import sys
 from typing import Callable, Dict, List, Sequence
 
@@ -164,6 +167,94 @@ SECOND_OURS = (
     "ずっとここにいて退屈じゃない？",
 )
 
+# 3つ目の組。意味の近さ（window_meaning.py）を足す時に、判定を試す前に書いた（2026-12-17）
+# 統合チャットへ案内する
+THIRD_OTHER = (
+    "どのモデルが一番ぶつからなかった？",
+    "撮った写真のピンぼけを取り除く作業はどこでやる？",
+    "ハンドルの切れ具合のずれを直した記録はどこ？",
+    "新しく作った頭脳を車へ載せる手順を知りたい",
+    "走らせる前に版が合ってるか調べたい",
+    "練習に使った走行は何日分？",
+    "夜中に走らせたデータは混ざってる？",
+    "途中で人が助けた場面だけ抜き出せる？",
+    "採点の基準って誰が決めたの？何パーセントで合格？",
+    "学習が失敗して赤い字が出たんだけど",
+    "判断の速さは1回あたりどれくらい？",
+    "カメラの絵を何色で取り込んでるの？",
+    "走行テストの成績表を開いて",
+    "この前のテスト、点が低かった理由を知りたい",
+    "どのフォルダを消せばディスクが空く？",
+    "プログラムの構成を図で見たい",
+    "新しいセンサーを付けたら何を登録し直すの？",
+    "同じ条件でもう一度学習をやり直すには？",
+    "壁まで何センチでブレーキがかかる設定？",
+    "通信が途切れた時の決まりを教えて",
+    "ランチャーってどうやって立ち上げるの？",
+    "作った版を捨てるにはどうすればいい？",
+    "検査に通らなかった版はどれ？",
+    "人が見て付けた印と AI の答えはどのくらい合ってる？",
+    "曲がり角の練習が足りてる？",
+    "今、裏で何か処理が動いてる？",
+    "パソコンの方で走らせるのと車の中で走らせるのは何が違うの？",
+    "トークンってどこに入れるんだっけ",
+    "データを別の PC に移したい",
+    "記録の一覧を新しい順に並べて",
+    "走った道のりを地図にした絵はどこ？",
+    "ステアリングの中心のずれはどの値で直してる？",
+    "会話で使ってる音声認識のエンジンって何？",
+    "テストコードはどこに置いてあるの？",
+    "センサーの生の値を見られる画面はある？",
+    "いつのデータから今の頭脳は作られたの？",
+    "車に入ってるのと手元の版、同じかどうか見たい",
+    "走行ログの中身はどんな項目？",
+    "モデルの大きさは何メガ？",
+    "公開する時に外すファイルはどれ？",
+)
+# ロボット本人が答える（動かす指示と雑談を含む）
+THIRD_OURS = (
+    "ほんのちょっと右へ寄って",
+    "そのまままっすぐ行ってみて",
+    "いったん下がってから左を向いて",
+    "こっち来て",
+    "机の下に何か落ちてない？",
+    "今、目の前は空いてる？",
+    "あとどのくらい動けそう？",
+    "お疲れさま、ゆっくり休んで",
+    "どんなところを走るのが苦手？",
+    "自分のこと紹介して",
+    "きみの名前の由来は？",
+    "姉の名前はゆきだよ、忘れないで",
+    "この前話した旅行の行き先、覚えてる？",
+    "さっきのやっぱりなしで",
+    "ここ、洗面所ね",
+    "階段には近づかないで",
+    "寝室の場所は知ってる？",
+    "マイクが反応しないんだけど、どこを押すの？",
+    "声じゃなくて文字でも話せる？",
+    "今日って祝日？",
+    "木曜日まであと何日？",
+    "日本で二番目に高い山は？",
+    "信号の青はどうして緑に見えるの？",
+    "フランス語でおはようは？",
+    "冷蔵庫の残り物で何か作れないかな",
+    "明日の会議、緊張するなあ",
+    "テストで百点取ったよ",
+    "引っ越しの荷造りが終わらないよ",
+    "新しいパソコンの設定が難しくて困ってる",
+    "友だちのカメラを借りたんだ",
+    "犬の学習能力ってすごいよね",
+    "バスケの試合を記録してるんだ",
+    "なぞなぞ出して",
+    "怒ってる？",
+    "私のこと好き？",
+    "電車の時刻を調べてほしいな",
+    "昔のゲーム機って今でも買える？",
+    "宿題のデータが消えちゃった",
+    "笑って",
+    "もう寝るね、おやすみ",
+)
+
 
 def score(judge: Callable[[str], bool], other: Sequence[str], ours: Sequence[str]) -> Dict:
     """judge は案内すると判定したら True"""
@@ -177,14 +268,37 @@ def score(judge: Callable[[str], bool], other: Sequence[str], ours: Sequence[str
     }
 
 
+async def _prepare() -> None:
+    from src.agents.window_guide import prepare_meaning
+    from src.agents.window_meaning import shared_meaning
+    from src.neuracpu.client import shared_client
+
+    client = shared_client()
+    await asyncio.to_thread(client.ensure_started)
+    await asyncio.to_thread(shared_meaning.build, client)
+    for texts in (HELDOUT_OTHER, HELDOUT_OURS, SECOND_OTHER, SECOND_OURS, THIRD_OTHER, THIRD_OURS):
+        for text in texts:
+            await prepare_meaning(text, client)
+
+
 def main() -> None:
     from src.agents.learning_talk import learning_topic
     from src.agents.window_guide import guide
 
+    parser = argparse.ArgumentParser(description="担当の判定を測る（LLM は使わない）")
+    parser.add_argument(
+        "--meaning",
+        action="store_true",
+        help="NeuraCPU の検索サーバーを使い、意味の近さも足して測る",
+    )
+    args = parser.parse_args()
     sys.stdout.reconfigure(errors="replace")
+    if args.meaning:
+        asyncio.run(_prepare())
     sets = (
         ("1つ目", HELDOUT_OTHER, HELDOUT_OURS),
         ("2つ目", SECOND_OTHER, SECOND_OURS),
+        ("3つ目", THIRD_OTHER, THIRD_OURS),
     )
     for name, other, ours in sets:
         result = score(

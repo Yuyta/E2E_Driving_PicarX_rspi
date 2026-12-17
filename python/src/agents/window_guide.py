@@ -17,6 +17,7 @@ from typing import Iterable, Optional
 
 from src.agents.body_context import state_topics
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
+from src.agents.window_meaning import shared_meaning
 from src.operator_chat.docs import MANUAL, parse_manual
 
 GUIDE = "それは、Control Center のチャットで聞いてください。"
@@ -47,6 +48,12 @@ _OTHER_WINDOW = re.compile(
     r"(?<![A-Za-z])(?:ONNX|TTL)(?![A-Za-z])|(?<![A-Za-z])Pi[^。]{0,4}API|しきい値|閾値",
     re.I,
 )
+# はっきりほかの物の話。似た言葉（充電、タイヤ、データ）があっても、この車や開発の話ではない
+OTHER_THINGS = re.compile(
+    r"世界|日本|地球|人間|人の|動物|"
+    r"自動車|新幹線|電車|列車|飛行機|自転車|バイク|トラック|バス(?!ター)|パトカー|消防車|救急車|船|"
+    r"(?:スマホ|パソコン)(?:の(?!ブラウザ|画面)|が|って)|iPhone|テレビ|エアコン|冷蔵庫|洗濯機|掃除機"
+)
 
 
 def for_this_window(text: str) -> bool:
@@ -63,6 +70,11 @@ _SMOOTHING = 0.3
 SURE = 2.5  # 超えたら、LLM を呼ばずに案内する
 MAYBE = 0.0  # 超えた質問に、LLM がこの車や開発の話を根拠なしで答えたら、作り話とみなす
 LIKELY = 1.0  # 超えたら、LLM が根拠なしで答えようとした時に案内する
+# 意味の近さ（window_meaning.py）も使える時の、足す重みと値。例文の交差検証で、どの段も
+# 文字だけの時より、誤った案内が増えず、見分けられる割合が上がる値にした
+# （SURE 69% → 88%、LIKELY 87% → 92%、MAYBE 94% → 97%）
+MEANING_WEIGHT = 6.0
+WITH_MEANING = {SURE: 2.7, LIKELY: 1.15, MAYBE: -0.4}
 
 
 def _grams(text: str) -> set[str]:
@@ -93,6 +105,24 @@ def _judge() -> WindowJudge:
     return WindowJudge(OTHER_WINDOW, THIS_WINDOW)
 
 
+def _over(text: str, level: float) -> bool:
+    """担当外らしさが level（SURE、LIKELY、MAYBE）を超えるか"""
+    if OTHER_THINGS.search(text):
+        return False
+    score = _judge().score(text)
+    meaning = shared_meaning.score(text)
+    if meaning is None:
+        return score > level
+    return score + MEANING_WEIGHT * meaning > WITH_MEANING[level]
+
+
+async def prepare_meaning(text: str, client) -> None:
+    """意味の近さを先に求めておく。規則だけで決まる発言（走行の指示など）では何もしない"""
+    text = text.strip()
+    if _guidable(text) and not _OTHER_WINDOW.search(text) and not _answered_here(text):
+        await shared_meaning.prepare(text, client)
+
+
 def _answered_here(text: str) -> bool:
     """今の電池や距離、走行の頼み、カメラの質問。LLM を通さずに答える道がある"""
     # utterance_rules は local_agent を、local_agent はこのファイルを使うので、ここで読む
@@ -117,7 +147,7 @@ def guide(text: str) -> Optional[str]:
         return None
     if _OTHER_WINDOW.search(text):
         return GUIDE
-    if _judge().score(text) > SURE and not _answered_here(text):
+    if _over(text, SURE) and not _answered_here(text):
         return GUIDE
     return None
 
@@ -125,7 +155,7 @@ def guide(text: str) -> Optional[str]:
 def likely_other_window(text: str) -> bool:
     """担当外らしい質問。根拠なしで答えると作り話になるので、答える代わりに案内する"""
     text = text.strip()
-    return _guidable(text) and _judge().score(text) > LIKELY and not _answered_here(text)
+    return _guidable(text) and _over(text, LIKELY) and not _answered_here(text)
 
 
 # 資料に見つからない時に、行き先を案内してよい質問の語（この車と開発の話）
@@ -141,7 +171,7 @@ def about_project(text: str) -> bool:
 def maybe_other_window(text: str) -> bool:
     """担当外かもしれない質問か。ほかの手がかり（この車や開発の話をしている）と合わせて使う"""
     text = text.strip()
-    return _guidable(text) and _judge().score(text) > MAYBE
+    return _guidable(text) and _over(text, MAYBE)
 
 
 def invented(question: str, answer: str) -> bool:
@@ -157,7 +187,8 @@ def invented(question: str, answer: str) -> bool:
 # ------------------------------------------------------------------ 検索で見つかった箇所
 
 # 操作マニュアルのうち、この窓口で答える節
-_OUR_SECTIONS = ("#/manual?s=gui-app", "#/manual?s=start-safety")
+_OUR_SECTION_IDS = ("gui-app", "start-safety")
+_OUR_SECTIONS = tuple(f"#/manual?s={section}" for section in _OUR_SECTION_IDS)
 
 
 def _bare(text: str) -> str:
@@ -182,6 +213,9 @@ def found_in_other_window(question: str, sources: Iterable) -> bool:
     first = next(iter(sources), None)
     if first is None or MANUAL.name not in (first.source or first.title):
         return False
+    if first.heading_id:
+        return first.heading_id not in _OUR_SECTION_IDS
+    # 見出しが分からない時（古い NeuraCPU など）は、本文の重なりで見分ける
     ours, others = _manual_parts()
     # 索引は文字数で切るので、前後の節が混ざる。多く重なるほうの節とみなす
     pieces = [_bare(piece) for piece in re.split(r"[\n。]", first.text)]

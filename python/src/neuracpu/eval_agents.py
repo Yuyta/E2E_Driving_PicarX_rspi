@@ -36,7 +36,7 @@ from src.agents.clock import clock_answer
 from src.agents.graph import checked, memory_context, optimizer, router_prompt, with_context
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import LocalAgent, message_text
-from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.agents.neuracpu_agent import NeuraCPUAgent, build_examples
 from src.agents.window_guide import GUIDE, for_this_window, guide
 from src.config import ModelPreset
 from src.llm_eval import (
@@ -375,6 +375,7 @@ async def warm_up(kind: str, directory: str) -> None:
     if kind.startswith("neuracpu"):
         await asyncio.to_thread(ensure_ollama_model)
         await asyncio.to_thread(shared_client().ensure_started)
+        await asyncio.to_thread(build_examples, shared_client())
         # GUI がモデルを選んだ時と同じ準備（あいさつは LLM を呼ばないので、別に読み込む）
         await asyncio.to_thread(preload_models)
     await run_single(kind, "こんにちは", directory, f"{kind}_warm")
