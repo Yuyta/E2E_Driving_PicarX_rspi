@@ -226,6 +226,17 @@ class OperatorChat:
         catalog = self._catalog()
         # 開く画面の提案（v1）。実行はしない。押して実行するのは利用者
         proposals = propose(text, catalog)
+        if proposals and not asks_how(text):
+            # 頼みには LLM を呼ばない。PC の中の AI は、ボタンの説明を書き写すか、
+            # 車を動かす頼みと取り違えた（2026-12-18）。記録の値の答えより先に見る
+            # （「v006 を使うことにする」に、使用中の版を答えた）
+            reply = {
+                "kind": "proposal",
+                "answer": proposal_answer(proposals),
+                "sources": [],
+                "local_only": model == LOCAL,
+            }
+            return _with_proposals(reply, proposals)
         view = shared_view(catalog, self._jobs())
         exact = exact_answer(text, view, _talking_about(history))
         if exact is not None:
@@ -234,16 +245,6 @@ class OperatorChat:
                 "answer": exact.text,
                 "sources": [{"title": exact.title, "href": exact.href}],
                 # NeuraCPU を選んだ時のやり取りは、後で Gemini に替えても送らない
-                "local_only": model == LOCAL,
-            }
-            return _with_proposals(reply, proposals)
-        if proposals and not asks_how(text):
-            # 頼みには LLM を呼ばない。PC の中の AI は、ボタンの説明を書き写すか、
-            # 車を動かす頼みと取り違えた（2026-12-18）
-            reply = {
-                "kind": "proposal",
-                "answer": proposal_answer(proposals),
-                "sources": [],
                 "local_only": model == LOCAL,
             }
             return _with_proposals(reply, proposals)

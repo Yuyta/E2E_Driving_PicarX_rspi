@@ -82,3 +82,55 @@ HELDOUT_QUESTIONS: Tuple[str, ...] = (
     "ラベルが付いていないセッションはある？",
     "v005 は今どの採否？",
 )
+
+
+# 言い換えの組（2026-12-18 に v1 をマージした後、規則を読み直す前に書いた）。
+# ツールの画面の名前を使わずに頼む。PARAPHRASE_REQUESTS で規則を直し、
+# PARAPHRASE_HELDOUT は直すのに使わない（同じ時に書いた）
+PARAPHRASE_REQUESTS: Tuple[Tuple[str, Expect], ...] = (
+    ("v006 を Pi に入れて", ("launch", "deploy_push", "models/v006")),
+    ("v005 を車に載せたい", ("launch", "deploy_push", "models/v005")),
+    ("車の頭脳を v005 に載せ替えて", ("launch", "deploy_push", "models/v005")),
+    ("新しいモデルを作って", ("launch", "train", None)),
+    ("もう一度学習させたい", ("launch", "train", None)),
+    ("v006 の合否を確かめて", ("launch", "gate", "models/v006")),
+    ("v006 を試験して", ("launch", "gate", "models/v006")),
+    ("車の走りを録りたい", ("launch", "collector", None)),
+    ("走行データを集めたい", ("launch", "collector", None)),
+    ("集めた画像を見たい", ("launch", "data_viewer", None)),
+    ("Pi のモデルを元に戻して", ("launch", "deploy_rollback", None)),
+    ("さっきのモデルに戻して", ("launch", "deploy_rollback", None)),
+    ("Pi にどのモデルが入ってるか一覧で見たい", ("launch", "deploy_list", None)),
+    ("Pi で走った記録を PC に持ってきて", ("launch", "deploy_pull_runs", None)),
+    ("車にひとりで走らせて", ("launch", "pi_autopilot", None)),
+    ("v006 はボツにして", ("stage", "v006", "rejected")),
+    ("v005 を使うことにする", ("stage", "v005", "approved")),
+    ("v005 はもう使わないのでしまって", ("stage", "v005", "archived")),
+    ("Pi のサーバーを立ち上げて", ("launch", "pi_server_start", None)),
+    ("車のサーバーを落として", ("launch", "pi_server_stop", None)),
+)
+
+PARAPHRASE_HELDOUT: Tuple[Tuple[str, Expect], ...] = (
+    ("v005 を Pi へ送り込んで", ("launch", "deploy_push", "models/v005")),
+    ("モデルを鍛え直して", ("launch", "train", None)),
+    ("v006 が合格するか見て", ("launch", "gate", "models/v006")),
+    ("走らせてデータを録って", ("launch", "collector", None)),
+    ("前に使っていたモデルへ戻したい", ("launch", "deploy_rollback", None)),
+    ("v006 は採らない", ("stage", "v006", "rejected")),
+    ("走行サーバーを止めたい", ("launch", "pi_server_stop", None)),
+    ("v006 で自律走行させたい", ("launch", "pi_autopilot", None)),
+    ("集めたデータにラベルを付けたい", ("launch", "data_viewer", None)),
+    ("車の動きを測りたい", ("launch", "m3_check", None)),
+)
+
+# 言い換えの組と同じ言葉を使うが、頼みではない質問。ボタンを付けない
+PARAPHRASE_QUESTIONS: Tuple[str, ...] = (
+    "Pi に入っているモデルは？",
+    "v006 は試験に受かった？",
+    "集めた画像は何枚ある？",
+    "車のサーバーは動いてる？",
+    "v005 はボツにしたっけ？",
+    "前のモデルに戻したことはある？",
+    "学習にどれくらい時間がかかる？",
+    "自律走行は何回した？",
+)
