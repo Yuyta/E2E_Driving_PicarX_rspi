@@ -132,6 +132,17 @@ def test_plan_motion(action, text, expected):
         ("電池のしきい値はいくつ？", []),
         ("障害物まで何センチで止まる？", []),
         ("前の障害物まで何センチ？", ["distance"]),
+        ("前は空いてる？", ["distance"]),
+        ("今バックできる？", ["movable"]),
+        ("具合はどう？", ["summary"]),
+        # もしもの時、やり方、画面、ほかの物の質問は、今の値では答えない
+        ("身長は何センチあるの？", []),
+        ("じゅうたんの上でも走れる？", []),
+        ("緊急停止のあと、また走れるようにするには？", []),
+        ("障害物が近いときは画面に何て出るの？", []),
+        ("乾電池を発明したのは誰？", []),
+        ("地球から月までの距離は？", []),
+        ("スマホの電池がすぐ減る？", []),
     ],
 )
 def test_state_topics(text, topics):
@@ -378,3 +389,28 @@ def test_local_preset_builds_the_local_agent():
         memory=MemoryStore(":memory:"),
     )
     assert isinstance(agent, LocalAgent)
+
+
+def test_the_state_rule_on_its_question_sets():
+    """書いた質問の組の値を下回らない（src/neuracpu/eval_state_questions.py）"""
+    from src.neuracpu.eval_state_questions import run
+
+    assert run("seen") == (9, 9) and run("dev") == (24, 24)
+    assert run("test")[0] >= 27
+
+
+@pytest.mark.parametrize(
+    "action, text, expected",
+    [
+        ("forward", "緊急停止のあと、また走れるようにするには？", "search_local"),
+        ("backward", "バックする方法を教えて", "search_local"),
+        ("right", "右に曲がるにはどうすればいい？", "search_local"),
+        ("forward", "少し前に進んで", "forward"),
+        ("forward", "前に進んでくれる？", "forward"),
+        ("left", "左に曲がってもらえる？", "left"),
+    ],
+)
+def test_a_question_about_how_does_not_drive(action, text, expected):
+    from src.agents.utterance_rules import correct_route
+
+    assert correct_route(action, text) == expected

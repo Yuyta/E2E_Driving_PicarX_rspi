@@ -31,6 +31,7 @@ from src.agents.answer_checks import (
     ungrounded_terms,
 )
 from src.agents.body_context import answer_state_question
+from src.agents.claims import NOT_RECALLED
 from src.agents.local_agent import (
     ACTIONS,
     ASK_TURN_SIDE,
@@ -53,6 +54,7 @@ from src.agents.profile import (
     SCREEN_SECTION,
     profile_sections,
 )
+from src.agents.self_question import asks_about_me, self_meaning
 from src.agents.utterance_rules import (
     ASKS_NAME,
     ASKS_USER_NAME,
@@ -83,7 +85,9 @@ from src.agents.window_guide import (
     found_in_other_window,
     likely_other_window,
     maybe_other_window,
+    prepare_meaning,
 )
+from src.agents.window_meaning import shared_meaning
 from src.config import settings
 from src.llm_factory import LLMFactory
 from src.metrics.turn_timing import report_route
@@ -97,6 +101,25 @@ NEURACPU_ACTIONS = ACTIONS + ("search_local", "search_web")
 EVIDENCE_CHARS = 250
 # Web は記事の一部から答えを探すので多めに渡す（250文字では一般知識の正答が減った）
 WEB_EVIDENCE_CHARS = 600
+
+
+# 利用者とこの車の間のことを聞く発言。一般の知識では答えられない
+SHARED_PAST = re.compile(
+    r"(?:話した|言った|教えた|頼んだ|遊んだ)[^。]{0,12}(?:覚えて|っけ|[?？])|"
+    r"(?:この前|このまえ|前回|さっき|昨日|きのう|おととい|先週)[^。]{0,20}(?:覚えて|っけ)|"
+    r"(?:わたし|私|僕|ぼく|俺|おれ)の[^。]{0,12}(?:覚えて|っけ|知って)|"
+    r"記録(?:は|が|って)?(?:ある|残って)"
+)
+
+
+TALK_MESSAGES = 12
+
+
+def recalled(answer: str, question: str, known: str) -> bool:
+    """思い出した話の返事か。質問にない言葉があるのに、1つも記憶と会話にないなら作り話とみなす"""
+    words = re.findall(r"[一-龥々]{2,}|[ァ-ヴー]{3,}", answer)
+    words = [word for word in words if word not in question]
+    return not words or any(word in known for word in words)
 
 
 def evidence_chars(kind: str) -> int:
@@ -167,6 +190,8 @@ SEARCH_FAILED_SPEECH = {
     search_errors.TIMEOUT: "検索に時間がかかりすぎたので、調べられませんでした。",
     search_errors.INCOMPATIBLE: "検索の仕組みの版が合わず、調べられませんでした。",
 }
+# この車の作りや能力は、モデルの知識にも Web にもない。「重さは約3キログラムです」と作っていた
+NOT_IN_DOCS = "それは、わたしの資料に書いていないので、分かりません。"
 NO_SURE_ANSWER = "資料の中に、確かな答えは見つかりませんでした。"
 # 検索の準備中（初回の索引作りなど）に聞かれた質問は、準備ができてからあとで答える。
 # 答えを受け取る先（GUI）がない時は、今までどおり「もう一度聞いてください」と伝える
@@ -265,6 +290,12 @@ def make_knowledge_llm():
     )
 
 
+def build_examples(client) -> None:
+    """発言を見分ける例文の埋め込みを用意する（検索サーバーの準備ができた時に、背景で）"""
+    shared_meaning.build_quietly(client)
+    self_meaning.build_quietly(client)
+
+
 def warm_up_models() -> None:
     """モデルを読み込み、毎回同じ先頭（固定の指示）を読んでおく（同期。背景スレッドで呼ぶ）。
 
@@ -320,6 +351,7 @@ class NeuraCPUAgent(LocalAgent):
         self._turn = 0
         # このターンに利用者が言った文（あとで答える時の前置きに使う）
         self._said = ""
+        self._talk = ""
         self._clock = time.monotonic
         # 検索の準備中に聞かれた質問と、それに答える背景の処理
         self._deferred: List[Deferred] = []
@@ -355,7 +387,7 @@ class NeuraCPUAgent(LocalAgent):
 
     def warm_up(self) -> None:
         if hasattr(self._search, "warm_up"):
-            self._search.warm_up()
+            self._search.warm_up(then=build_examples)
 
     def _search_preparing(self) -> bool:
         preparing = getattr(self._search, "preparing", None)
@@ -414,6 +446,8 @@ class NeuraCPUAgent(LocalAgent):
         # このターンに通った道（応答時間の記録と評価で読む）。前のターンの値を残さない
         self.last_action = None
         self._said = text
+        self._talk = "\n".join(message_text(m) for m in messages[-TALK_MESSAGES:-1])
+        await prepare_meaning(text, self._search)
         # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
         fixed = fixed_reply(self._places, self._learning, text)
         if fixed is not None:
@@ -459,7 +493,8 @@ class NeuraCPUAgent(LocalAgent):
         ):
             # JSON の判断で返事の文を作れなかった時や、返事に行動の名前が混ざった時は、
             # 普通の文で答え直す（記憶があれば使う）
-            return await self._chat(text)
+            about_me = await self._about_me(text)
+            return about_me if about_me is not None else await self._chat(text)
         return await self._execute(action, text)
 
     def _facts(self) -> dict:
@@ -570,6 +605,10 @@ class NeuraCPUAgent(LocalAgent):
             # 「地球の衛星の名前は？」のように記憶の質問に見えて記憶に答えがない時は、知識で答える
             if not any(marker in reply.speech for marker in MEMORY_MISS):
                 return reply
+        # 2人の間のことは、記憶になければ誰も知らない。知識で答えると作り話になる（「この前話した
+        # 旅行の行き先、覚えてる？」に「北海道の雪国へ向かいますね」と答えた）
+        if SHARED_PAST.search(text):
+            return NOT_RECALLED
         response = await self._knowledge_llm.ainvoke(
             [SystemMessage(content=CHAT_PROMPT), HumanMessage(content=text)]
         )
@@ -591,6 +630,13 @@ class NeuraCPUAgent(LocalAgent):
         self.last_action = "guide"
         return Reply(GUIDE, GUIDE)
 
+    async def _about_me(self, text: str) -> Optional[Reply | str]:
+        """この車の作りや能力の質問なら、資料だけで答える。別の話なら None"""
+        if MEMORY_QUESTION.search(text) or not await asks_about_me(text, self._search):
+            return None
+        self.last_action = "self"
+        return await self._answer_from_search("local", text)
+
     async def _knowledge(self, text: str) -> Reply | str:
         """一般知識の質問に、知識の多いモデルで答える"""
         answer = await self._chat(text)
@@ -609,10 +655,17 @@ class NeuraCPUAgent(LocalAgent):
             if len(drives) == 1 and drives[0] != name:
                 name = drives[0]
         self.last_action = name
+        # 「車に入ってるのと手元の版、同じかどうか見たい」は、カメラで見る頼みではない
+        if name == "look" and not is_look_question(text) and likely_other_window(text):
+            self.last_action = "guide"
+            return Reply(GUIDE, GUIDE)
         if name in ("reply", "knowledge", "search_web"):
             guided = await self._unfounded(text)
             if guided is not None:
                 return guided
+            about_me = None if LIVE.search(text) else await self._about_me(text)
+            if about_me is not None:
+                return about_me
         if name in ("search_local", "search_web"):
             return await self._answer_from_search(name.removeprefix("search_"), text)
         if name == "knowledge":
@@ -620,6 +673,10 @@ class NeuraCPUAgent(LocalAgent):
         if name != action.action:
             action = action._replace(action=name)
         reply = await super()._execute(action, text)
+        if name == "reply" and isinstance(reply, str) and SHARED_PAST.search(text):
+            known = f"{self._talk}\n{self._memory_context(text)}"
+            if not recalled(reply, text, known):
+                return NOT_RECALLED
         if reply == NOT_UNDERSTOOD and name in ("remember", "forget", "reply"):
             # 覚える内容が発言になかった時など。普通の文で答え直す（記憶があれば使う）
             return await self._chat(text)
@@ -653,6 +710,13 @@ class NeuraCPUAgent(LocalAgent):
             # 資料を確かめられないので、一般知識に見えても知識のモデルで推測しない
             # （「▲を押すと何秒進む？」は一般知識の形にも見える）
             return self._defer(kind, question, asked, result) if defer else None
+        if kind == "local" and result.ok and not result.sources and asked is None:
+            if not about_project(question) and await asks_about_me(question, self._search):
+                # 「マイコンとはどうやって通信してるの？」は、統合チャットの担当
+                if maybe_other_window(question):
+                    self.last_action = "guide"
+                    return Reply(GUIDE, GUIDE)
+                return NOT_IN_DOCS
         # 資料に無い一般知識の質問（「日本の国花は？」）は、Web の抜粋より知識のモデルの方が
         # 正確で速かった（Web は記事違いで外れ、Wikipedia の待ちで18秒かかった）
         if result.ok and not result.sources and self._is_general_fact(kind, question, asked):

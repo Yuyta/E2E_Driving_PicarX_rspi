@@ -108,3 +108,11 @@ def test_requests_about_data_do_not_move_the_car(text):
 )
 def test_clear_drive_requests_still_move_the_car(text, drive):
     assert plan_motion(drive, text).drive == drive
+
+
+def test_the_heading_decides_whose_section_it_is():
+    def found(heading_id):
+        source = Source("manual.html", "本文", "manual.html", "", heading_id=heading_id)
+        return found_in_other_window("どこ？", [source])
+
+    assert found("cc-data") and not found("gui-app") and not found("start-safety")

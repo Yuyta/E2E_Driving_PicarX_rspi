@@ -231,6 +231,13 @@ def is_follow_up(text: str) -> bool:
     return asks and (bool(FOLLOW_UP_CUES.search(text)) or not words)
 
 
+DRIVE_ACTIONS = ("forward", "backward", "left", "right", "center")
+ASKS_HOW = re.compile(
+    r"(?:には|ためには|方法は|やり方は|どうすれば|どうしたら|どうやって)[^。]{0,6}[?？]?$|"
+    r"(?:方法|やり方|手順)(?:を|は)?(?:教えて|知りたい)"
+)
+
+
 def correct_route(action: str, text: str) -> str:
     """LLM の判断を、発言に明らかな手がかりがある時だけ直す。
 
@@ -243,6 +250,10 @@ def correct_route(action: str, text: str) -> str:
     if action == "look" and not LOOK_HINT.search(text):
         return "knowledge"
     if action == "stop" and QUESTION.search(text):
+        return "search_local"
+    # やり方を聞く質問では走らない。「緊急停止のあと、また走れるようにするには？」で前進した
+    # （2026-12-18 の評価）
+    if action in DRIVE_ACTIONS and ASKS_HOW.search(text):
         return "search_local"
     # 資料を指す語があれば、会話や一般知識として答えず資料を調べる。LLM は手元の資料を
     # 知らないので、作り話になる（「コントロールセンターを開くコマンド教えて」が

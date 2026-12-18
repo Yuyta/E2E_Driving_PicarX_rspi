@@ -21,11 +21,13 @@ from src.agents.neuracpu_agent import (
     NEURACPU_PROMPT,
     NO_SURE_ANSWER,
     NOT_FOUND,
+    NOT_IN_DOCS,
     SEARCH_FAILED,
     SEARCH_FAILED_SPEECH,
     WILL_ANSWER,
     NeuraCPUAgent,
     profile_section,
+    recalled,
     warm_up_models,
     with_preface,
 )
@@ -597,7 +599,7 @@ async def test_document_question_with_no_match_does_not_make_things_up():
     agent = make_agent({"action": "search_local"}, search=search, answer="1.5kgです。")
     reply = await say(agent, "この車の値段はいくら？")
 
-    assert reply.content == NOT_FOUND
+    assert reply.content == NOT_IN_DOCS
     agent._answer_llm.ainvoke.assert_not_awaited()
 
 
@@ -832,3 +834,38 @@ async def test_free_answer_to_a_question_of_the_other_window_is_replaced_by_the_
     agent = make_agent({"action": "reply", "text": "64GB です。"})
     reply = await say(agent, "試験のコツは？")
     assert reply.content == GUIDE
+
+
+async def test_what_we_talked_about_is_not_made_up():
+    """「次は北海道の雪国へ向かいますね」と、教わっていない旅行の話をしていた"""
+    agent = make_agent({"action": "reply", "text": "北海道です。"}, answer="記憶にはありません。")
+    reply = await say(agent, "この前話した旅行の行き先、覚えてる？")
+    assert "北海道" not in reply.content
+
+
+def test_recalled_answers_use_words_from_the_memory():
+    question = "この前話した旅行の行き先、覚えてる？"
+    assert recalled("旅行は沖縄でしたね。", question, "利用者: 沖縄へ行くんだ")
+    assert not recalled("旅行は北海道でしたね。", question, "利用者: 沖縄へ行くんだ")
+    assert recalled("まだ覚えていません。", question, "")
+
+
+async def test_looking_at_records_is_not_looking_with_the_camera():
+    agent = make_agent({"action": "look"})
+    reply = await say(agent, "走行データの版を見比べたい")
+    assert reply.content == GUIDE
+
+
+@pytest.mark.parametrize("route", ["reply", "knowledge", "search_web", "search_local"])
+async def test_the_car_itself_is_answered_only_from_the_documents(route):
+    """「PiCar-X の重さは約3キログラムです」と、資料にない値を答えていた"""
+    # 文字の並びだけでは統合チャットの担当かもしれない質問（重さ）は、案内する
+    for text, expected in (
+        ("この車の値段はいくら？", NOT_IN_DOCS),
+        ("きみの重さはどのくらい？", GUIDE),
+    ):
+        nothing = {"local": SearchResult(True, "local"), "web": SearchResult(True, "web")}
+        action = {"action": route, "text": "約3キログラムです。"}
+        agent = make_agent(action, search=FakeSearch(nothing))
+        assert (await say(agent, text)).content == expected
+        agent._knowledge_llm.ainvoke.assert_not_awaited()

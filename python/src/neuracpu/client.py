@@ -1,6 +1,7 @@
 """NeuraCPU の検索サーバーを HTTP で呼ぶ。
 
-NeuraCPU との約束は HTTP の形だけ（GET /health と POST /search、127.0.0.1 のみ）。
+NeuraCPU との約束は HTTP の形だけ（GET /health、POST /search、POST /embed、127.0.0.1 のみ）。
+新しい機能は /health の features に名前がある時だけ使い、古い NeuraCPU とも動く。
 NeuraCPU のモジュールは読まない。検索サーバーの起動は launcher.py が受け持つ。
 
 - SearchClient: HTTP の要求と応答だけを扱う。起動もファイルの場所も知らない
@@ -12,7 +13,7 @@ import asyncio
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import httpx
 
@@ -45,6 +46,13 @@ START_POLL_SEC = 0.5
 # 索引があっても、NeuraCPU は埋め込みモデルを最初の検索で読み込む。CPU が混んでいると
 # 最初の検索が SEARCH_TIMEOUT_SEC を超え、質問が検索なしで答えられた（2026-12-13 の実機）。
 # 起動した検索サーバーには、使う前に一度この語で検索させる。待つ上限は長めにする
+# 関係のない Web の記事を外す近さの下限。0.55 は NeuraCPU の SPEC.md「4.3」の Wikipedia での目安。
+# PiCar-X の質問でも、正しい記事は 0.56 以上、関係のない記事（「新しい車を買おうか迷ってる」に
+# 映画『カーズ』）は 0.29〜0.50 だった（2026-12-17）
+WEB_MIN_DENSE = 0.55
+# 1回の /embed で送る文の数（NeuraCPU の上限は 64）と、発言1つを待つ上限。過ぎたら使わずに進む
+EMBED_BATCH = 32
+EMBED_TIMEOUT_SEC = 1.0
 WARM_QUERY = "PiCar-X"
 WARM_SEARCH_TIMEOUT_SEC = 180.0
 
@@ -56,6 +64,17 @@ class Source:
     source: str = ""
     locator: str = ""
     url: str = ""
+    # 質問との意味の近さ。測っていない時は None（古い NeuraCPU、Brave など）
+    dense: Optional[float] = None
+    # 見つかった文の上の見出しと、その HTML の id（NeuraCPU の api 1.2 から。なければ空）
+    heading: str = ""
+    heading_id: str = ""
+
+
+@dataclass
+class Embedding:
+    embedding_id: str
+    vectors: List[List[float]]
 
 
 @dataclass
@@ -80,6 +99,8 @@ class ServiceInfo:
     features: Tuple[str, ...] = ()
     # NeuraCPU が実際に使っている検索設定の ID（api 1.1 から。古い NeuraCPU は返さないので空）
     profile: str = ""
+    # 埋め込みを作るモデルの ID（api 1.2 から）。変われば、残した埋め込みは作り直す
+    embedding_id: str = ""
 
 
 def api_major(value) -> int:
@@ -114,7 +135,12 @@ def parse_health(status: int, data) -> ServiceInfo:
         web=str(data.get("web", "")),
         features=tuple(str(f) for f in features) if isinstance(features, (list, tuple)) else (),
         profile=str(data.get("profile", "") or ""),
+        embedding_id=str(data.get("embedding_id", "") or ""),
     )
+
+
+def _number(value) -> Optional[float]:
+    return float(value) if isinstance(value, (int, float)) else None
 
 
 def parse_search(kind: str, status: int, data) -> SearchResult:
@@ -136,6 +162,9 @@ def parse_search(kind: str, status: int, data) -> SearchResult:
             source=str(item.get("source", "")),
             locator=str(item.get("locator", "")),
             url=str(item.get("url", "")),
+            dense=_number(item.get("dense")),
+            heading=str(item.get("heading", "") or ""),
+            heading_id=str(item.get("heading_id", "") or ""),
         )
         for item in data.get("results", [])
         if isinstance(item, dict)
@@ -176,13 +205,33 @@ class SearchClient:
             timeout=timeout,
         )
 
-    async def search(self, kind: str, query: str, max_chars: int = 700) -> SearchResult:
+    def embed(self, texts: Sequence[str], timeout: float = EMBED_TIMEOUT_SEC) -> Embedding:
+        """文の埋め込み（同期）。失敗は httpx.HTTPError か ValueError で呼び出し元へ"""
+        vectors: List[List[float]] = []
+        embedding_id = ""
+        for start in range(0, len(texts), EMBED_BATCH):
+            batch = list(texts[start : start + EMBED_BATCH])
+            response = httpx.post(f"{self.base_url}/embed", json={"texts": batch}, timeout=timeout)
+            data = _json(response)
+            if not isinstance(data, dict) or not data.get("ok"):
+                raise ValueError(f"/embed が失敗しました（{response.status_code}）")
+            if len(data["vectors"]) != len(batch) or data["embedding_id"] != (
+                embedding_id or data["embedding_id"]
+            ):
+                raise ValueError("/embed の返事の形が合いません")
+            embedding_id = data["embedding_id"]
+            vectors.extend(data["vectors"])
+        return Embedding(embedding_id, vectors)
+
+    async def search(
+        self, kind: str, query: str, max_chars: int = 700, min_dense: Optional[float] = None
+    ) -> SearchResult:
+        body = {"kind": kind, "query": query, "max_chars": max_chars}
+        if min_dense is not None:
+            body["min_dense"] = min_dense
         try:
             async with httpx.AsyncClient(timeout=self.search_timeout) as client:
-                response = await client.post(
-                    f"{self.base_url}/search",
-                    json={"kind": kind, "query": query, "max_chars": max_chars},
-                )
+                response = await client.post(f"{self.base_url}/search", json=body)
         except httpx.TimeoutException as error:
             return SearchResult(
                 False, kind, error=f"{type(error).__name__}: {error}", error_kind=TIMEOUT
@@ -331,8 +380,11 @@ class NeuraCPUClient:
             and self.launcher.running()
         )
 
-    def warm_up(self) -> None:
-        """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す"""
+    def warm_up(self, then: Optional[Callable[["NeuraCPUClient"], None]] = None) -> None:
+        """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す。
+
+        then は、検索サーバーが使えるようになった後に、同じ背景の処理で1回呼ぶ
+        """
         from src.neuracpu.ollama_model import ensure_ollama_model, preload_models
 
         def run():
@@ -340,6 +392,8 @@ class NeuraCPUClient:
                 ensure_ollama_model()
                 preload_models()
                 self.ensure_started()
+                if then is not None:
+                    then(self)
             except Exception:
                 pass
 
@@ -354,7 +408,26 @@ class NeuraCPUClient:
             return SearchResult(
                 False, kind, error=f"{type(error).__name__}: {error}", error_kind=START_FAILED
             )
-        return await self.http.search(kind, query, max_chars)
+        min_dense = WEB_MIN_DENSE if kind == "web" and self._has("web_score") else None
+        return await self.http.search(kind, query, max_chars, min_dense)
+
+    def _has(self, feature: str) -> bool:
+        return self.info is not None and feature in self.info.features
+
+    def embedding_id(self) -> str:
+        """今すぐ埋め込みを使えるなら、そのモデルの ID。使えなければ空（起動はしない）"""
+        return self.info.embedding_id if self._ready and self._has("embed") else ""
+
+    def embed(
+        self, texts: Sequence[str], timeout: float = EMBED_TIMEOUT_SEC
+    ) -> Optional[Embedding]:
+        """文の埋め込み（同期）。使えない時と間に合わない時は None"""
+        if not self.embedding_id():
+            return None
+        try:
+            return self.http.embed(texts, timeout)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
 
     def close(self) -> None:
         if self.launcher is not None:

@@ -21,7 +21,9 @@ from src.neuracpu import errors, search_profile, service_command
 from src.neuracpu import launcher as launcher_module
 from src.neuracpu.client import (
     API_MAJOR,
+    EMBED_BATCH,
     WARM_QUERY,
+    WEB_MIN_DENSE,
     NeuraCPUClient,
     SearchClient,
     client_from_settings,
@@ -668,3 +670,84 @@ def test_neuracpu_without_its_dependencies_asks_for_uv_sync(tmp_path):
         "NeuraCPU のフォルダで uv sync を実行してください\n"
     )
     assert "uv sync" in launcher.exit_reason()
+
+
+# ------------------------------------------------------------------ api 1.2 の機能
+
+HEALTH_1_2 = {
+    **HEALTH_NOW,
+    "api": "1.2",
+    "features": ["heading", "embed", "web_score"],
+    "embedding_id": "bge-m3-1",
+}
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_web_results_far_from_the_question_are_left_out_when_supported(respx_mock):
+    respx_mock.get("/health").respond(json=HEALTH_1_2)
+    route = respx_mock.post("/search").respond(
+        json={"ok": True, "provider": "wikipedia", "results": []}
+    )
+    client = NeuraCPUClient(BASE)
+    await client.search("web", "新しい車を買おうか迷ってる")
+    assert json.loads(route.calls.last.request.content)["min_dense"] == WEB_MIN_DENSE
+    await client.search("local", "緊急停止は？")
+    assert "min_dense" not in json.loads(route.calls.last.request.content)
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_old_neuracpu_is_asked_as_before(respx_mock):
+    respx_mock.get("/health").respond(json=HEALTH_NOW)
+    route = respx_mock.post("/search").respond(
+        json={"ok": True, "provider": "wikipedia", "results": []}
+    )
+    client = NeuraCPUClient(BASE)
+    await client.search("web", "富士山の高さは？")
+    assert "min_dense" not in json.loads(route.calls.last.request.content)
+    assert client.embedding_id() == "" and client.embed(["こんにちは"]) is None
+
+
+@pytest.mark.respx(base_url=BASE)
+async def test_headings_and_closeness_are_read(respx_mock):
+    item = {"title": "manual.html", "text": "…", "dense": 0.61, "heading": "データ"}
+    respx_mock.post("/search").respond(
+        json={"ok": True, "provider": "local", "results": [{**item, "heading_id": "cc-data"}]}
+    )
+    (source,) = (await SearchClient(BASE).search("local", "データは？")).sources
+    assert (source.dense, source.heading, source.heading_id) == (0.61, "データ", "cc-data")
+
+
+@pytest.mark.respx(base_url=BASE)
+def test_embedding_is_sent_in_batches(respx_mock):
+    respx_mock.get("/health").respond(json=HEALTH_1_2)
+
+    def answer(request):
+        texts = json.loads(request.content)["texts"]
+        vectors = [[float(t), 0.0] for t in texts]
+        return httpx.Response(
+            200, json={"ok": True, "embedding_id": "bge-m3-1", "vectors": vectors}
+        )
+
+    route = respx_mock.post("/embed").mock(side_effect=answer)
+    client = NeuraCPUClient(BASE)
+    assert client.embed(["1"]) is None  # まだ準備していない。このために起動もしない
+    client.ensure_started()
+    made = client.embed([str(i) for i in range(EMBED_BATCH + 3)])
+    assert route.call_count == 2 and [v[0] for v in made.vectors] == list(range(EMBED_BATCH + 3))
+
+
+@pytest.mark.respx(base_url=BASE)
+@pytest.mark.parametrize(
+    "reply",
+    [
+        httpx.Response(200, json={"ok": False, "error": "x"}),
+        httpx.Response(404),
+        httpx.Response(200, json={"ok": True, "embedding_id": "a", "vectors": []}),
+    ],
+)
+def test_embedding_failures_are_quiet(respx_mock, reply):
+    respx_mock.get("/health").respond(json=HEALTH_1_2)
+    respx_mock.post("/embed").mock(return_value=reply)
+    client = NeuraCPUClient(BASE)
+    client.ensure_started()
+    assert client.embed(["1"]) is None
