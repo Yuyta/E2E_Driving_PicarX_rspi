@@ -42,7 +42,8 @@ def test_a_question_about_the_records_gets_no_button(text):
 
 def test_the_tools_in_the_cases_exist():
     ids = {w.id for w in WORKFLOWS}
-    for _, expect in cases.REQUESTS + cases.HELDOUT_REQUESTS:
+    every = cases.REQUESTS + cases.HELDOUT_REQUESTS
+    for _, expect in every + cases.PARAPHRASE_REQUESTS + cases.PARAPHRASE_HELDOUT:
         if expect[0] == "launch":
             assert expect[1] in ids
 
@@ -112,3 +113,32 @@ def test_a_button_only_reply_is_not_given_to_the_model_later():
     assert first["kind"] == "proposal"
     chat = {"turns": [{"question": "v006 を有効にして", "reply": first}]}
     assert messages(chat) == []
+
+
+@pytest.mark.parametrize("text, expect", cases.PARAPHRASE_REQUESTS, ids=lambda x: str(x)[:20])
+def test_a_paraphrased_request_opens_the_right_screen(text, expect):
+    """画面の名前を使わない頼み（2026-12-18。直す前は 2/20）"""
+    assert matches(expect, propose(text, CATALOG))
+
+
+def test_the_paraphrase_heldout_set_stays_at_its_measured_level():
+    """直すのに使わなかった組。測った値（9/10。「v006 は採らない」は頼みの形でない）を下回らない"""
+    hits = sum(matches(e, propose(t, CATALOG)) for t, e in cases.PARAPHRASE_HELDOUT)
+    assert hits >= 9
+
+
+@pytest.mark.parametrize("text", cases.PARAPHRASE_QUESTIONS)
+def test_a_question_with_the_same_words_gets_no_button(text):
+    assert propose(text, CATALOG) == []
+
+
+@pytest.mark.parametrize("text", ["ゲート試験の内訳を教えて", "交差検証の結果をモデルごとに比べて"])
+def test_asking_the_chat_to_tell_or_compare_gets_no_button(text):
+    assert propose(text, CATALOG) == []
+
+
+def test_a_request_gets_the_button_before_a_record_value():
+    """「v006 を使うことにする」に、使用中の版を答えた（2026-12-18）"""
+    operator, _, _ = make()
+    reply = operator.ask("v006 を使うことにする")
+    assert reply["kind"] == "proposal" and reply["proposals"][0]["stage"] == "approved"
