@@ -945,8 +945,8 @@ function modelEnv(m) {
     card("前処理", "", h("dl", { class: "kv" }, Object.entries(m.preprocessing).flatMap(([k, v]) => [h("dt", { class: "mono" }, k), h("dd", { class: "mono" }, JSON.stringify(v))]))));
 }
 
-function stageDialog(m) {
-  let chosen = m.stage === "approved" ? "archived" : "approved";
+function stageDialog(m, preset) {
+  let chosen = STAGES[preset] ? preset : m.stage === "approved" ? "archived" : "approved";
   const options = h("div", { class: "stack", style: { gap: "6px" } }, Object.entries(STAGES).map(([k, label]) => {
     const input = h("input", { type: "radio", name: "stage", value: k, checked: k === chosen, onchange: () => (chosen = k) });
     return h("label", { class: "check" }, input, h("span", {}, stageBadge(k), " ", h("span", { class: "ink-2 small" }, STAGE_HELP[k])));
@@ -1803,8 +1803,26 @@ function chatMessage(m) {
   return h("div", { class: `chat-msg ${m.kind === "error" || (m.kind === "stop" && !m.ok) ? "error" : ""}` },
     richText(m.text),
     (m.notes || []).map((n) => h("div", { class: "chat-note" }, healthBadge("warn"), h("span", {}, n))),
+    m.proposals?.length ? h("div", { class: "chat-proposals" },
+      m.proposals.map((p) => h("button", { type: "button", class: "small", onclick: () => openProposal(p) }, p.label)),
+      h("span", { class: "muted small" }, "画面を開くだけです。押して実行するのはあなたです")) : null,
     m.sources?.length ? h("div", { class: "chat-sources" }, h("span", { class: "muted" }, "根拠"),
       m.sources.map((src) => (src.href ? h("a", { href: src.href, onclick: () => { if (innerWidth <= 900) openChat(false); } }, src.title) : h("span", {}, src.title)))) : null);
+}
+/** 統合チャットの提案（v1）を開く。起動と採否は、いつもの画面と確認を通る。ここでは何も実行しない */
+async function openProposal(p) {
+  try {
+    if (innerWidth <= 900) openChat(false);
+    if (p.kind === "launch") {
+      if (!state.catalog) await loadCatalog(); // 版の一覧と「有効」かの注意に使う
+      return await launch(p.workflow, p.args);
+    }
+    if (p.kind === "stage") {
+      const m = (await loadCatalog(true)).models.find((x) => x.version === p.version);
+      if (!m) return toast(`${p.version} が見つかりません`, "error");
+      return stageDialog(m, p.stage);
+    }
+  } catch (err) { toast(err.message, "error"); }
 }
 function drawChat() {
   chat.history.setAttribute("aria-pressed", "false");
@@ -1821,7 +1839,7 @@ function showChat(id, messages) {
   stored(sessionStorage, "picarx-chat-id", chat.id);
   drawChat();
 }
-const chatReply = (r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes });
+const chatReply = (r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes, proposals: r.proposals });
 async function loadChat(id) {
   if (chat.waiting.has(id)) return showChat(id, chat.waiting.get(id));
   const { turns } = await api(`/chats/${id}`);
