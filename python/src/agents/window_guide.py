@@ -118,6 +118,20 @@ async def prepare_meaning(text: str, client) -> None:
         await shared_meaning.prepare(text, client)
 
 
+async def prepare_on_pc(text: str) -> None:
+    """NeuraCPU 以外の AI で、意味の近さを使えるようにする。
+
+    PC の中の検索サーバー（GUI が背景で起こす）が使える時だけ求め、起動も待ちもしない。
+    文字の並びだけでは「GPS の仕組みは？」「象の体重は？」を案内していた（2026-12-18）
+    """
+    from src.neuracpu.client import shared_client
+
+    try:
+        await prepare_meaning(text, shared_client())
+    except Exception:  # 準備に失敗しても会話は止めない。文字の並びだけで決める
+        return
+
+
 def _answered_here(text: str) -> bool:
     """今の電池や距離、走行の頼み、カメラの質問。LLM を通さずに答える道がある"""
     # utterance_rules は local_agent を、local_agent はこのファイルを使うので、ここで読む

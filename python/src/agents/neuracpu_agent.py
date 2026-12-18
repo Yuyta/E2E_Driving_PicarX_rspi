@@ -54,7 +54,7 @@ from src.agents.profile import (
     SCREEN_SECTION,
     profile_sections,
 )
-from src.agents.self_question import asks_about_me, self_meaning
+from src.agents.self_question import NOT_IN_DOCS, asks_about_me, self_meaning
 from src.agents.utterance_rules import (
     ASKS_NAME,
     ASKS_USER_NAME,
@@ -191,7 +191,6 @@ SEARCH_FAILED_SPEECH = {
     search_errors.INCOMPATIBLE: "検索の仕組みの版が合わず、調べられませんでした。",
 }
 # この車の作りや能力は、モデルの知識にも Web にもない。「重さは約3キログラムです」と作っていた
-NOT_IN_DOCS = "それは、わたしの資料に書いていないので、分かりません。"
 NO_SURE_ANSWER = "資料の中に、確かな答えは見つかりませんでした。"
 # 検索の準備中（初回の索引作りなど）に聞かれた質問は、準備ができてからあとで答える。
 # 答えを受け取る先（GUI）がない時は、今までどおり「もう一度聞いてください」と伝える

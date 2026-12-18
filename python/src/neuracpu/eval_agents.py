@@ -33,7 +33,15 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from src.agents.body_context import fetch_body_context
 from src.agents.clock import clock_answer
-from src.agents.graph import checked, memory_context, optimizer, router_prompt, with_context
+from src.agents.graph import (
+    checked,
+    checked_about_me,
+    memory_context,
+    optimizer,
+    prepare_guide,
+    router_prompt,
+    with_context,
+)
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import LocalAgent, message_text
 from src.agents.neuracpu_agent import NeuraCPUAgent, build_examples
@@ -162,6 +170,7 @@ class GeminiEvalAgent:
 
     async def ainvoke(self, state: dict, config=None) -> dict:
         messages = list(state["messages"])
+        await prepare_guide(messages)
         answer = LearningTalk().handle(message_text(messages[-1]))
         if answer is not None:
             self.last_action = "learning"
@@ -196,6 +205,10 @@ class GeminiEvalAgent:
         self.last_action = ",".join(names) or "reply"
         if not names:
             response = checked(response, messages)
+            fixed = await checked_about_me(response, messages, sections)
+            if fixed is not response:
+                self.last_action = "self"
+            response = fixed
         return {"messages": messages + [AIMessage(content=message_text(response))]}
 
 
@@ -378,6 +391,10 @@ async def warm_up(kind: str, directory: str) -> None:
         await asyncio.to_thread(build_examples, shared_client())
         # GUI がモデルを選んだ時と同じ準備（あいさつは LLM を呼ばないので、別に読み込む）
         await asyncio.to_thread(preload_models)
+    else:
+        # GUI と同じく、ほかの AI でも検索サーバーだけは起こし、担当外の案内に意味の近さを使う
+        await asyncio.to_thread(shared_client().ensure_started)
+        await asyncio.to_thread(build_examples, shared_client())
     await run_single(kind, "こんにちは", directory, f"{kind}_warm")
 
 

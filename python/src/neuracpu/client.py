@@ -380,17 +380,22 @@ class NeuraCPUClient:
             and self.launcher.running()
         )
 
-    def warm_up(self, then: Optional[Callable[["NeuraCPUClient"], None]] = None) -> None:
+    def warm_up(
+        self, then: Optional[Callable[["NeuraCPUClient"], None]] = None, models: bool = True
+    ) -> None:
         """会話の前に背景で準備しておく。失敗しても最初の検索の時にやり直す。
 
-        then は、検索サーバーが使えるようになった後に、同じ背景の処理で1回呼ぶ
+        then は、検索サーバーが使えるようになった後に、同じ背景の処理で1回呼ぶ。
+        models=False は検索サーバーだけを起こす（Gemini で意味の近さだけを使う時。
+        ローカル LLM をメモリに読み込まない）
         """
         from src.neuracpu.ollama_model import ensure_ollama_model, preload_models
 
         def run():
             try:
-                ensure_ollama_model()
-                preload_models()
+                if models:
+                    ensure_ollama_model()
+                    preload_models()
                 self.ensure_started()
                 if then is not None:
                     then(self)

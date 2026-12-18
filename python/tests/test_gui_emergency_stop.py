@@ -49,6 +49,9 @@ def window():
     # VLM の読み込みと先読みは、本物の Ollama と Pi に行かないよう偽物にする
     vision_patch = patch("src.gui.app.shared_vision")
     vision_patch.start().return_value.warm_up = AsyncMock(return_value=True)
+    # どの AI でも NeuraCPU の検索サーバーを背景で起こすので、本物を起動しないよう偽物にする
+    search_patch = patch("src.neuracpu.client.shared_client")
+    search_patch.start().return_value.embedding_id.return_value = ""
     # Whisper の読み込みはテストごとに行わない。音声のテストは偽物を入れる
     with (
         patch("src.gui.app.PicarxClient", return_value=client),
@@ -59,6 +62,7 @@ def window():
     win.camera_timer.stop()
     yield win, client, app
     vision_patch.stop()
+    search_patch.stop()
     win.close()
     # Linux では、ウィジェットを Python の終了処理に任せるとクラッシュする
     win.deleteLater()
@@ -320,7 +324,20 @@ def test_neuracpu_is_offered_in_the_model_list_and_warms_up(window):
     with patch("src.neuracpu.client.shared_client") as shared:
         win.model_combo.setCurrentIndex(index)
     shared.return_value.warm_up.assert_called_once()
+    assert shared.return_value.warm_up.call_args.kwargs["models"] is True
     assert win.current_model == ModelPreset.NEURACPU
+
+
+def test_gemini_starts_only_the_search_server_for_the_guide(window):
+    """Gemini でも担当外の案内に意味の近さを使う。ローカル LLM はメモリに読み込まない"""
+    win, _, _ = window
+    neuracpu = win.model_combo.findData(ModelPreset.NEURACPU)
+    with patch("src.neuracpu.client.shared_client"):
+        win.model_combo.setCurrentIndex(neuracpu)
+    with patch("src.neuracpu.client.shared_client") as shared:
+        win.model_combo.setCurrentIndex(win.model_combo.findData(ModelPreset.GEMINI_FLASH_LITE))
+    shared.return_value.warm_up.assert_called_once()
+    assert shared.return_value.warm_up.call_args.kwargs["models"] is False
 
 
 def send_chat(win, text):
