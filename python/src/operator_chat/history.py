@@ -21,11 +21,15 @@ def now() -> str:
 
 
 def messages(chat: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """OperatorChat.ask に渡す形の、これまでのやり取り。答えられなかった回は入れない"""
+    """OperatorChat.ask に渡す形の、これまでのやり取り。
+
+    答えられなかった回と、画面を開くボタンだけの回（決まった文）は入れない。PC の中の AI が、
+    前の回の「理由を書いてから、保存を押してください」を次の答えに混ぜた（2026-12-18）
+    """
     result: List[Dict[str, Any]] = []
     for turn in chat["turns"] if chat else ():
         reply = turn["reply"]
-        if reply["kind"] != "error":
+        if reply["kind"] not in ("error", "proposal"):
             local_only = bool(reply.get("local_only"))
             result.append({"role": "user", "text": turn["question"], "local_only": local_only})
             result.append({"role": "assistant", "text": reply["answer"], "local_only": local_only})
