@@ -5,11 +5,19 @@ from unittest.mock import Mock
 import pytest
 from langchain_core.messages import HumanMessage
 
-from src.agents.graph import answer_on_pc, router_prompt
+from src.agents.graph import answer_on_pc, checked_about_me, prepare_guide, router_prompt
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import plan_motion
+from src.agents.profile import SCREEN_SECTION
+from src.agents.self_question import NOT_IN_DOCS
 from src.agents.utterance_rules import fast_motion
-from src.agents.window_guide import GUIDE, about_project, found_in_other_window, guide
+from src.agents.window_guide import (
+    GUIDE,
+    about_project,
+    found_in_other_window,
+    guide,
+    prepare_on_pc,
+)
 from src.neuracpu.client import Source
 from src.neuracpu.eval_surfaces import GUIDES
 
@@ -85,6 +93,52 @@ def test_gemini_is_not_called_for_the_guide():
 
 def test_gemini_is_told_the_same_sentence():
     assert GUIDE in router_prompt()
+
+
+def test_gemini_is_told_to_answer_general_knowledge():
+    """Gemini は「世界で一番速い車は？」まで案内していた（2026-12-18、一般の質問 7/20）"""
+    assert "一般の知識" in router_prompt()
+
+
+async def test_the_meaning_is_prepared_for_other_ais(monkeypatch):
+    """NeuraCPU 以外の AI でも、検索サーバーが使える時は意味の近さを求める"""
+    client = Mock()
+    prepared = []
+
+    async def prepare(text, given):
+        prepared.append((text, given))
+
+    monkeypatch.setattr("src.neuracpu.client.shared_client", lambda: client)
+    monkeypatch.setattr("src.agents.window_guide.prepare_meaning", prepare)
+    await prepare_guide([HumanMessage(content="GPS の仕組みは？")])
+    assert prepared == [("GPS の仕組みは？", client)]
+
+
+async def test_gemini_does_not_make_up_the_car(monkeypatch):
+    """ツールを使わずにこの車の作りを答えた返事は、画面の説明と参考情報になければ替える"""
+    from langchain_core.messages import AIMessage
+
+    monkeypatch.setattr(
+        "src.agents.graph.profile_sections", lambda: {SCREEN_SECTION: "▲ は 0.4 秒"}
+    )
+    question = [HumanMessage(content="きみの身長は何センチ？")]
+    made_up = await checked_about_me(AIMessage(content="全高は約15センチです。"), question, "")
+    assert made_up.content in (GUIDE, NOT_IN_DOCS)
+    # 参考情報（今の電池など）から答えた返事は、そのまま
+    battery = [HumanMessage(content="きみの電池は何ボルト？")]
+    kept = await checked_about_me(AIMessage(content="7.60ボルトです。"), battery, "電池 7.60V")
+    assert kept.content == "7.60ボルトです。"
+    # ツールを使う返事は見ない
+    tool = AIMessage(content="", tool_calls=[{"name": "look", "args": {}, "id": "1"}])
+    assert await checked_about_me(tool, question, "") is tool
+
+
+async def test_a_failed_preparation_does_not_stop_the_talk(monkeypatch):
+    async def broken(text, client):
+        raise RuntimeError("検索サーバーが落ちた")
+
+    monkeypatch.setattr("src.agents.window_guide.prepare_meaning", broken)
+    await prepare_on_pc("象の体重はどのくらい？")
 
 
 @pytest.mark.parametrize(

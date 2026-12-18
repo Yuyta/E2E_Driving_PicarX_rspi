@@ -7,9 +7,14 @@
 - はっきりほかの物の話（「電気自動車」「人間の耳」「〜を発明したのは」）は、先に外す
 - 例文（self_examples.py）との意味の近さで決める。検索サーバーの埋め込みが使えない時は、
   「きみ」「このロボット」のような呼び方と、作りや能力の言葉の両方がある時だけ当てはまる
+
+Gemini は資料を検索しないので、ツールを使わずに答えた返事が、渡した画面の説明と参考情報に
+基づくかを文字の重なりで確かめる（unfounded_about_me）。
 """
 
 import re
+import unicodedata
+from typing import Iterable
 
 from src.agents.other_things import OTHER_THINGS
 from src.agents.self_examples import ABOUT_CAR, NOT_ABOUT_CAR
@@ -59,3 +64,37 @@ async def asks_about_me(text: str, client=None) -> bool:
     if score is None:
         return bool(_ME.search(text) and _SPEC.search(text))
     return score > LEVEL
+
+
+NOT_IN_DOCS = "それは、わたしの資料に書いていないので、分かりません。"
+# 返事の文字の3つ組のうち、根拠の文にもある割合がこれより低ければ、根拠なしとみなす。
+# 2026-12-18 の Gemini の返事で、作り話（「全高は約15センチです」）は 0.10 以下、
+# 画面の説明から答えた返事（「0.4 秒だけ前に進みます」）は 0.23 以上だった。
+# 同じ返事で決めた値で、調整に使っていない返事ではまだ確かめていない
+GROUNDED = 0.15
+# 根拠の文になくても数えない語（名前は参考情報と指示の文にしかない）
+_NAMES = re.compile(r"PiCar-?X|ピカーX", re.I)
+
+
+def _plain(text: str) -> str:
+    text = _NAMES.sub("", unicodedata.normalize("NFKC", text))
+    return re.sub(r"[\s、。，,.「」『』（）()！!？?・*`:：]", "", text)
+
+
+def grounded_share(answer: str, sources: Iterable[str]) -> float:
+    """返事の文字の3つ組のうち、根拠の文にもある割合"""
+    answer = _plain(answer)
+    grams = {answer[i : i + 3] for i in range(len(answer) - 2)}
+    if not grams:
+        return 1.0
+    source = "\n".join(_plain(text) for text in sources)
+    return sum(gram in source for gram in grams) / len(grams)
+
+
+async def unfounded_about_me(
+    question: str, answer: str, sources: Iterable[str], client=None
+) -> bool:
+    """この車の作りや能力の質問に、根拠の文にない中身で答えたか（作り話の疑い）"""
+    if not await asks_about_me(question, client):
+        return False
+    return grounded_share(answer, sources) < GROUNDED

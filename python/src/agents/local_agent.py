@@ -30,7 +30,7 @@ from src.agents.place_talk import (
     PlaceTalk,
     shared_place_talk,
 )
-from src.agents.window_guide import GUIDE, guide, invented
+from src.agents.window_guide import GUIDE, guide, invented, prepare_on_pc
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
 from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
@@ -334,6 +334,7 @@ class LocalAgent:
 
     async def _respond(self, messages: List[BaseMessage], latest: HumanMessage) -> Reply | str:
         text = message_text(latest)
+        await prepare_on_pc(text)
         fixed = fixed_reply(self._places, self._learning, text)
         if fixed is not None:
             return fixed[1]

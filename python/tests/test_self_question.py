@@ -104,3 +104,35 @@ def test_other_things_are_not_sent_to_the_other_window():
 def test_an_answer_about_the_battery_does_not_answer_a_general_question():
     assert not good("general", (), "電池は7.60Vです。", "state")
     assert good("general", (), "約8時間です。", "knowledge")
+
+
+# ------------------------------------------------------------------ Gemini の返事の確かめ
+
+SCREEN = (
+    "▲ ▼ は 0.4 秒だけ前か後ろに進みます。"
+    "安全の状態は、一番上の帯に「注意: 障害物が近い」と出ます。"
+)
+
+
+def test_an_answer_from_the_screen_is_grounded():
+    answer = "手動操作の画面にある▲のボタンを押すと、0.4秒だけ前に進みます。"
+    assert self_question.grounded_share(answer, [SCREEN]) >= self_question.GROUNDED
+
+
+def test_a_made_up_size_is_not_grounded():
+    answer = "PiCar-Xの車体の高さ（全高）は約15センチです。"
+    assert self_question.grounded_share(answer, [SCREEN]) < self_question.GROUNDED
+
+
+async def test_a_made_up_answer_about_the_car_is_unfounded():
+    question = "きみの身長は何センチ？"
+    answer = "PiCar-Xの車体の高さ（全高）は約15センチです。"
+    assert await self_question.unfounded_about_me(question, answer, [SCREEN])
+    # 画面の説明にある答えは、そのまま
+    assert not await self_question.unfounded_about_me(
+        "きみの▲のボタンでどれくらい進めるの？", "0.4 秒だけ前に進みます。", [SCREEN]
+    )
+    # この車の質問でなければ、根拠を求めない
+    assert not await self_question.unfounded_about_me(
+        "象の体重はどのくらい？", "アフリカゾウは約3トンから6トンです。", [SCREEN]
+    )

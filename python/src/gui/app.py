@@ -644,12 +644,16 @@ class PicarxMainWindow(QMainWindow):
 
     @staticmethod
     def _warm_up_model(preset):
-        """NeuraCPU は検索の準備（埋め込みモデルと索引）に数秒以上かかるので、選んだ時に始める"""
-        if preset == ModelPreset.NEURACPU:
-            from src.agents.neuracpu_agent import build_examples
-            from src.neuracpu.client import shared_client
+        """NeuraCPU は検索の準備（埋め込みモデルと索引）に数秒以上かかるので、選んだ時に始める。
 
-            shared_client().warm_up(then=build_examples)
+        ほかの AI でも、担当外の案内に文の意味の近さを使うので、検索サーバーだけは起こす
+        （PC の中で動き、外へは送らない。ローカル LLM は読み込まない）
+        """
+        from src.agents.neuracpu_agent import build_examples
+        from src.neuracpu.client import shared_client
+
+        models = preset == ModelPreset.NEURACPU
+        shared_client().warm_up(then=build_examples, models=models)
 
     def _is_look_turn(self, text):
         """カメラで見る発言か。NeuraCPU は「画面に何がある？」を資料の質問として扱う"""

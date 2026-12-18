@@ -11,8 +11,9 @@ from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
 from src.agents.profile import SCREEN_SECTION, profile_sections
+from src.agents.self_question import NOT_IN_DOCS, unfounded_about_me
 from src.agents.state import AgentState
-from src.agents.window_guide import GUIDE
+from src.agents.window_guide import GUIDE, maybe_other_window, prepare_on_pc
 from src.config import ModelPreset, settings
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
@@ -47,6 +48,8 @@ def router_prompt() -> str:
         "短く答えてください。\n"
         "この説明にない画面やツールの使い方、走行のモデルとデータの管理や記録、この車の仕様を"
         f"聞かれたり頼まれたりしたら、返事は「{GUIDE}」だけにします。"
+        "この車と開発に関係のない一般の知識（乗り物、生き物、道具や機械の仕組み、身の回りの"
+        "数字の目安など）は案内せず、自分の知識で短く答えます。"
         "開発の予定を聞かれたら、返事は「それは分かりません」だけにします。\n"
         "「AI のモデルを選ぶ欄」は会話に使う AI のもので、走行のモデルとは別です。\n"
         f"# {SCREEN_SECTION}\n{screen}"
@@ -79,6 +82,17 @@ def memory_context(memory, messages: List[BaseMessage]) -> str:
         return ""
 
 
+async def prepare_guide(messages: List[BaseMessage]) -> None:
+    """担当外の案内に、文の意味の近さを使えるようにする（PC の中の検索サーバー）。
+
+    文字の並びだけでは「GPS の仕組みは？」「象の体重は？」を案内していた（2026-12-18）。
+    検索サーバーがまだ準備中なら待たず、文字の並びだけで決める
+    """
+    latest = messages[-1] if messages else None
+    if isinstance(latest, HumanMessage):
+        await prepare_on_pc(message_text(latest))
+
+
 def answer_on_pc(
     places: PlaceTalk, learning: LearningTalk, messages: List[BaseMessage]
 ) -> Optional[AIMessage]:
@@ -106,6 +120,31 @@ def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
         return response
     report_route("false_claim")
     return reply_message(Reply(instead))
+
+
+async def checked_about_me(
+    response: AIMessage, messages: List[BaseMessage], context: str
+) -> AIMessage:
+    """ツールを使わずにこの車の作りや能力を答えた返事が、画面の説明と参考情報に基づかなければ替える。
+
+    一般の知識を答えるよう指示した後、「身長は？」に「全高は約15センチです」と作って答えた
+    （2026-12-18）。統合チャットの担当らしい質問は案内し、ほかは分からないと答える
+    """
+    if response.tool_calls or not messages or not isinstance(messages[-1], HumanMessage):
+        return response
+    question, answer = message_text(messages[-1]), message_text(response)
+    if GUIDE in answer:
+        return response
+    sources = (profile_sections().get(SCREEN_SECTION, ""), context)
+    try:
+        from src.neuracpu.client import shared_client
+
+        if not await unfounded_about_me(question, answer, sources, shared_client()):
+            return response
+    except Exception:  # 確かめられない時は、そのまま返す
+        return response
+    report_route("self")
+    return reply_message(Reply(GUIDE if maybe_other_window(question) else NOT_IN_DOCS))
 
 
 def without_local_only(messages: List[BaseMessage]) -> List[BaseMessage]:
@@ -152,6 +191,7 @@ def create_agent_graph(
     learning_talk = learning or LearningTalk()
 
     async def agent_node(state: AgentState) -> dict:
+        await prepare_guide(state["messages"])
         answer = answer_on_pc(place_talk, learning_talk, state["messages"])
         if answer is not None:
             return {"messages": [answer]}
@@ -162,7 +202,9 @@ def create_agent_graph(
         sections = "\n\n".join(section for section in (body_context, recalled) if section)
         system_prompt = SystemMessage(content=router_prompt())
         response = await llm.ainvoke([system_prompt] + with_context(compressed_msgs, sections))
-        return {"messages": [checked(response, state["messages"])]}
+        response = checked(response, state["messages"])
+        response = await checked_about_me(response, state["messages"], sections)
+        return {"messages": [response]}
 
     def route_after_agent(state: AgentState) -> Literal["tools", "__end__"]:
         last_msg = state["messages"][-1]
