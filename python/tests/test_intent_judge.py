@@ -17,6 +17,7 @@ from src.agents.intent_judge import (
     observe,
 )
 from src.agents.window_meaning import remember_vector
+from src.llm_eval import COMPOUND_CASES, HELDOUT_CASES
 from src.metrics.turn_timing import TurnTiming, report_intent, save, track_route
 from src.neuracpu.client import Embedding
 
@@ -37,6 +38,8 @@ def _evaluation_questions() -> set[str]:
             questions |= set(items)
     for items in eval_intent.SEALED.values():
         questions |= set(items)
+    # 走行の評価は、調整用（CASES）でない組だけを守る
+    questions |= {case.text for case in (*HELDOUT_CASES, *COMPOUND_CASES)}
     return questions
 
 
@@ -63,9 +66,12 @@ def test_the_sealed_set_covers_every_kind():
 
 
 def test_char_judge_knows_its_own_examples():
-    char = CharIntent(labeled())
-    for text, label in [("止まって", "stop"), ("ランチャーはどこにある？", "operator")]:
-        assert decide(char.scores(text), None).label == label
+    """正則化で少しは外れるが、例文のほぼすべてを、例文どおりの種類に分ける"""
+    rows = labeled()
+    char = CharIntent(rows)
+    wrong = [text for text, label in rows if decide(char.scores(text), None).label != label]
+    assert len(wrong) <= len(rows) // 50
+    assert decide(char.scores("止まって"), None).label == "stop"
 
 
 def test_decide_reports_the_runner_up_and_the_gap():

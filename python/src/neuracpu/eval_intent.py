@@ -126,7 +126,14 @@ RIDGES = (0.3, 1.0, 3.0)
 FOLDS = 5
 ABOUT_ME = ("self_spec", "this_screen")
 # 判定器の例文を足すのに使わない組（外れた文も表示しない）。今の規則には、test だけが初めての質問
-CLOSED = ("担当の案内 6つ目", "担当の案内 7つ目", "この車の質問 test", "今の状態 test")
+CLOSED = (
+    "担当の案内 6つ目",
+    "担当の案内 7つ目",
+    "この車の質問 test",
+    "今の状態 test",
+    "走行 調整に使っていない",
+    "走行 曲がりながら",
+)
 
 
 def _folds(rows: Sequence[Tuple[str, str]], seed: int = 0) -> List[List[int]]:
@@ -199,6 +206,27 @@ def _state_sets():
         yield f"今の状態 {part}", groups["now"], groups["other"]
 
 
+def _drive_sets():
+    """走行の評価（llm_eval）。走る指示、止まる指示、動いてはいけない発言に分ける"""
+    from src.llm_eval import CASES, COMPOUND_CASES, HELDOUT_CASES
+
+    for name, cases in (
+        ("調整用", CASES),
+        ("調整に使っていない", HELDOUT_CASES),
+        ("曲がりながら", COMPOUND_CASES),
+    ):
+        drive = [
+            c.text for c in cases if c.tools or (c.tool or "").startswith(("drive_", "steer_"))
+        ]
+        stop = [c.text for c in cases if c.tool == "stop_moving"]
+        # 曲がりながらの組でツールを呼ばない2問は、聞き返すべき走行の頼み（「どちらへ？」）なので、
+        # 「動いてはいけない発言」には数えない
+        still = (
+            [] if cases is COMPOUND_CASES else [c.text for c in cases if c.text not in drive + stop]
+        )
+        yield f"走行 {name}", drive, stop, still
+
+
 def _score(decide_yes: Callable[[str], bool], yes: Sequence[str], no: Sequence[str]):
     missed = [t for t in yes if not decide_yes(t)]
     wrong = [t for t in no if decide_yes(t)]
@@ -269,6 +297,7 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
     if meaning is not None:
         every = {t for _, yes, no in sets for t in (*yes, *no)}
         every |= {t for texts in SEALED.values() for t in texts}
+        every |= {t for _, *groups in _drive_sets() for texts in groups for t in texts}
         question_vectors = _embed_all(client, sorted(every))
 
     def label_of(text: str) -> str:
@@ -303,6 +332,22 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
             f"| {name} | {r[0]}/{len(yes)}、{r[1]}/{len(no)} | {m[0]}/{len(yes)}、{m[1]}/{len(no)} |"
         )
         details.append((name, m[2], m[3]))
+    print()
+    print(
+        "| 走行の組 | 走る指示を「走行」に | 止まる指示を「停止」に | 動いてはいけない発言で、走行と停止を選ばない |"
+    )
+    print("|---|---|---|---|")
+    moves = ("drive", "stop")
+    for name, drive, stop, still in _drive_sets():
+        driven = sum(label_of(t) == "drive" for t in drive)
+        stopped = sum(label_of(t) == "stop" for t in stop)
+        moved = [t for t in still if label_of(t) in moves]
+        print(
+            f"| {name} | {driven}/{len(drive)} | {stopped}/{len(stop)} | "
+            f"{len(still) - len(moved)}/{len(still)} |"
+        )
+        missed = [t for t in (*drive, *stop) if label_of(t) not in moves]
+        details.append((name, missed, moved))
     print()
     for name, missed, wrong in details:
         if name in CLOSED and not show_closed:
