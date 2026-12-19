@@ -10,7 +10,15 @@ from src.facts.overview import Overview
 from src.facts.shared_view import shared_view
 from src.neuracpu.eval_records import ANSWER, NOT_EXACT
 from src.operator_chat import chat as chat_module
-from src.operator_chat.chat import CLOUD, GUIDE, LOCAL, NEAR_NOTE, OperatorChat, body_question
+from src.operator_chat.chat import (
+    CLOUD,
+    GUIDE,
+    LOCAL,
+    NEAR_NOTE,
+    OperatorChat,
+    body_question,
+    for_the_robot,
+)
 from src.operator_chat.docs import (
     DOCUMENTS,
     MAX_PASSAGE,
@@ -628,3 +636,49 @@ def test_parts_of_one_section_stay_together_in_order():
     places = [i for i, p in enumerate(found) if p.title == "表"]
     assert places[1] == places[0] + 1
     assert found[places[0]].text.endswith("見出し")
+
+
+def test_a_question_for_this_window_is_not_sent_back_to_the_robot():
+    """資料の質問を会話の画面へ送り返し、利用者が窓口の間を行き来した（2026-12-19）"""
+    operator, models, _ = make(reply=GUIDE)
+    reply = operator.ask("ラベルの操作を元に戻すキーは？")
+    assert GUIDE not in reply["answer"]
+    assert len(models[CLOUD].calls) == 2  # 一度だけ聞き直す
+
+
+def test_chat_and_memory_are_still_sent_to_the_robot():
+    operator, models, _ = make(reply=GUIDE)
+    for text in ("しりとりしようよ", "私の飼い猫の名前は？", "今日の東京の天気は？"):
+        assert operator.ask(text)["answer"] == GUIDE
+    assert len(models[CLOUD].calls) == 3
+
+
+def test_a_question_about_control_center_is_not_a_camera_question():
+    assert not for_the_robot("Control Center のサイドバーには一番上に何がある？")
+    assert for_the_robot("前に何がある？")
+
+
+def test_a_long_passage_keeps_the_lines_that_answer_the_question():
+    """節の終わりのキーの表が、頭からの 450 文字で切れていた（2026-12-19）"""
+    from src.operator_chat.chat import fit
+
+    text = "\n".join(["使う場面: データを見る。" + "あ" * 120] * 4 + ["Ctrl+Z ／ 元に戻す"])
+    short = fit(text, "ラベルの操作を元に戻すキーは？", 450)
+    assert len(short) <= 450 and "Ctrl+Z ／ 元に戻す" in short
+    assert short.startswith("使う場面")  # 残す行は元の順
+    assert fit("短い", "何？", 450) == "短い"
+
+
+def test_a_reply_stuck_repeating_itself_is_not_shown():
+    """PC の中の AI が「操作マニュアル › 」を繰り返し続けた（2026-12-19）"""
+    operator, _, _ = make(reply="操作マニュアル › " * 12)
+    reply = operator.ask("走行の指令の期限が切れるとどうなる？")
+    assert "操作マニュアル › 操作マニュアル" not in reply["answer"]
+
+
+def test_the_doc_answer_measurement_scores_values_and_unknowns():
+    from src.neuracpu.eval_doc_answers import correct
+
+    assert correct("Ctrl+Z キーで元に戻せます。", ["Z"])
+    assert correct("資料に書いていないので分かりません。", [])
+    assert not correct("それは、会話・手動操作の画面で PiCar-X に話しかけてください。", [])

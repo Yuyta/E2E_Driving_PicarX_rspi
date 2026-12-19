@@ -148,13 +148,45 @@ NOT_LOOKING = re.compile(r"どこ|どう|方法|画面|一覧|記録|データ|�
 
 
 def for_the_robot(text: str) -> bool:
-    """はっきりした走行の指示か、今カメラに見える物の質問か。LLM を呼ばずに会話の画面へ案内する"""
+    """はっきりした走行の指示か、今カメラに見える物の質問か。LLM を呼ばずに会話の画面へ案内する
+
+    ロボットとの会話が Control Center へ案内する質問は、送り返さない（「Control Center の
+    サイドバーには一番上に何がある？」を、カメラの質問とみなした。2026-12-19）
+    """
     from src.agents.utterance_rules import fast_motion
     from src.vision.local_vlm import is_look_question
 
-    return fast_motion(text) is not None or (
-        is_look_question(text) and not NOT_LOOKING.search(text)
-    )
+    if fast_motion(text) is not None:
+        return True
+    return is_look_question(text) and not NOT_LOOKING.search(text) and not sent_here(text)
+
+
+def sent_here(text: str) -> bool:
+    """ロボットとの会話が、この窓口へ案内する質問か（AI によらない規則だけで見る）"""
+    from src.agents.window_guide import guide
+
+    return guide(text) is not None
+
+
+def belongs_here(text: str) -> bool:
+    """この窓口の担当かもしれない質問か。ロボットとの会話の担当表（window_guide）で見る。
+
+    雑談、記憶、Web の質問（「しりとりしようよ」「私の飼い猫の名前は？」）は当たらない
+    """
+    from src.agents.window_guide import maybe_other_window
+
+    return maybe_other_window(text)
+
+
+# 同じ言葉を5回以上続けて書いた返事（PC の中の AI が見出しを繰り返し続けた。2026-12-19）
+_STUCK = re.compile(r"(.{4,40}?)\1{4,}", re.S)
+# PC の中の AI が書き換えた案内の文（「操作・手動操作の画面で…」）も見つける
+_GUIDED = re.compile(r"画面で\s*PiCar-X\s*に話しかけて")
+ANSWER_HERE = (
+    "この質問は、この窓口（Control Center のチャット）の担当です。会話・手動操作の画面へ"
+    "案内せず、根拠で答えてください。根拠になければ「資料に書いていないので分かりません」と"
+    "答えてください。"
+)
 
 
 def nearest_line(question: str, passages: Sequence[Passage]) -> str:
@@ -167,6 +199,30 @@ def nearest_line(question: str, passages: Sequence[Passage]) -> str:
     ]
     found = Ranker(lines).search(question, 1)
     return found[0].text if found else ""
+
+
+def fit(text: str, question: str, limit: int) -> str:
+    """根拠の節を limit 文字に縮める。頭から切らず、質問の言葉を多く含む行を先に残す。
+
+    節の終わりのキーの表（「Ctrl+Z ／ 元に戻す」）が、頭からの 450 文字で切れていた
+    （2026-12-19）。残す行は元の順に並べる
+    """
+    if len(text) <= limit:
+        return text
+    lines = text.split("\n")
+    ranked = Ranker([Passage("", str(i), line) for i, line in enumerate(lines)]).search(
+        question, len(lines)
+    )
+    order = [int(p.href) for p in ranked if p.href is not None]
+    order += [i for i in range(len(lines)) if i not in order]
+    kept: List[int] = []
+    used = 0
+    for i in order:
+        size = len(lines[i]) + 1
+        if used + size <= limit:
+            kept.append(i)
+            used += size
+    return "\n".join(lines[i] for i in sorted(kept)) if kept else text[:limit]
 
 
 def message_text(message: BaseMessage) -> str:
@@ -269,7 +325,7 @@ class OperatorChat:
             return Evidence([*records, *found, *(p for p in more if p not in found)])
         found = Ranker(records).search(query, LOCAL_RECORDS) or records[:1]
         found += self._docs.search(query, LOCAL_DOCS)
-        return Evidence([p._replace(text=p.text[:LOCAL_CHARS]) for p in found])
+        return Evidence([p._replace(text=fit(p.text, query, LOCAL_CHARS)) for p in found])
 
     def _answer(
         self,
@@ -320,12 +376,21 @@ class OperatorChat:
             )
         )
         reply = message_text(self._make_llm(model).invoke(messages)).strip()
+        if _GUIDED.search(reply) and belongs_here(text):
+            # 資料の質問を会話の画面へ送り返した。ロボットとの会話はこちらへ案内するので、
+            # 利用者が2つの窓口の間を行き来することになる（2026-12-19、声の形の質問で 9/54）。
+            # 一度だけ聞き直す
+            messages.append(AIMessage(content=reply))
+            messages.append(HumanMessage(content=ANSWER_HERE))
+            reply = message_text(self._make_llm(model).invoke(messages)).strip()
         if not reply:
             raise ValueError("返事が空でした")
         support = "\n".join([evidence.text(), text, day, *(m["text"] for m in talk)])
         # Gemini の「どのモデルのことですか？」は役に立つので、書き写した質問だけを断る
         copied = CITATIONS.sub("", reply).strip() in support
-        if only_asks(reply) and (model == LOCAL or copied):
+        # 聞き直しても会話の画面へ送り返した時も、答えられなかったことにする
+        sent_back = _GUIDED.search(reply) and belongs_here(text)
+        if sent_back or _STUCK.search(reply) or (only_asks(reply) and (model == LOCAL or copied)):
             near = nearest_line(text, evidence.passages)
             return {
                 "kind": "answer",
@@ -362,7 +427,8 @@ def _with_proposals(reply: Dict[str, Any], proposals: Sequence[Proposal]) -> Dic
     """
     if not proposals:
         return reply
-    if GUIDE in str(reply.get("answer", "")):
+    answer = str(reply.get("answer", ""))
+    if GUIDE in answer or answer == NO_ANSWER:
         reply = {**reply, "answer": proposal_answer(proposals), "sources": []}
     return {**reply, "proposals": [proposal.public() for proposal in proposals]}
 
