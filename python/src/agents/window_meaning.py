@@ -64,6 +64,26 @@ def _save(path: Path, embedding_id: str, examples: Sequence[str], vectors: np.nd
     os.replace(working, path)
 
 
+# 直近に埋め込んだ発言のベクトル（メモリの中だけ。ファイルに残さない）。1つの判定器
+# （intent_judge.py）が、同じ発言をもう一度埋め込まずに使う
+_recent: "OrderedDict[str, tuple[str, np.ndarray]]" = OrderedDict()
+_recent_lock = threading.Lock()
+
+
+def remember_vector(text: str, embedding_id: str, vector: Sequence[float]) -> None:
+    with _recent_lock:
+        _recent[text] = (embedding_id, np.asarray(vector))
+        _recent.move_to_end(text)
+        while len(_recent) > KEEP:
+            _recent.popitem(last=False)
+
+
+def recent_vector(text: str, embedding_id: str) -> Optional[np.ndarray]:
+    with _recent_lock:
+        found = _recent.get(text)
+    return found[1] if found is not None and found[0] == embedding_id else None
+
+
 class WindowMeaning:
     """発言の点数を先に求めておき（prepare）、判定の側は待たずに読む（score）"""
 
@@ -135,11 +155,15 @@ class WindowMeaning:
         if judge is None:
             self._build_in_background(client)
             return
-        made = await asyncio.to_thread(client.embed, [text])
-        if made is None or made.embedding_id != embedding_id:
-            return
+        vector = recent_vector(text, embedding_id)
+        if vector is None:
+            made = await asyncio.to_thread(client.embed, [text])
+            if made is None or made.embedding_id != embedding_id:
+                return
+            vector = np.asarray(made.vectors[0])
+            remember_vector(text, embedding_id, vector)
         with self._lock:
-            self._scores[text] = judge.score(made.vectors[0])
+            self._scores[text] = judge.score(vector)
             while len(self._scores) > KEEP:
                 self._scores.popitem(last=False)
 

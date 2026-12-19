@@ -32,6 +32,10 @@ class RouteBox:
 
     def __init__(self):
         self.value: Optional[str] = None
+        # 1つの判定器（agents/intent_judge.py）が決めた種類と、1番と2番の点数の差。
+        # 返事には使わず、規則の道（value）と比べるためだけに残す。発言の文は残さない
+        self.intent: Optional[str] = None
+        self.intent_margin: Optional[float] = None
 
 
 # 会話の画面はターンを並行して進める（答えを待つ間に次の質問ができる）。道を Agent の
@@ -45,6 +49,13 @@ def track_route() -> RouteBox:
     box = RouteBox()
     _turn_route.set(box)
     return box
+
+
+def report_intent(label: Optional[str], margin: Optional[float]) -> None:
+    """判定器が決めた種類を、今のターンの箱へ入れる（箱がなければ何もしない）"""
+    box = _turn_route.get()
+    if box is not None:
+        box.intent, box.intent_margin = label, margin
 
 
 def report_route(route: Optional[str]) -> None:
@@ -74,6 +85,8 @@ class TurnTiming:
         # 例: direct:search_local）。同じモデルでも、走行の即答と資料の検索では
         # 時間が一桁違うので分けて集計する
         self.route: Optional[str] = None
+        self.intent: Optional[str] = None
+        self.intent_margin: Optional[float] = None
         self.ok = True
         self.marks: Dict[str, float] = {}
 
@@ -94,6 +107,7 @@ class TurnTiming:
             "model": self.model,
             "ok": self.ok,
             **({"route": self.route} if self.route else {}),
+            **({"intent": self.intent, "intent_margin": self.intent_margin} if self.intent else {}),
             "stt_sec": self.stt_sec,
             "first_audio_sec": self.first_audio(),
             **{f"{name}_sec": value for name, value in self.marks.items()},

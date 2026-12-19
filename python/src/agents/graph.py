@@ -7,6 +7,7 @@ from langgraph.prebuilt import ToolNode
 
 from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
 from src.agents.claims import false_claim
+from src.agents.intent_judge import observe_on_pc
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
@@ -17,7 +18,7 @@ from src.agents.window_guide import GUIDE, maybe_other_window, prepare_on_pc
 from src.config import ModelPreset, settings
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
-from src.metrics.turn_timing import report_route
+from src.metrics.turn_timing import report_intent, report_route
 from src.picarx_client.client import PicarxClient
 from src.token_optimizer import TokenOptimizer
 from src.tools import ALL_TOOLS
@@ -90,7 +91,12 @@ async def prepare_guide(messages: List[BaseMessage]) -> None:
     """
     latest = messages[-1] if messages else None
     if isinstance(latest, HumanMessage):
-        await prepare_on_pc(message_text(latest))
+        text = message_text(latest)
+        await prepare_on_pc(text)
+        # 1つの判定器は記録だけに使う。返事も、待ちも変えない
+        intent = observe_on_pc(text)
+        if intent is not None:
+            report_intent(intent.label, intent.margin)
 
 
 def answer_on_pc(

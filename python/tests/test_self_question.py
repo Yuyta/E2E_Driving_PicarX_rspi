@@ -16,15 +16,18 @@ class FakeClient:
     """この車の例文は右、ほかは左、知らない文は toward を向くベクトルを返す"""
 
     def __init__(self, toward):
+        # 知らない文の向きが違えば、別の埋め込みのモデルとみなす（同じモデルの埋め込みは
+        # 使い回すので、名前が同じだと前の向きが残る）
         self.toward, self.calls = toward, []
+        self.id = f"model-{toward}"
 
     def embedding_id(self):
-        return "model-a"
+        return self.id
 
     def embed(self, texts, timeout=1.0):
         self.calls.append(list(texts))
         sides = {**dict.fromkeys(ABOUT_CAR, 1.0), **dict.fromkeys(NOT_ABOUT_CAR, -1.0)}
-        return Embedding("model-a", [[sides.get(text, self.toward), 0.1] for text in texts])
+        return Embedding(self.id, [[sides.get(text, self.toward), 0.1] for text in texts])
 
 
 @pytest.fixture

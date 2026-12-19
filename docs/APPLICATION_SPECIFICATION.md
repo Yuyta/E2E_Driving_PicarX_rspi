@@ -259,6 +259,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 - 各回の値はチャット欄に `[Time]` として出す
 - 会話の内容は保存しない。種類（`llm`、`look`、`stop`、`speech_command`）、実際に答えたモデル、入力の種類、時間だけを `python/data/turn_timings/timings.jsonl`（git の追跡外）に追記する
+- ロボットとの会話の回は、1つの判定器（`agents/intent_judge.py`）が決めた発言の種類 `intent` と、1番と2番の点数の差 `intent_margin` も残す。今は記録だけで、返事、待ち時間、処理の順番は変えない。規則が通った道 `route` と比べ、判定器に任せられるかを決めるため（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段1）
 - 統合チャット（Control Center）の回も同じファイルに残し、窓口の欄 `surface` を `operator` にする。集計では種類の前に `operator:` が付き、上の目標には数えない
 - 集計は `uv run python -m src.metrics.turn_report`。種類、モデル、入力ごとに中央値と90パーセンタイルを出す
 
