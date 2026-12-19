@@ -43,8 +43,12 @@ def test_judge_separates_the_two_sides():
 
 
 async def test_meaning_guides_what_the_letters_cannot(meaning):
-    """文字の並びだけでは見分けられない言い方も、意味が近ければ案内する"""
-    text = "新しく作った頭脳を車へ載せる手順を知りたい"
+    """文字の並びだけでは見分けられない言い方も、意味が近ければ案内する。
+
+    前の「新しく作った頭脳を車へ載せる手順を知りたい」は、普段の言葉の例文を足して
+    文字だけで案内できるようになった（2026-12-19）
+    """
+    text = "撮った写真のピンぼけを取り除く作業はどこでやる？"
     assert window_guide.guide(text) is None
     client = FakeClient()
     meaning.build(client)

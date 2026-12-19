@@ -110,9 +110,16 @@ NOT_A_REQUEST = re.compile(
 FORGET_WORDS = re.compile(
     r"忘れ|わすれ|消[しせすそ]|けして|削除|取り消|取消|なかったこと|間違い|違う|ちがう"
 )
+# 「消しちゃっても大丈夫？」のように、してよいかを聞く質問。消す頼みではない（2026-12-19）。
+# 「忘れていいよ」は頼みなので当たらない
+ASKS_IF_OK = re.compile(
+    r"(?:ても|でも)(?:大丈夫|いい|平気|問題ない|構わない)(?:の|かな|ですか|でしょうか)?[？?]*$|"
+    r"たら(?:どうなる|困る|まずい)"
+)
 MOTION_WORDS = {
     "forward": re.compile(
-        r"前に|前へ|前進|進ん|進め|進む|すすん|すすめ|まっすぐ|真っすぐ|直進|行って|"
+        # 「入れる前に試験して」の「前に」は時の話。動詞の後の「前に」は前進でない（12-19）
+        r"(?<![うくすつぬふむぶぐる])前に|前へ|前進|進ん|進め|進む|すすん|すすめ|まっすぐ|真っすぐ|直進|行って|"
         # 「テスト走行の結果を一覧にして」で進まないよう、「走」だけでは前進とみなさない
         r"走(?:って|れ|ろう|ろ$|行して|り(?:出し|続け|なさい|ましょう))|はしって"
     ),
@@ -403,7 +410,8 @@ class LocalAgent:
         if name == "remember":
             return self._remember(action, text)
         if name == "forget":
-            return self._forget(action) if FORGET_WORDS.search(text) else NOT_UNDERSTOOD
+            asks_to_forget = FORGET_WORDS.search(text) and not ASKS_IF_OK.search(text)
+            return self._forget(action) if asks_to_forget else NOT_UNDERSTOOD
         if name == "stop":
             return await self._stop()
         if name == "look":

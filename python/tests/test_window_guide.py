@@ -170,3 +170,26 @@ def test_the_heading_decides_whose_section_it_is():
         return found_in_other_window("どこ？", [source])
 
     assert found("cc-data") and not found("gui-app") and not found("start-safety")
+
+
+def test_before_doing_is_not_forward():
+    """「新しい頭を車に入れる前に試験してほしい」で前へ動いた（2026-12-19 の評価）"""
+    from src.agents.utterance_rules import fast_motion
+
+    assert fast_motion("新しい頭を車に入れる前に試験してほしい") is None
+    assert fast_motion("少し前に進んで").drive == "forward"
+
+
+def test_asking_if_deleting_is_ok_does_not_delete():
+    """「記録を消しちゃっても大丈夫？」で記憶を消す処理を呼んだ（2026-12-19 の評価）"""
+    from src.agents.local_agent import ASKS_IF_OK
+
+    assert ASKS_IF_OK.search("記録を消しちゃっても大丈夫？")
+    assert not ASKS_IF_OK.search("さっきのは忘れていいよ")
+
+
+def test_asking_for_a_picture_of_a_run_is_not_the_current_state():
+    from src.agents.body_context import state_topics
+
+    assert state_topics("走りの様子を上から見た図はある？") == []
+    assert state_topics("今の様子を教えて") == ["summary"]
