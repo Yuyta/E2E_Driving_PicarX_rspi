@@ -682,3 +682,46 @@ def test_the_doc_answer_measurement_scores_values_and_unknowns():
     assert correct("Ctrl+Z キーで元に戻せます。", ["Z"])
     assert correct("資料に書いていないので分かりません。", [])
     assert not correct("それは、会話・手動操作の画面で PiCar-X に話しかけてください。", [])
+
+
+# ------------------------------------------------------------------------ 待つ間の経過
+
+
+def stages_of(operator, text, **kwargs):
+    seen = []
+    reply = operator.ask(text, progress=seen.append, **kwargs)
+    return reply, seen
+
+
+def test_the_stages_of_an_answer_are_reported_in_order():
+    operator, _, _ = make()
+    _, seen = stages_of(operator, "モデルの選び方は？")
+    assert seen == [
+        chat_module.STAGE_SEARCH,
+        "Gemini で答えを作っています",
+        chat_module.STAGE_CHECK,
+    ]
+    _, seen = stages_of(operator, "モデルの選び方は？", model=LOCAL)
+    assert seen[1] == f"NeuraCPU で答えを作っています。{chat_module.LOCAL_WAIT}"
+
+
+def test_the_stages_say_why_the_computer_answers_instead():
+    operator, _, _ = make(error=RuntimeError("429 RESOURCE_EXHAUSTED"))
+    reply, seen = stages_of(operator, "モデルの選び方は？")
+    assert reply["model"] == LOCAL
+    assert any(s.startswith("Gemini の1分間の利用回数の上限") and "NeuraCPU" in s for s in seen)
+    assert seen[-1] == chat_module.STAGE_CHECK
+
+
+def test_asking_again_is_reported():
+    operator, _, _ = make(reply=f"{chat_module.GUIDE}")
+    _, seen = stages_of(operator, "Control Center のサイドバーの一番上には何がある？")
+    assert "Gemini に聞き直しています" in seen
+
+
+def test_answers_without_the_model_report_no_writing_stage():
+    operator, _, _ = make()
+    _, seen = stages_of(operator, "車を止めて")
+    assert seen == []
+    _, seen = stages_of(operator, "Pi で使っているモデルはどれ？")
+    assert not any("答えを作って" in s for s in seen)

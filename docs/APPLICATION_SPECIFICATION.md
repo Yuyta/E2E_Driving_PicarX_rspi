@@ -599,7 +599,7 @@ uv run python -m src.gui.launcher
 uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:8765/ を開く
 ```
 
-ランチャーの「Control Center を開く」からも起動できる。標準ライブラリの HTTP サーバーと、外部のライブラリと CDN を使わない HTML / CSS / JavaScript（`src/gui/web/static`）で動く。
+ランチャーの「Control Center を開く」からも起動できる。標準ライブラリの HTTP サーバーと、外部のライブラリと CDN を使わない HTML / CSS / JavaScript（`src/gui/web/static`）で動く。画面の JavaScript は TypeScript で型だけを確かめる（`python/tsconfig.json`。ファイルは作らず、配る `app.js` はそのまま）。API が返す値の形は `src/gui/web/api.d.ts` に書き、サーバーの返す形を変えた時はここも直す。
 
 サイドバーは「概要」「開発の流れ（フェーズ順の画面）」「横断」の順に並べ、開発の流れの部分はフェーズを縦に並べ、アイコンをつなぐ線に沿って光の粒が流れる。概要とフェーズの画面の上には、段階を線でつないだ流れの図を出す。記録のある区間（前後の段階の両方に記録がある）に光の粒が流れ、運用から収集へ戻る輪も描く（`prefers-reduced-motion` の時は止める）。フェーズの画面では今のフェーズを強調し、そのフェーズで使うツールのボタンを出す（フェーズの定義は `/api/phases` で `src/gui/workflows.py` から読む）。画面:
 
@@ -635,6 +635,7 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 - 開発の予定には答えない。ROADMAP と、仕様書の中の計画の節は読まず、`docs/ROADMAP.md` を見るように伝える
 - AI は Gemini Flash-Lite（既定）と NeuraCPU（`NEURACPU_MODEL` のモデルを PC の中の Ollama で動かす）から選ぶ。Gemini が使えない時（無料枠の上限など）は NeuraCPU に替え、そのことを答えに書く。NeuraCPU を選んだ時のやり取り、停止、車体の状態は、後で Gemini に替えても送らない
 - 同じチャットの中では、これまでのやり取りを LLM に渡し、続きの質問に答える。Gemini へは新しい方から合わせて12,000文字、NeuraCPU へは700文字まで（答えは1つ160文字まで。読める量が4096トークンのため）。資料は、質問に前の質問の言葉を足して探す。版を言わない質問（「誤差は？」）は、直前の話に出たモデルの値で答え、版が2つ以上なら LLM に任せる
+- 答えを待つ間は、今していること（「記録と資料から根拠を探しています」「NeuraCPU で答えを作っています」「Gemini に聞き直しています」「答えが根拠に合っているか確かめています」、Gemini から替えた時はその理由も）と、待った秒数を吹き出しに出す。画面は質問ごとに id（`turn`）を作って `POST /api/chat` に付け、答えが届くまで1秒ごとに `GET /api/chat/progress/<turn>` を読む（`chat.py` の `ask` の `progress`）。答えの文は、根拠に合っているかを確かめてから全文で出す（途中の文は見せない）
 - 履歴は会話ごとに `python/data/chats/<id>.json`（`history.py`。Git に入らない）へ残し、「履歴」から開いて続けられる。自動では消さない。記憶 DB とは別で、ほかのチャットの中身は答えに使わない。時間の記録（§3.8）には、質問の内容を残さない
 
 ### 10.3 接続確認
@@ -649,12 +650,13 @@ curl -X POST http://127.0.0.1:8080/api/audio/speak \
 
 ## 11. テスト・品質保証
 
-Python は `.github/workflows/python-ci.yml` で `ruff check` と `pytest` を実行する。ローカルでは以下を実行する（`ruff format` は CI の対象外）。
+Python は `.github/workflows/python-ci.yml` で `ruff check` と `pytest` を実行する。同じワークフローで、Control Center の画面（`app.js`）の型も確かめる（Node.js が要る。依存のパッケージはリポジトリに置かず、版を固定して `npx` で使う）。ローカルでは以下を実行する（`ruff format` は CI の対象外）。
 
 ```bash
 uv run ruff format --check .
 uv run ruff check .
 uv run pytest tests/ -v
+npx --yes -p typescript@5.9.3 tsc -p tsconfig.json   # 画面の型（python/ で）
 ```
 
 テストは本物の記憶 DB と応答時間の記録に書き込まない（`python/tests/conftest.py` で一時ファイルに向ける）。GUI のテストは、VLM の読み込みと先読みを偽物に置き換え、Ollama と Pi に接続しない。

@@ -545,6 +545,7 @@ body.chat-open .shell { grid-template-columns: 220px minmax(0, 1fr) 380px; }
 .chat-proposals { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .chat-note { display: flex; gap: 6px; margin-top: 6px; font-size: 12px; align-items: flex-start; }
 .chat-note .health { flex-shrink: 0; }
+.chat-wait { margin-left: 8px; font-variant-numeric: tabular-nums; }
 .chat-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .chat-empty p { margin: 0; }
 .chat-empty button { text-align: left; }

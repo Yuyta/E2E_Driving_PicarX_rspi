@@ -54,6 +54,15 @@ GUIDE = "それは、会話・手動操作の画面で PiCar-X に話しかけ�
 NO_PLANS = "開発の予定には答えません。docs/ROADMAP.md を見てください。"
 NO_ANSWER = "うまく答えられませんでした。聞き方を変えてみてください。"
 GUIDE_SOURCE = {"title": "会話・手動操作の使い方", "href": "#/manual?s=gui-app"}
+# 答えを待つ間に画面に出す、今していること（`ask` の progress に渡す）
+MODEL_NAMES = {CLOUD: "Gemini", LOCAL: "NeuraCPU"}
+STAGE_PI = "Pi に今の状態を聞いています"
+STAGE_SEARCH = "記録と資料から根拠を探しています"
+STAGE_WRITE = "{name} で答えを作っています"
+STAGE_RETRY = "{name} に聞き直しています"
+STAGE_CHECK = "答えが根拠に合っているか確かめています"
+# PC の中の AI は CPU で動くので待ち時間が長い（2026-12-18 の記録で中央値 40 秒、最長 67 秒）
+LOCAL_WAIT = "PC の中で動かすので、1分ほどかかることがあります"
 PROMPT = (
     "あなたは、小型ロボットカー PiCar-X の開発と運用を手伝う係です。"
     "ブラウザの管理画面 Control Center のチャットで、開発者の質問に答えます。"
@@ -225,6 +234,15 @@ def fit(text: str, question: str, limit: int) -> str:
     return "\n".join(lines[i] for i in sorted(kept)) if kept else text[:limit]
 
 
+def _quiet(stage: str) -> None:
+    """経過を伝える先がない時"""
+
+
+def _writing(model: str, retry: bool = False) -> str:
+    stage = (STAGE_RETRY if retry else STAGE_WRITE).format(name=MODEL_NAMES[model])
+    return f"{stage}。{LOCAL_WAIT}" if model == LOCAL else stage
+
+
 def message_text(message: BaseMessage) -> str:
     content = message.content
     if isinstance(content, str):
@@ -260,9 +278,16 @@ class OperatorChat:
         return LLMFactory.create(preset=ModelPreset.GEMINI_FLASH_LITE)
 
     def ask(
-        self, text: str, history: Sequence[Dict[str, Any]] = (), model: str = CLOUD
+        self,
+        text: str,
+        history: Sequence[Dict[str, Any]] = (),
+        model: str = CLOUD,
+        progress: Callable[[str], None] = _quiet,
     ) -> Dict[str, Any]:
-        """返事。kind は stop / state / answer。local_only の返事は、次の質問で LLM に渡さない"""
+        """返事。kind は stop / state / answer。local_only の返事は、次の質問で LLM に渡さない
+
+        `progress` には、時間のかかる段階に入るたびに、今していること（画面に出す文）を渡す
+        """
         text = text.strip()
         if wants_stop(text):
             return stopped_reply(self._stop())
@@ -271,6 +296,7 @@ class OperatorChat:
             raise ValueError(f"使えない AI です: {model}")
         topics = body_question(text)
         if topics:
+            progress(STAGE_PI)
             return self._body(topics)
         if for_the_robot(text):
             return {
@@ -304,7 +330,8 @@ class OperatorChat:
                 "local_only": model == LOCAL,
             }
             return _with_proposals(reply, proposals)
-        return _with_proposals(self._answer(text, history, model, proposals), proposals)
+        reply = self._answer(text, history, model, proposals, progress)
+        return _with_proposals(reply, proposals)
 
     def _body(self, topics: List[str]) -> Dict[str, Any]:
         status = self._status()
@@ -333,6 +360,7 @@ class OperatorChat:
         history: Sequence[Dict[str, Any]],
         model: str,
         proposals: Sequence[Proposal] = (),
+        progress: Callable[[str], None] = _quiet,
     ) -> Dict[str, Any]:
         # NeuraCPU には何を渡してもよいが、外へは local_only のやり取りを送らない
         talk = list(history) if model == LOCAL else _without_local_only(history)
@@ -342,21 +370,27 @@ class OperatorChat:
         if model == LOCAL:
             try:
                 # NeuraCPU を選んだ時のやり取りは、後で Gemini に替えても送らない
-                reply = self._generate(text, query, talk, LOCAL, notes, proposals)
+                reply = self._generate(text, query, talk, LOCAL, notes, proposals, progress)
                 return {**reply, "local_only": True}
             except Exception as error:
                 raise RuntimeError(_local_error(error)) from error
         try:
-            return self._generate(text, query, talk, CLOUD, notes, proposals)
+            return self._generate(text, query, talk, CLOUD, notes, proposals, progress)
         except Exception as error:
             reason = _cloud_error(error)
         notes.append(f"{reason}。代わりに NeuraCPU で答えました（精度は下がります）")
         try:
-            return self._generate(text, query, talk, LOCAL, notes, proposals)
+            return self._generate(
+                text, query, talk, LOCAL, notes, proposals, progress, lead=f"{reason}。"
+            )
         except Exception as error:
             raise RuntimeError(f"{reason}。{_local_error(error)}") from error
 
-    def _generate(self, text, query, talk, model, notes, proposals=()) -> Dict[str, Any]:
+    def _generate(
+        self, text, query, talk, model, notes, proposals=(), progress=_quiet, lead=""
+    ) -> Dict[str, Any]:
+        """`lead` は経過の文の頭に付ける言葉（Gemini から替えた理由）"""
+        progress(STAGE_SEARCH)
         evidence = self._evidence(text, query, model)
         talk = _recent(
             talk, *((LOCAL_TALK, LOCAL_REPLY) if model == LOCAL else (CLOUD_TALK, CLOUD_REPLY))
@@ -375,6 +409,7 @@ class OperatorChat:
                 content=f"# 根拠（今日は {day}）\n{evidence.text()}{buttons}\n\n# 質問\n{text}"
             )
         )
+        progress(lead + _writing(model))
         reply = message_text(self._make_llm(model).invoke(messages)).strip()
         if _GUIDED.search(reply) and belongs_here(text):
             # 資料の質問を会話の画面へ送り返した。ロボットとの会話はこちらへ案内するので、
@@ -382,9 +417,11 @@ class OperatorChat:
             # 一度だけ聞き直す
             messages.append(AIMessage(content=reply))
             messages.append(HumanMessage(content=ANSWER_HERE))
+            progress(_writing(model, retry=True))
             reply = message_text(self._make_llm(model).invoke(messages)).strip()
         if not reply:
             raise ValueError("返事が空でした")
+        progress(STAGE_CHECK)
         support = "\n".join([evidence.text(), text, day, *(m["text"] for m in talk)])
         # Gemini の「どのモデルのことですか？」は役に立つので、書き写した質問だけを断る
         copied = CITATIONS.sub("", reply).strip() in support

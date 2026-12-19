@@ -14,6 +14,7 @@
 import io
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -237,42 +238,54 @@ def _font(size: int):
     return ImageFont.load_default(size)  # 日本語は出ないが、絵は描ける
 
 
+FILLS = {
+    "free": FREE,
+    "object": OBJECT,
+    "maybe": MAYBE,
+    "unknown": UNKNOWN,
+    "good": GOOD,
+    "weak": WEAK,
+    "conflict": CONFLICT,
+}
+# 塗りの斜線: (斜めの向き, 間隔, 線の太さ, 線の色)
+HATCHES = {"unknown": (1, 18, 2, UNKNOWN_LINE), "conflict": (-1, 12, 3, (255, 255, 255))}
+
+
+@lru_cache(maxsize=8)
+def _hatch(key: str, height: int, width: int) -> np.ndarray:
+    """斜線の入る画素（大きさごとに一度だけ作る。読み取り専用）"""
+    sign, period, thick, _ = HATCHES[key]
+    lines = (np.arange(height)[:, None] + sign * np.arange(width)[None, :]) % period < thick
+    lines.flags.writeable = False
+    return lines
+
+
 def _fill(key: str, height: int, width: int) -> np.ndarray:
     """塗りの見た目。地図と凡例の両方で使う。色だけに頼らないよう、未探索と矛盾には斜線を入れる"""
-    color = {
-        "free": FREE,
-        "object": OBJECT,
-        "maybe": MAYBE,
-        "unknown": UNKNOWN,
-        "good": GOOD,
-        "weak": WEAK,
-        "conflict": CONFLICT,
-    }[key]
-    rows, cols = np.mgrid[0:height, 0:width]
     image = np.empty((height, width, 3), np.uint8)
-    image[:] = color
-    if key == "unknown":
-        image[(rows + cols) % 18 < 2] = UNKNOWN_LINE
-    elif key == "conflict":
-        image[(rows - cols) % 12 < 3] = (255, 255, 255)
+    image[:] = FILLS[key]
+    if key in HATCHES:
+        image[_hatch(key, height, width)] = HATCHES[key][3]
     return image
 
 
 def _colors(view: Survey, mode: str, size: int) -> np.ndarray:
-    index = (np.arange(size) * len(view.free) / size).astype(int)
-
-    def grow(mask: np.ndarray) -> np.ndarray:
-        return mask[np.ix_(index, index)]
-
+    """マスごとに塗りの種類を決めてから大きくし、色は最後に一度だけ塗る（大きな絵を何枚も作らない）"""
     if mode == SHAPE:
         layers = (("free", view.seen), ("maybe", view.maybe), ("object", view.objects))
     else:
         layers = (("weak", view.seen), ("good", view.good), ("conflict", view.conflict))
-    image = _fill("unknown", size, size)
-    for key, mask in layers:
-        where = grow(mask)
-        image[where] = _fill(key, size, size)[where]
-    return image
+    keys = ["unknown", *(key for key, _ in layers)]
+    kinds = np.zeros(view.free.shape, np.uint8)  # 0 は未探索。後の層ほど上に塗る
+    for number, (_, mask) in enumerate(layers, start=1):
+        kinds[mask] = number
+    index = (np.arange(size) * len(view.free) / size).astype(int)
+    kinds = kinds[np.ix_(index, index)]
+    palette = np.array([FILLS[key] for key in keys] + [HATCHES[k][3] for k in HATCHES], np.uint8)
+    for line, key in enumerate(HATCHES, start=len(keys)):
+        if key in keys:
+            kinds[(kinds == keys.index(key)) & _hatch(key, size, size)] = line
+    return palette[kinds]
 
 
 def draw(grid_map: OccupancyGridMap, view: Survey, mode: str = SHAPE, size: int = 680):
