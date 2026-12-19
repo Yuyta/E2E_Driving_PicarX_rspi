@@ -65,6 +65,9 @@ CHAT_MODELS = (
     {"id": "local", "label": "NeuraCPU"},
 )
 CHAT_MAX_TEXT = 500
+# 答えを待っている質問の経過（画面が質問ごとに決める id で引く）。覚えておく数の上限
+CHAT_PROGRESS_LIMIT = 32
+CHAT_LOADING = "チャットの準備をしています"
 
 
 def _png_data_url(png: bytes) -> str:
@@ -138,6 +141,8 @@ class App:
         self._chat = None
         self._chat_lock = threading.Lock()
         self.chats = chat_history.ChatHistory(self.base / "data" / "chats")
+        self._progress: Dict[str, Dict[str, Any]] = {}
+        self._progress_lock = threading.Lock()
         self._map_cache: Dict[Tuple, Tuple[Tuple, Dict[str, Any]]] = {}
         self._map_lock = threading.Lock()
 
@@ -277,19 +282,37 @@ class App:
         has_key = bool(os.environ.get("GEMINI_API_KEY"))
         return {"models": CHAT_MODELS, "default": "gemini" if has_key else "local"}
 
+    def chat_progress(self, turn: str) -> Dict[str, Any]:
+        """答えを待っている質問の、今していること。終わった質問と知らない id は stage が None"""
+        with self._progress_lock:
+            found = self._progress.get(turn)
+            if found is None:
+                return {"stage": None}
+            return {"stage": found["stage"], "since": round(time.monotonic() - found["at"], 1)}
+
+    def _report(self, turn: Optional[str], stage: str) -> None:
+        if not turn:
+            return
+        with self._progress_lock:
+            if turn not in self._progress and len(self._progress) >= CHAT_PROGRESS_LIMIT:
+                self._progress.pop(next(iter(self._progress)))
+            self._progress[turn] = {"stage": stage, "at": time.monotonic()}
+
     def chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        """質問に答え、履歴に残す。`chat` は会話の id（画面が決める。新しい id なら新しい会話）"""
+        """質問に答え、履歴に残す。`chat` は会話の id（画面が決める。新しい id なら新しい会話）。
+        `turn` は質問の id（あれば、答えを待つ間の経過を /api/chat/progress/<turn> で返す）
+        """
         text, model = _chat_input(body)
         chat_id, asked_at = body.get("chat"), chat_history.now()
+        turn = body.get("turn")
+        if turn is not None and not (isinstance(turn, str) and SESSION_ID.match(turn)):
+            raise ValueError("質問の id が正しくありません")
         timing = turn_timing.TurnTiming("text", surface="operator")
-        if wants_stop(text):
-            reply = stopped_reply(self.emergency_stop())
-        else:
-            try:
-                history = chat_history.messages(self.chats.get(chat_id))
-                reply = self.operator_chat().ask(text, history, model)
-            except RuntimeError as exc:  # Gemini も NeuraCPU も答えられない
-                reply = {"kind": "error", "answer": str(exc), "sources": [], "local_only": True}
+        try:
+            reply = self._chat_reply(text, model, chat_id, turn)
+        finally:
+            with self._progress_lock:
+                self._progress.pop(turn, None)
         timing.kind, timing.model = reply["kind"], reply.get("model")
         timing.ok = reply["kind"] != "error"
         timing.mark(turn_timing.REPLY_READY)
@@ -302,6 +325,19 @@ class App:
         except (OSError, ValueError):  # 残せなくても、答え（特に停止の結果）は返す
             reply = {**reply, "saved": False}
         return reply
+
+    def _chat_reply(self, text: str, model: str, chat_id, turn: Optional[str]) -> Dict[str, Any]:
+        if wants_stop(text):
+            return stopped_reply(self.emergency_stop())
+        if self._chat is None:  # 最初の質問だけ、読み込みに数秒かかる
+            self._report(turn, CHAT_LOADING)
+        try:
+            history = chat_history.messages(self.chats.get(chat_id))
+            return self.operator_chat().ask(
+                text, history, model, progress=lambda stage: self._report(turn, stage)
+            )
+        except RuntimeError as exc:  # Gemini も NeuraCPU も答えられない
+            return {"kind": "error", "answer": str(exc), "sources": [], "local_only": True}
 
     def emergency_stop(self) -> Dict[str, Any]:
         """緊急停止。動いているジョブがあれば、それも止める"""
@@ -572,6 +608,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.settings())
             if parts == ["chat"]:
                 return self._json(200, app.chat_models())
+            if len(parts) == 3 and parts[:2] == ["chat", "progress"]:
+                return self._json(200, app.chat_progress(parts[2]))
             if parts == ["chats"]:
                 return self._json(200, app.chats.list())
             if len(parts) == 2 and parts[0] == "chats":

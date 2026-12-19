@@ -1,0 +1,18 @@
+{
+  // Control Center の画面（素の JavaScript）を TypeScript で型だけ確かめる。
+  // ファイルは作らず（noEmit）、ブラウザへは今の app.js をそのまま配る。
+  // 実行: npx --yes -p typescript@5.9.3 tsc -p tsconfig.json（python/ で。CI も同じ）
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": false,
+    "noImplicitThis": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "files": ["src/gui/web/static/app.js", "src/gui/web/api.d.ts"]
+}

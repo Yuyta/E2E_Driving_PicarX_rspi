@@ -474,11 +474,15 @@ def test_saved_maps_are_listed_and_opened(running):
 
 
 class FakeChat:
-    def __init__(self, error=None):
+    def __init__(self, error=None, stage=None, release=None):
         self.asked, self.error = [], error
+        self.stage, self.release = stage, release  # 答えの途中で止まって、経過を見せる
 
-    def ask(self, text, history, model):
+    def ask(self, text, history, model, progress=lambda stage: None):
         self.asked.append((text, history, model))
+        if self.stage:
+            progress(self.stage)
+            assert self.release.wait(10)
         if self.error:
             raise self.error
         return {"kind": "answer", "answer": "v001 です", "sources": [], "model": model}
@@ -548,6 +552,8 @@ def test_chat_says_why_it_could_not_answer(running):
         {"text": "あ" * 501, "model": "gemini"},
         {"text": "最新は？", "model": "other"},
         {"text": "最新は？", "model": "gemini", "chat": "../x"},
+        {"text": "最新は？", "model": "gemini", "chat": "chat-aaaa", "turn": "../x"},
+        {"text": "最新は？", "model": "gemini", "chat": "chat-aaaa", "turn": 7},
         {"text": "最新は？", "model": "gemini"},
     ],
 )
@@ -557,6 +563,41 @@ def test_chat_rejects_bad_input(running, body):
     assert request(port, "POST", "/api/chat", body)[0] == 400
     assert request(port, "POST", "/api/chat", {"text": "x"}, token=None)[0] == 401
     assert not app._chat.asked
+
+
+def test_chat_shows_what_it_is_doing_while_the_answer_is_written(running):
+    app, port, _ = running
+    release = threading.Event()
+    app._chat = FakeChat(stage="NeuraCPU で答えを作っています", release=release)
+    body = {"text": "最新は？", "model": "local", "chat": "chat-aaaa", "turn": "turn-1"}
+    asked = threading.Thread(target=request, args=(port, "POST", "/api/chat", body))
+    asked.start()
+    try:
+        for _ in range(100):
+            status, data = request(port, "GET", "/api/chat/progress/turn-1")
+            if json.loads(data)["stage"]:
+                break
+            time.sleep(0.05)
+        progress = json.loads(data)
+        assert status == 200 and progress["stage"] == "NeuraCPU で答えを作っています"
+        assert progress["since"] >= 0
+        # 他の質問の経過は混ざらない。トークンがなければ読めない
+        assert json.loads(request(port, "GET", "/api/chat/progress/turn-2")[1]) == {"stage": None}
+        assert request(port, "GET", "/api/chat/progress/turn-1", token=None)[0] == 401
+    finally:
+        release.set()
+        asked.join(10)
+    # 答えた後は経過を残さない
+    assert json.loads(request(port, "GET", "/api/chat/progress/turn-1")[1]) == {"stage": None}
+
+
+def test_chat_progress_keeps_only_a_few_questions(tmp_path):
+    app = server.App(base=tmp_path, token="secret", jobs=object())
+    for i in range(server.CHAT_PROGRESS_LIMIT + 5):
+        app._report(f"turn-{i}", "考えています")
+    assert len(app._progress) == server.CHAT_PROGRESS_LIMIT
+    assert app.chat_progress("turn-0") == {"stage": None}
+    assert app.chat_progress(f"turn-{server.CHAT_PROGRESS_LIMIT + 4}")["stage"] == "考えています"
 
 
 def test_chat_model_choices_match_the_agent():

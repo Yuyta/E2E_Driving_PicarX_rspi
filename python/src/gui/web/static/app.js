@@ -1,7 +1,7 @@
 /* PiCar-X Control Center — 外部のライブラリを使わない画面（サーバーは src/gui/web/server.py） */
 "use strict";
 
-let TOKEN = document.querySelector('meta[name="picarx-token"]').content;
+let TOKEN = document.querySelector('meta[name="picarx-token"]').getAttribute("content");
 const STAGES = {
   candidate: "候補",
   approved: "有効",
@@ -71,7 +71,7 @@ const ICONS = {
   reload: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
 };
-document.querySelectorAll("i[data-icon]").forEach((i) => {
+document.querySelectorAll("i[data-icon]").forEach((/** @type {HTMLElement} */ i) => {
   i.innerHTML = `<svg viewBox="0 0 24 24">${ICONS[i.dataset.icon] || ""}</svg>`;
 });
 
@@ -93,7 +93,7 @@ function duration(a, b) {
   if (!a) return "—";
   const t0 = new Date(String(a).replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
   const t1 = b ? new Date(String(b).replace(/([+-]\d{2})(\d{2})$/, "$1:$2")) : new Date();
-  const sec = Math.max(0, Math.round((t1 - t0) / 1000));
+  const sec = Math.max(0, Math.round((t1.getTime() - t0.getTime()) / 1000));
   if (sec < 60) return `${sec}秒`;
   if (sec < 3600) return `${Math.floor(sec / 60)}分${sec % 60}秒`;
   return `${Math.floor(sec / 3600)}時間${Math.floor((sec % 3600) / 60)}分`;
@@ -141,7 +141,8 @@ function phaseCounts(c) {
 
 let flowSeq = 0;
 /** MLOps の流れの図。段階を線でつなぎ、記録のある区間に粒を流す。実走行からデータ収集へ戻る輪も描く
- *  nodes: 各段階の下に出す中身（なければ名前だけの小さい図）。current: 強調する段階 */
+ *  nodes: 各段階の下に出す中身（なければ名前だけの小さい図）。current: 強調する段階
+ *  @param {{ counts: Record<string, any>, current?: string[], details?: Record<string, any[]>, compact?: boolean }} options */
 function flowDiagram({ counts, current = [], details, compact }) {
   const ps = loopPhases();
   const gid = `flow-grad-${++flowSeq}`;
@@ -229,7 +230,7 @@ function renewToken() {
   renewing ||= (async () => {
     try {
       const page = new DOMParser().parseFromString(await (await fetch("/", { cache: "no-store" })).text(), "text/html");
-      const token = page.querySelector('meta[name="picarx-token"]')?.content;
+      const token = page.querySelector('meta[name="picarx-token"]')?.getAttribute("content");
       if (!token || token === TOKEN) return false;
       TOKEN = token;
       restarted = true;
@@ -239,6 +240,10 @@ function renewToken() {
   return renewing;
 }
 
+/** サーバーの API を呼ぶ。返す値の形は呼ぶ側が決める（src/gui/web/api.d.ts）
+ *  @param {string} path
+ *  @param {{ method?: "GET" | "POST", body?: unknown }} [options]
+ *  @returns {Promise<any>} */
 async function api(path, { method = "GET", body } = {}) {
   const send = () => {
     const headers = { "X-PicarX-Token": TOKEN };
@@ -387,7 +392,9 @@ function niceTicks(a, b, count) {
   return out;
 }
 
-/** 横棒（値の大きさ）。rows = [{name, value, text, color}] */
+/** 横棒（値の大きさ）。rows = [{name, value, text, color}]
+ *  @param {{ name: string, value: number, text?: string, color?: string, extra?: any[][] }[]} rows
+ *  @param {{ max?: number, title?: string }} [options] */
 function hbars(rows, { max, title } = {}) {
   const top = max || Math.max(...rows.map((r) => r.value || 0), 1e-9);
   const nameW = Math.min(280, Math.max(64, ...rows.map((r) => String(r.name).length * 13 + 8)));
@@ -418,7 +425,10 @@ const distLegend = () => h("div", { class: "legend" },
 
 /* ------------------------------------------------------------------ table */
 
-/** 並べ替えのできる表。cols = [{key, label, num, render(row), sort(row)}] */
+/** 並べ替えのできる表。cols = [{key, label, num, render(row), sort(row)}]
+ *  @param {any[]} cols
+ *  @param {any[]} rows
+ *  @param {{ onRow?: (row: any) => void, empty?: string, sortKey?: string, desc?: boolean, rowClass?: (row: any) => string | undefined }} [options] */
 function table(cols, rows, { onRow, empty = "データがありません", sortKey, desc = false, rowClass } = {}) {
   if (!rows.length) return h("div", { class: "empty" }, empty);
   let key = sortKey, down = desc;
@@ -445,6 +455,7 @@ function table(cols, rows, { onRow, empty = "データがありません", sortK
 
 /* ------------------------------------------------------------------ modal */
 
+/** @param {{ title: string, body: any, actions: (close: () => void) => Node[], wide?: boolean }} options */
 function modal({ title, body, actions, wide }) {
   const root = document.getElementById("modal-root");
   const close = () => { root.replaceChildren(); document.removeEventListener("keydown", onKey); };
@@ -477,6 +488,8 @@ function tokenize(text) {
   return out;
 }
 const quoteArg = (s) => (s === "" || /[\s"'\\]/.test(s) ? `"${s.replace(/(["\\])/g, "\\$1")}"` : s);
+/** 引数の文字列を、パスの欄（fields）とほかの引数（rest）に分ける
+ *  @returns {{ fields: { flag: string, value: string, input?: HTMLInputElement }[], rest: string }} */
 function parseArgs(text, specs) {
   const toks = tokenize(text);
   const fields = [], rest = [];
@@ -1006,6 +1019,8 @@ async function viewCompare(root, _p, query) {
     if (!ms.length) { holder.replaceChildren(h("div", { class: "empty" }, "比べるモデルを選んでください")); return; }
     const paramKeys = [...new Set(ms.flatMap((m) => Object.keys(m.params)))].sort();
     const differs = (k) => new Set(ms.map((m) => JSON.stringify(m.params[k]))).size > 1;
+    /** 項目、表示、比べる値、違いを強調するか @typedef {[string, (m: any) => any, ((m: any) => any)?, boolean?]} CompareRow */
+    /** @type {CompareRow[]} */
     const rowsDef = [
       ["採否", (m) => stageBadge(m.stage)],
       ["トレーサビリティ", (m) => healthBadge(m.health)],
@@ -1018,7 +1033,7 @@ async function viewCompare(root, _p, query) {
       ["車体の版", (m) => (m.body_versions?.length ? m.body_versions.join(", ") : "—"), null, new Set(ms.map((m) => (m.body_versions || []).join(","))).size > 1],
       ["コード", (m) => h("span", { class: "hash" }, short(m.code.commit, 7) + (m.code.dirty ? "*" : ""))],
       ["人の介入/10分", (m) => fmt(m.field.human_per_10min, 1), (m) => m.field.human_per_10min],
-      ...paramKeys.map((k) => [`params.${k}`, (m) => h("span", { class: "mono", style: differs(k) ? { fontWeight: 700, color: "var(--accent-ink)" } : {} }, JSON.stringify(m.params[k] ?? null)), null, differs(k)]),
+      ...paramKeys.map((k) => /** @type {CompareRow} */ ([`params.${k}`, (m) => h("span", { class: "mono", style: differs(k) ? { fontWeight: 700, color: "var(--accent-ink)" } : {} }, JSON.stringify(m.params[k] ?? null)), null, differs(k)])),
     ];
     const best = (fn) => { const vals = ms.map(fn).filter((x) => x !== null && x !== undefined); return vals.length > 1 ? Math.min(...vals) : null; };
     const grid = h("div", { class: "table-wrap" }, h("table", {},
@@ -1741,8 +1756,8 @@ const chat = {
   panel: document.getElementById("chat"),
   toggle: document.getElementById("chat-toggle"),
   log: document.getElementById("chat-log"),
-  text: document.getElementById("chat-text"),
-  model: document.getElementById("chat-model"),
+  text: /** @type {HTMLTextAreaElement} */ (document.getElementById("chat-text")),
+  model: /** @type {HTMLSelectElement} */ (document.getElementById("chat-model")),
   history: document.getElementById("chat-history"),
   id: "",
   messages: [],
@@ -1799,7 +1814,7 @@ function richText(text) {
 
 function chatMessage(m) {
   if (m.role === "user") return h("div", { class: "chat-msg user" }, m.text);
-  if (m.pending) return h("div", { class: "chat-msg" }, h("span", { class: "spinner" }), " 考えています…");
+  if (m.pending) return h("div", { class: "chat-msg", "data-turn": m.turn }, pendingText(m));
   return h("div", { class: `chat-msg ${m.kind === "error" || (m.kind === "stop" && !m.ok) ? "error" : ""}` },
     richText(m.text),
     (m.notes || []).map((n) => h("div", { class: "chat-note" }, healthBadge("warn"), h("span", {}, n))),
@@ -1810,7 +1825,7 @@ function chatMessage(m) {
       m.sources.map((src) => (src.href ? h("a", { href: src.href, onclick: () => { if (innerWidth <= 900) openChat(false); } }, src.title) : h("span", {}, src.title)))) : null);
 }
 /** 統合チャットの提案（v1）を開く。起動と採否は、いつもの画面と確認を通る。ここでは何も実行しない */
-async function openProposal(p) {
+async function openProposal(/** @type {ChatProposal} */ p) {
   try {
     if (innerWidth <= 900) openChat(false);
     if (p.kind === "launch") {
@@ -1839,7 +1854,7 @@ function showChat(id, messages) {
   stored(sessionStorage, "picarx-chat-id", chat.id);
   drawChat();
 }
-const chatReply = (r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes, proposals: r.proposals });
+const chatReply = (/** @type {ChatReply} */ r) => ({ role: "assistant", text: r.answer, kind: r.kind, ok: r.stop?.ok, sources: r.sources, notes: r.notes, proposals: r.proposals });
 async function loadChat(id) {
   if (chat.waiting.has(id)) return showChat(id, chat.waiting.get(id));
   const { turns } = await api(`/chats/${id}`);
@@ -1876,15 +1891,39 @@ async function drawHistory() {
     : h("p", { class: "muted" }, "履歴はまだありません。"));
   chat.log.scrollTop = 0;
 }
+/** 答えを待つ間の表示: 今していること（サーバーが知らせる）と、待った秒数 */
+function pendingText(m) {
+  const seconds = Math.floor((Date.now() - m.sentAt) / 1000);
+  return [h("span", { class: "spinner" }), ` ${m.stage || "考えています"}…`,
+    seconds >= 2 ? h("span", { class: "muted small chat-wait" }, `${seconds}秒`) : null];
+}
+const CHAT_PROGRESS_MS = 1000;
+/** 待っている質問の経過を1秒ごとに読み、表示している吹き出しだけを書き換える */
+function followProgress(waiting) {
+  const tick = async () => {
+    if (!waiting.pending) return;
+    try {
+      /** @type {ChatProgress} */
+      const r = await api(`/chat/progress/${waiting.turn}`);
+      if (r.stage) waiting.stage = r.stage;
+    } catch { /* 経過が読めなくても、答えは待てる */ }
+    if (!waiting.pending) return;
+    chat.log.querySelector(`[data-turn="${waiting.turn}"]`)?.replaceChildren(...pendingText(waiting));
+    setTimeout(tick, document.hidden ? 5000 : CHAT_PROGRESS_MS);
+  };
+  setTimeout(tick, CHAT_PROGRESS_MS);
+}
 async function askChat(text) {
   text = text.trim();
   if (!text) return;
   // 前の答えを待っている間も送れる（「止めて」を待たせない）
   const { id, messages } = chat;
-  const waiting = { role: "assistant", pending: true };
+  const turn = crypto.randomUUID();
+  const waiting = { role: "assistant", pending: true, turn, sentAt: Date.now(), stage: "" };
   messages.push({ role: "user", text }, waiting);
   chat.waiting.set(id, messages);
   drawChat();
+  followProgress(waiting);
   const done = (message) => {
     Object.assign(waiting, message, { pending: false });
     if (!messages.some((m) => m.pending)) chat.waiting.delete(id);
@@ -1892,7 +1931,8 @@ async function askChat(text) {
     if (chat.id === id && chat.history.getAttribute("aria-pressed") !== "true") drawChat();
   };
   try {
-    const r = await api("/chat", { method: "POST", body: { text, chat: id, model: chat.model.value || "gemini" } });
+    /** @type {ChatReply} */
+    const r = await api("/chat", { method: "POST", body: { text, chat: id, turn, model: chat.model.value || "gemini" } });
     done(chatReply(r));
     if (r.saved === false) toast("このやり取りを履歴に保存できませんでした", "error");
     if (r.stop) showEstop(r.stop);
@@ -1906,6 +1946,7 @@ async function openChat(open) {
   if (!open) return;
   if (chat.ready) return;
   try {
+    /** @type {ChatModels} */
     const r = await api("/chat");
     chat.model.replaceChildren(...r.models.map((m) => h("option", { value: m.id }, m.label)));
     const saved = stored(localStorage, "picarx-chat-model");
@@ -2055,7 +2096,7 @@ async function render() {
   const [name, ...rest] = path.split("/").map(decodeURIComponent);
   const route = ROUTES[name] || ROUTES.overview;
   const routeName = ROUTES[name] ? name : "overview";
-  document.querySelectorAll(".sidebar a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === routeName));
+  document.querySelectorAll(".sidebar a[data-route]").forEach((/** @type {HTMLElement} */ a) => a.classList.toggle("active", a.dataset.route === routeName));
   setTitle(route[0]);
   setPagePhase(routeName);
   document.body.classList.remove("menu-open");
@@ -2082,7 +2123,7 @@ window.addEventListener("hashchange", () => {
   render();
 });
 document.getElementById("refresh").addEventListener("click", async (e) => {
-  const button = e.currentTarget;
+  const button = /** @type {HTMLButtonElement} */ (e.currentTarget);
   button.disabled = true;
   try { await loadCatalog(true); render(); toast("表示を最新にしました"); } catch (err) { toast(err.message, "error"); } finally { button.disabled = false; }
 });

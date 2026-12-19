@@ -20,7 +20,7 @@ PLACES = "python rust src tests scripts configs e2e agents places mapping safety
 PLACES += " training evaluation motion deploy"
 # cargo などの、このプロジェクトの外の引数。--gui は「削除した」という説明
 OTHER_FLAGS = {"--check", "--all", "--all-targets", "--extra", "--release", "--target", "--locked"}
-OTHER_FLAGS |= {"--gui"}
+OTHER_FLAGS |= {"--gui", "--yes"}  # --yes は npx（画面の型の確認）
 
 
 def _sources(*patterns: str):
