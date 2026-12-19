@@ -7,7 +7,7 @@ from langgraph.prebuilt import ToolNode
 
 from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
 from src.agents.claims import false_claim
-from src.agents.intent_judge import observe_on_pc
+from src.agents.intent_judge import decide_turn_on_pc
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
@@ -93,8 +93,8 @@ async def prepare_guide(messages: List[BaseMessage]) -> None:
     if isinstance(latest, HumanMessage):
         text = message_text(latest)
         await prepare_on_pc(text)
-        # 1つの判定器は記録だけに使う。返事も、待ちも変えない
-        intent = observe_on_pc(text)
+        # 1つの判定器。自信がある時だけ、案内とこの車の質問の判断に使う（段2）
+        intent = decide_turn_on_pc(text)
         if intent is not None:
             report_intent(intent.label, intent.margin)
 

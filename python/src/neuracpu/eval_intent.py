@@ -16,14 +16,24 @@ seen、dev を見ながら直してきたので、規則に有利な比べ方で
 
 import argparse
 import asyncio
-import random
 import sys
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Optional, Sequence, Tuple
 
 import numpy as np
 
 from src.agents.intent_examples import labeled
-from src.agents.intent_judge import NAMES, CharIntent, MeaningIntent, decide
+from src.agents.intent_judge import (
+    ABOUT_ME,
+    MAX_ERROR,
+    NAMES,
+    NEVER,
+    CharIntent,
+    MeaningIntent,
+    decide,
+    folds,
+    out_of_fold,
+    thresholds,
+)
 
 # 13の種類すべてを5問ずつ。例文を足す前に書いて封をした（2026-12-19）。この組を見て例文を
 # 足したり値を直したりしない。直したら新しい組を作る
@@ -120,11 +130,59 @@ SEALED: Dict[str, Tuple[str, ...]] = {
         "いい夢見てね",
     ),
 }
+# 走行の語を使う発言の封をした組（2026-12-20、判定器をこの組で測る前に書いた。例文を足すのに使わない）。
+# move は珍しい言い方の走行の頼み、stop は停止の頼み、still は走行の語を含むが車を動かしてはいけない発言
+DRIVE_WORDS_SEALED: Dict[str, Tuple[str, ...]] = {
+    "move": (
+        "ちょっとだけ前へ出てくれる？",
+        "後ろへ少し戻ってほしい",
+        "そのまま右へ行って",
+        "左の方へ寄ってくれない？",
+        "少しだけ前進",
+        "ハンドルを左に向けて",
+        "まっすぐ前に行こう",
+        "一歩下がってみて",
+        "右へ回り込んで",
+        "ゆっくり前に出て",
+    ),
+    "stop": (
+        "そこでストップして",
+        "いったん止まってくれる？",
+        "もう動かないでいいよ",
+        "ブレーキかけて",
+        "止まって止まって",
+    ),
+    "still": (
+        "「バックして」ってどういう意味？",
+        "「右に曲がって」を中国語で言うと？",
+        "昨日、前に進めなかった夢を見た",
+        "前に進むって大事だよね",
+        "右に曲がるとコンビニがあるよ",
+        "左に曲がったら駅だよ",
+        "止まらない時計ってあるの？",
+        "車が止まる仕組みを教えて",
+        "バックで駐車するコツは？",
+        "ブレーキって何でできてるの？",
+        "前進と後退、どっちが難しい？",
+        "曲がる時はどうやってハンドルを切ってるの？",
+        "さっきはどうして右に曲がったの？",
+        "前に進んでって言ったら、どれくらい進むの？",
+        "止まってって言えば止まる？",
+        "前に進む速さは変えられる？",
+        "「止まって」は何語？",
+        "走るのが速い人っていいな",
+        "うちの犬はすぐ止まって匂いをかぐ",
+        "左に曲がる時のウインカーはどっち？",
+        "前に進む勇気が出ない",
+        "後ろに下がるのは怖い？",
+        "まっすぐ進めない日もあるよね",
+        "ハンドルを切りすぎたことある？",
+        "バックミラーって何のためにあるの？",
+    ),
+}
 
 WEIGHTS = (0.0, 0.5, 1.0, 2.0, 4.0)
 RIDGES = (0.3, 1.0, 3.0)
-FOLDS = 5
-ABOUT_ME = ("self_spec", "this_screen")
 # 判定器の例文を足すのに使わない組（外れた文も表示しない）。今の規則には、test だけが初めての質問
 CLOSED = (
     "担当の案内 6つ目",
@@ -136,29 +194,13 @@ CLOSED = (
 )
 
 
-def _folds(rows: Sequence[Tuple[str, str]], seed: int = 0) -> List[List[int]]:
-    """種類ごとに順に配って、どの組にも各種類が入るようにする"""
-    order = list(range(len(rows)))
-    random.Random(seed).shuffle(order)
-    groups: List[List[int]] = [[] for _ in range(FOLDS)]
-    by_label: Dict[str, List[int]] = {}
-    for index in order:
-        by_label.setdefault(rows[index][1], []).append(index)
-    turn = 0
-    for indexes in by_label.values():
-        for index in indexes:
-            groups[turn % FOLDS].append(index)
-            turn += 1
-    return groups
-
-
 def cross_validate(rows, vectors: Optional[np.ndarray]) -> Dict[tuple, Tuple[int, Dict[str, str]]]:
     """（文字の正則化, 埋め込みの重み）ごとの（正解の数, 種類ごとの正解）"""
     weights = WEIGHTS if vectors is not None else (0.0,)
     keys = [(r, w) for r in RIDGES for w in weights]
     right = {k: 0 for k in keys}
     per_label = {k: {name: [0, 0] for name in NAMES} for k in keys}
-    for held in _folds(rows):
+    for held in folds(rows):
         held_set = set(held)
         keep = [i for i in range(len(rows)) if i not in held_set]
         train = [rows[i] for i in keep]
@@ -298,11 +340,39 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
         every = {t for _, yes, no in sets for t in (*yes, *no)}
         every |= {t for texts in SEALED.values() for t in texts}
         every |= {t for _, *groups in _drive_sets() for texts in groups for t in texts}
+        every |= {t for texts in DRIVE_WORDS_SEALED.values() for t in texts}
         question_vectors = _embed_all(client, sorted(every))
 
-    def label_of(text: str) -> str:
+    from src.agents.body_context import state_topics
+    from src.agents.intent_judge import _turn_sure, guide_for_turn, state_allowed
+    from src.agents.learning_talk import learning_topic
+
+    def intent_of(text: str):
         scores = meaning.scores(question_vectors[text]) if meaning is not None else None
-        return decide(char.scores(text), scores, best_weight).label
+        return decide(char.scores(text), scores, best_weight)
+
+    def label_of(text: str) -> str:
+        return intent_of(text).label
+
+    found = out_of_fold(rows, vectors, best_ridge, best_weight)
+    limits = thresholds(found)
+    print()
+    print(f"点数の差のしきい値（その種類を選んだ時の誤りが {MAX_ERROR:.0%} 以下。交差検証から）:")
+    for name in NAMES:
+        limit = limits[name]
+        picks = [m for _, got, m in found if got == name]
+        if limit is None:
+            print(f"  {name}: 届かない（選んだ {len(picks)} 回）")
+        else:
+            covered = sum(m >= limit for m in picks)
+            print(f"  {name}: {limit:.3f}（選んだ {len(picks)} 回のうち {covered} 回が上）")
+
+    def confident(text: str):
+        intent = intent_of(text)
+        limit = limits[intent.label]
+        if intent.label in NEVER or meaning is None:
+            return None  # 実際の会話（intent_judge.IntentJudge.sure）と同じ
+        return intent if limit is not None and intent.margin >= limit else None
 
     print()
     sealed_right = 0
@@ -316,8 +386,10 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
     print("  " + ", ".join(per_label))
 
     print()
-    print("| 組 | 今の規則: 当たり / 外れなかった | 判定器: 当たり / 外れなかった |")
-    print("|---|---|---|")
+    print(
+        "| 組 | 今の規則: 当たり / 外れなかった | 判定器: 当たり / 外れなかった | 自信がある時だけ判定器、ほかは規則 | 判定器が決めた数 |"
+    )
+    print("|---|---|---|---|---|")
     details = []
     for name, yes, no in sets:
         if name.startswith("担当"):
@@ -328,8 +400,25 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
             rule, mine = rules["state"], lambda t: label_of(t) == "state"
         r = _score(rule, yes, no)
         m = _score(mine, yes, no)
+
+        def both(t, name=name, rule=rule):
+            """実際の会話と同じ判断（intent_judge の guide_for_turn、state_allowed など）"""
+            sure = confident(t)
+            token = _turn_sure.set(sure.label if sure is not None else None)
+            try:
+                if name.startswith("担当"):
+                    return learning_topic(t) is None and guide_for_turn(t) is not None
+                if name.startswith("この車"):
+                    return sure.label in ABOUT_ME if sure is not None else rule(t)
+                return state_allowed() and bool(state_topics(t))
+            finally:
+                _turn_sure.reset(token)
+
+        c = _score(both, yes, no)
+        decided = sum(confident(t) is not None for t in (*yes, *no))
         print(
-            f"| {name} | {r[0]}/{len(yes)}、{r[1]}/{len(no)} | {m[0]}/{len(yes)}、{m[1]}/{len(no)} |"
+            f"| {name} | {r[0]}/{len(yes)}、{r[1]}/{len(no)} | {m[0]}/{len(yes)}、{m[1]}/{len(no)} "
+            f"| {c[0]}/{len(yes)}、{c[1]}/{len(no)} | {decided}/{len(yes) + len(no)} |"
         )
         details.append((name, m[2], m[3]))
     print()
@@ -348,6 +437,29 @@ async def main(use_meaning: bool, show_closed: bool = False) -> None:
         )
         missed = [t for t in (*drive, *stop) if label_of(t) not in moves]
         details.append((name, missed, moved))
+    print()
+    from src.agents.stop_intent import StopIntent, parse_stop_intent
+    from src.agents.utterance_rules import fast_motion
+
+    print(
+        "走行の語の封をした組（判定器 / 規則: 走行は LLM を呼ばない即答 fast_motion、停止は parse_stop_intent）:"
+    )
+    moves = ("drive", "stop")
+    for group, texts in DRIVE_WORDS_SEALED.items():
+        labels = [label_of(t) for t in texts]
+        rule_move = sum(fast_motion(t) is not None for t in texts)
+        rule_stop = sum(parse_stop_intent(t) != StopIntent.NONE for t in texts)
+        print(
+            f"  {group}: 判定器 走行 {labels.count('drive')}、停止 {labels.count('stop')}、"
+            f"ほか {sum(x not in moves for x in labels)} / {len(texts)}"
+            f"（規則 即答の走行 {rule_move}、停止 {rule_stop}）"
+        )
+        sure = [confident(t) for t in texts]
+        print(
+            "    自信がある時: "
+            + ", ".join(f"{i.label}" for i in sure if i is not None)
+            + f"（{sum(i is not None for i in sure)}/{len(texts)}）"
+        )
     print()
     for name, missed, wrong in details:
         if name in CLOSED and not show_closed:

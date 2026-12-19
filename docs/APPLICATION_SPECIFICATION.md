@@ -158,6 +158,7 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 - 担当は、両方の窓口の例文（約640文、`agents/window_examples.py`）と発言の文字の並びを比べて決める。検索サーバーが `POST /embed` に対応していて準備ができている時は、どの AI でも意味の近さも足す（`agents/window_meaning.py`。発言は PC の外へ送らず、ファイルにも残さない。例文の埋め込みは `data/neuracpu/window_examples.npz`）。GUI は NeuraCPU 以外の AI を選んだ時も検索サーバーだけを背景で起こす（ローカル LLM は読み込まない。メモリを約0.9GB 使う）。準備中は待たずに文字の並びだけで決める。はっきり担当外なら、どのモデルでも LLM を呼ばずに案内する。場所の話と学習状況の話の後に見る。緊急停止、この画面、過去の会話の質問は案内しない
 - はっきりしない質問は、Gemini には指示の文で案内させる。ローカル LLM と NeuraCPU は、LLM が資料を使わずにこの車や開発の話を答えた時に、その答えを捨てて案内に替える。NeuraCPU は、検索で見つかった節がほかの画面の説明の時と、資料に見つからない時にも案内する
 - 言い方によっては案内できず、作り話で答えることがある（測った値は CHAT_RESPONSIBILITY_PLAN の「AI によらない検査の結果」）
+- 1つの判定器（`agents/intent_judge.py`。13の種類の例文 999文、`agents/intent_examples.py`）が自信を持った時は、規則の代わりにその種類で3つの判断をする: 統合チャットへの案内、この車の質問か、今の状態の値で答えるか。自信は、例文の交差検証で、その種類を選んだ時の誤りが5%以下になる点数の差（1番と2番の差）で決め、例文か埋め込みのモデルが変わった時に背景で求め直す（`data/neuracpu/intent_examples_limits.json`）。埋め込みを使えない時（検索サーバーが準備中など）は自信を持たない。自信があっても、走行と停止は判定器で決めず、判定器が案内と決めても走行の指示は案内しない。自信がない時は、これまでどおり規則で決める。環境変数 `PICARX_INTENT_DECIDES=0` で、判定器を記録だけに戻せる（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段2）
 
 どのモデルの返事でも、次の誤りは AI に任せずに止める。
 
@@ -259,9 +260,9 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 - 各回の値はチャット欄に `[Time]` として出す
 - 会話の内容は保存しない。種類（`llm`、`look`、`stop`、`speech_command`）、実際に答えたモデル、入力の種類、時間だけを `python/data/turn_timings/timings.jsonl`（git の追跡外）に追記する
-- ロボットとの会話の回は、1つの判定器（`agents/intent_judge.py`）が決めた発言の種類 `intent` と、1番と2番の点数の差 `intent_margin` も残す。今は記録だけで、返事、待ち時間、処理の順番は変えない。規則が通った道 `route` と比べ、判定器に任せられるかを決めるため（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段1）
+- ロボットとの会話の回は、1つの判定器（`agents/intent_judge.py`）が決めた発言の種類 `intent` と、1番と2番の点数の差 `intent_margin` も残す。判定器が自信を持たなかった回の種類は返事に使わない。規則が通った道 `route` と比べ、判定器に任せる範囲を決めるため（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段1・段2）
 - 統合チャット（Control Center）の回も同じファイルに残し、窓口の欄 `surface` を `operator` にする。集計では種類の前に `operator:` が付き、上の目標には数えない
-- 集計は `uv run python -m src.metrics.turn_report`。種類、モデル、入力ごとに中央値と90パーセンタイルを出す
+- 集計は `uv run python -m src.metrics.turn_report`。種類、モデル、入力ごとに中央値と90パーセンタイルを出す。`--by-intent` を付けると、規則が通った道と判定器の種類の組み合わせごとの回数を出す
 
 目標（2026-11-07 決定）:
 

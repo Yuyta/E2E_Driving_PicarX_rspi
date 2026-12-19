@@ -30,6 +30,13 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     import src.agents.window_meaning as window_meaning
 
     window_meaning._recent.clear()
+    # 1つの判定器も共有。偽の埋め込みで作った例文としきい値を、データの置き場に書かない
+    import src.agents.intent_judge as intent_judge
+
+    monkeypatch.setattr(intent_judge, "shared_intent", intent_judge.IntentJudge(tmp_path / "i.npz"))
+    token = intent_judge._turn_sure.set(None)
+    yield
+    intent_judge._turn_sure.reset(token)
 
 
 @pytest.fixture(autouse=True)

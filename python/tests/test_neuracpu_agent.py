@@ -869,3 +869,50 @@ async def test_the_car_itself_is_answered_only_from_the_documents(route):
         agent = make_agent(action, search=FakeSearch(nothing))
         assert (await say(agent, text)).content == expected
         agent._knowledge_llm.ainvoke.assert_not_awaited()
+
+
+async def test_a_sure_judge_keeps_other_questions_out_of_the_state_answer(monkeypatch):
+    """段2: 判定器が自信を持って別の種類と決めた発言には、今の状態の値で答えない"""
+    import src.agents.intent_judge as intent_judge
+
+    monkeypatch.setattr(intent_judge.shared_intent, "sure", lambda intent: "general")
+    agent = make_agent({"action": "reply", "text": "少なくなると止まります。"})
+    await say(agent, "電池どう？")
+    assert agent.last_action != "state"
+
+
+async def test_the_judge_of_one_turn_does_not_decide_an_overlapping_turn(monkeypatch):
+    """答えを待つ間の次の質問に、前のターンの判定器の種類を使わない"""
+    import src.agents.intent_judge as intent_judge
+
+    def judged(text, client):
+        label = "general" if "仕組み" in text else "state"
+        return intent_judge.Intent(label, 1.0, "chat", True)
+
+    monkeypatch.setattr(intent_judge, "observe", judged)
+    monkeypatch.setattr(
+        intent_judge.shared_intent, "sure", lambda i: i.label if i.label == "general" else None
+    )
+
+    class SlowSearch(FakeSearch):
+        def __init__(self):
+            super().__init__({"local": MANUAL})
+            self.release = asyncio.Event()
+
+        async def search(self, kind, query, max_chars=700):
+            await self.release.wait()
+            return await super().search(kind, query, max_chars)
+
+    search = SlowSearch()
+    agent = make_agent(direct=True, search=search)
+
+    async def turn(text):
+        box = track_route()
+        await say(agent, text)
+        return box.value
+
+    slow = asyncio.create_task(turn("▲を押す仕組みは何秒進む？"))
+    await asyncio.sleep(0)  # 検索で待つところまで進める
+    assert await turn("電池どう？") == "state"
+    search.release.set()
+    await slow

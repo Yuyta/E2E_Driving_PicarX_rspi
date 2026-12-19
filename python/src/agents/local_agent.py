@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from src.agents.body_context import REASON_TEXT, answer_state_question
 from src.agents.claims import false_claim
 from src.agents.clock import clock_answer
+from src.agents.intent_judge import guide_for_turn
 from src.agents.learning_talk import LearningTalk
 from src.agents.place_talk import (
     LOCAL_ONLY,
@@ -30,7 +31,7 @@ from src.agents.place_talk import (
     PlaceTalk,
     shared_place_talk,
 )
-from src.agents.window_guide import GUIDE, guide, invented, prepare_on_pc
+from src.agents.window_guide import GUIDE, invented, prepare_on_pc
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
 from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
@@ -191,7 +192,8 @@ def fixed_reply(
     answer = learning.handle(text)
     if answer is not None:
         return "learning", Reply(answer, local_only=True)
-    guided = guide(text)
+    # 判定器が自信を持った時はその種類で、なければ規則で決める（intent_judge.py、段2）
+    guided = guide_for_turn(text)
     if guided is not None:
         return "guide", Reply(guided)
     clock = clock_answer(text)
@@ -227,8 +229,13 @@ class LocalAction(NamedTuple):
 
 
 def action_schema(actions=ACTIONS) -> dict:
-    return {**ACTION_SCHEMA, "properties": {
-        **ACTION_SCHEMA["properties"], "action": {"type": "string", "enum": list(actions)}}}
+    return {
+        **ACTION_SCHEMA,
+        "properties": {
+            **ACTION_SCHEMA["properties"],
+            "action": {"type": "string", "enum": list(actions)},
+        },
+    }
 
 
 def parse_action(content: object, actions=ACTIONS) -> Optional[LocalAction]:

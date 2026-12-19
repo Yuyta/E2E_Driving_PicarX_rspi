@@ -8,7 +8,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from src.metrics import turn_timing
-from src.metrics.turn_report import load, summarize
+from src.metrics.turn_report import intent_table, load, summarize
 from src.metrics.turn_timing import (
     ACK_AUDIO,
     REPLY_AUDIO,
@@ -276,3 +276,40 @@ def test_failed_turns_are_recorded_as_not_ok(window):  # noqa: F811
         send_chat(win, "こんにちは")
         assert wait_until(lambda: len(saved_records()) == 1, app)
     assert saved_records()[0]["ok"] is False
+
+
+def test_intent_table_counts_route_and_judge_pairs():
+    records = [
+        {
+            "ok": True,
+            "at": "2026-12-20T01",
+            "route": "state",
+            "intent": "state",
+            "intent_margin": 0.8,
+        },
+        {
+            "ok": True,
+            "at": "2026-12-20T02",
+            "route": "state",
+            "intent": "state",
+            "intent_margin": 0.4,
+        },
+        {
+            "ok": True,
+            "at": "2026-12-20T03",
+            "route": "chat",
+            "intent": "state",
+            "intent_margin": 0.1,
+        },
+        {"ok": True, "at": "2026-12-20T04", "route": "chat"},  # 判定器の記録がない古い行
+        {
+            "ok": True,
+            "at": "2026-12-19T00",
+            "route": "chat",
+            "intent": "chat",
+            "intent_margin": 0.5,
+        },
+    ]
+    table = intent_table(records, since="2026-12-20")
+    assert table == {("state", "state"): (2, pytest.approx(0.6)), ("chat", "state"): (1, 0.1)}
+    assert list(table)[0] == ("state", "state")  # 多い組み合わせから

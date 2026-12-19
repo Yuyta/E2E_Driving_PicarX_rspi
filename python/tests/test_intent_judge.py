@@ -2,20 +2,30 @@
 
 import asyncio
 import json
+from contextlib import contextmanager
 
 import numpy as np
 import pytest
 
+import src.agents.intent_judge as intent_judge
 from src.agents.intent_examples import EXAMPLES, LABELS, labeled
 from src.agents.intent_judge import (
     NAMES,
     CharIntent,
+    Intent,
     IntentJudge,
     MeaningIntent,
+    about_me_for_turn,
     char_intent,
     decide,
+    decide_turn,
+    guide_for_turn,
     observe,
+    state_allowed,
+    thresholds,
+    turn_sure,
 )
+from src.agents.window_guide import GUIDE
 from src.agents.window_meaning import remember_vector
 from src.llm_eval import COMPOUND_CASES, HELDOUT_CASES
 from src.metrics.turn_timing import TurnTiming, report_intent, save, track_route
@@ -36,7 +46,7 @@ def _evaluation_questions() -> set[str]:
     for part in eval_state_questions.PARTS.values():
         for items in part.values():
             questions |= set(items)
-    for items in eval_intent.SEALED.values():
+    for items in (*eval_intent.SEALED.values(), *eval_intent.DRIVE_WORDS_SEALED.values()):
         questions |= set(items)
     # 走行の評価は、調整用（CASES）でない組だけを守る
     questions |= {case.text for case in (*HELDOUT_CASES, *COMPOUND_CASES)}
@@ -202,3 +212,109 @@ class _FakeThread:
                 return True
 
         return Thread()
+
+
+def test_thresholds_keep_the_error_under_the_limit():
+    """点数の差が大きい選び方だけを残すと、誤りが上限より少なくなる所でしきい値を決める"""
+    found = [("state", "state", 0.9)] * 30 + [("chat", "state", 0.1), ("general", "state", 0.2)]
+    found += [("chat", "chat", 0.5), ("state", "chat", 0.6)]
+    limits = thresholds(found, max_error=0.05)
+    assert limits["state"] == 0.9  # 外れた2回（0.1、0.2）より上
+    assert limits["chat"] is None  # 2回では誤りの見積もりが上限まで下がらない
+    assert limits["drive"] is None  # 選んでいない種類
+
+
+# ------------------------------------------------------------------ 段2: 自信がある時だけ使う
+
+
+@contextmanager
+def judged(label):
+    """このターンで判定器が自信を持った種類を決める（テストの後に戻す）"""
+    token = intent_judge._turn_sure.set(label)
+    try:
+        yield
+    finally:
+        intent_judge._turn_sure.reset(token)
+
+
+def test_sure_needs_meaning_and_never_takes_driving(tmp_path, monkeypatch):
+    judge = IntentJudge(tmp_path / "intent.npz")
+    judge._limits = {name: 0.5 for name in NAMES}
+    assert judge.sure(Intent("operator", 0.9, "chat", True)) == "operator"
+    assert judge.sure(Intent("operator", 0.4, "chat", True)) is None  # しきい値より下
+    assert judge.sure(Intent("operator", 0.9, "chat", False)) is None  # 文字だけの判定
+    assert judge.sure(Intent("drive", 9.0, "chat", True)) is None  # 走行と停止は任せない
+    assert judge.sure(Intent("stop", 9.0, "chat", True)) is None
+    monkeypatch.setenv(intent_judge.DECIDES_ENV, "0")  # 段2を止めると、記録だけに戻る
+    assert judge.sure(Intent("operator", 0.9, "chat", True)) is None
+    monkeypatch.delenv(intent_judge.DECIDES_ENV)
+    judge._limits["state"] = None  # 交差検証で誤りが上限まで下がらなかった種類
+    assert judge.sure(Intent("state", 9.0, "chat", True)) is None
+    assert judge.sure(None) is None
+
+
+def test_limits_are_found_once_and_kept_beside_the_examples(tmp_path, monkeypatch):
+    calls = []
+    real = intent_judge.out_of_fold
+
+    def counted(*args):
+        calls.append(1)
+        return real(*args)
+
+    monkeypatch.setattr(intent_judge, "out_of_fold", counted)
+    IntentJudge(tmp_path / "intent.npz").build(FakeClient())
+    again = IntentJudge(tmp_path / "intent.npz")
+    again.build(FakeClient())
+    assert len(calls) == 1
+    assert (tmp_path / "intent_limits.json").exists()
+    assert set(again._limits) == set(NAMES)
+    IntentJudge(tmp_path / "intent.npz").build(FakeClient("model-b"))  # 埋め込みが変わった
+    assert len(calls) == 2
+
+
+def test_the_rules_decide_when_the_judge_is_not_sure():
+    assert guide_for_turn("ゲート試験の合格の条件は？") == GUIDE
+    assert guide_for_turn("前に進んで") is None
+    assert state_allowed()
+
+
+def test_a_sure_judge_decides_the_guide_but_never_blocks_driving():
+    with judged("operator"):
+        assert guide_for_turn("ランチャーの使い方を教えて") == GUIDE
+        assert guide_for_turn("前に進んで") is None  # 走行の即答は案内で止めない
+        assert guide_for_turn("前に進みながら曲がって") is None
+    with judged("general"):
+        assert guide_for_turn("ゲート試験の合格の条件は？") is None
+        assert not state_allowed()
+    with judged("state"):
+        assert state_allowed()
+
+
+async def test_a_sure_judge_decides_about_me_without_the_rules(monkeypatch):
+    import src.agents.self_question as self_question
+
+    async def no_rules(*args):
+        raise AssertionError("規則を呼ばない")
+
+    monkeypatch.setattr(self_question, "asks_about_me", no_rules)
+    with judged("self_spec"):
+        assert await about_me_for_turn("カメラは何画素？", None)
+    with judged("general"):
+        assert not await about_me_for_turn("カメラは何画素？", None)
+
+
+def test_each_turn_decides_again(monkeypatch):
+    monkeypatch.setattr(intent_judge.shared_intent, "sure", lambda intent: "operator")
+    decide_turn("ランチャーはどこ？", None)
+    assert turn_sure() == "operator"
+    monkeypatch.setattr(intent_judge.shared_intent, "sure", lambda intent: None)
+    decide_turn("こんにちは", None)
+    assert turn_sure() is None
+
+    def broken(intent):
+        raise RuntimeError
+
+    monkeypatch.setattr(intent_judge.shared_intent, "sure", broken)
+    with judged("operator"):
+        decide_turn("こんにちは", None)  # 失敗しても前のターンの種類を使わない
+        assert turn_sure() is None

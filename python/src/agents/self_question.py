@@ -95,6 +95,9 @@ async def unfounded_about_me(
     question: str, answer: str, sources: Iterable[str], client=None
 ) -> bool:
     """この車の作りや能力の質問に、根拠の文にない中身で答えたか（作り話の疑い）"""
-    if not await asks_about_me(question, client):
+    # 判定器が自信を持った時はその種類で、なければ規則で決める（intent_judge.py、段2）
+    from src.agents.intent_judge import about_me_for_turn
+
+    if not await about_me_for_turn(question, client):
         return False
     return grounded_share(answer, sources) < GROUNDED
