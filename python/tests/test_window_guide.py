@@ -193,3 +193,33 @@ def test_asking_for_a_picture_of_a_run_is_not_the_current_state():
 
     assert state_topics("走りの様子を上から見た図はある？") == []
     assert state_topics("今の様子を教えて") == ["summary"]
+
+
+def test_teaching_the_model_is_not_the_conversation_memory():
+    """「覚えさせる」は頭脳に学ばせる話。「覚えてる？」は会話の記憶でこの画面の話"""
+    from src.agents import window_guide
+
+    assert not window_guide.for_this_window("新しく覚えさせた方と前の方、どっちが上手？")
+    assert window_guide.for_this_window("私の誕生日、覚えてる？")
+    assert window_guide.for_this_window("好きな色は青だって覚えておいて")
+
+
+def test_human_help_is_about_this_car():
+    from src.agents.other_things import OTHER_THINGS
+
+    assert not OTHER_THINGS.search("どの版がいちばん人の手を借りずに走れた？")
+    assert OTHER_THINGS.search("人の身長の平均は？")
+
+
+def test_a_made_up_record_is_replaced_by_the_guide(monkeypatch):
+    """記録を見ないモデルが、担当外かもしれない質問に数や日を作って答えたら案内する"""
+    from src.agents import window_guide
+
+    monkeypatch.setattr(window_guide, "maybe_other_window", lambda text: True)
+    question = "人が手伝った回数が一番多かった日は？"
+    assert window_guide.invented(question, "昨日が最も多く、合計 5 回お手伝いを受けました。")
+    assert window_guide.invented(question, "前週より少しだけ進歩しました！")
+    assert not window_guide.invented("目の前の人に挨拶して", "挨拶はできません。")
+    assert not window_guide.invented(question, "いい質問ですね！")
+    monkeypatch.setattr(window_guide, "maybe_other_window", lambda text: False)
+    assert not window_guide.invented("富士山の高さは？", "3776 メートルです。")
