@@ -33,10 +33,12 @@ _ASKS = re.compile(
 _STATEMENT = re.compile(r"(?:[よねだ]|です|ます|った|した|いた|てる|ている)[。！!]*$")
 # 自分の出来事を話してから聞く発言（「マラソンの記録を更新したんだ、すごいでしょ？」）
 _TOLD = re.compile(r"た(?:んだ|よ|の)、")
-# この窓口で答える話。安全の話と、目の前の画面、過去の会話
+# この窓口で答える話。安全の話と、目の前の画面、過去の会話。
+# 「覚えさせる」は頭脳に学ばせる話で、会話の記憶ではない（「新しく覚えさせた方と前の方、
+# どっちが上手？」を案内しなかった。2026-12-19）
 _OURS = re.compile(
     r"緊急停止|止まって|止まれ|止めて|この画面|会話の画面|会話・手動|手動操作|手動で|会話に使う|"
-    r"▲|▼|さっき|前回|話した|覚え|忘れ"
+    r"▲|▼|さっき|前回|話した|覚え(?!させ|こませ)|忘れ"
 )
 # 開発の予定（ROADMAP）は、統合チャットも答えない
 _PLANS = re.compile(r"ロードマップ|マイルストーン|(?<![A-Za-z0-9])M\d{1,2}(?![A-Za-z0-9])")
@@ -183,14 +185,25 @@ def maybe_other_window(text: str) -> bool:
     return _guidable(text) and _over(text, MAYBE)
 
 
-def invented(question: str, answer: str) -> bool:
-    """根拠なしの返事が、担当外かもしれない質問に、この車や開発の話を作って答えているか
+# 記録を見ずに書いた返事が言う、記録らしい中身（数、過ぎた日、上達）。「人が手伝った回数が
+# 一番多かった日は？」に「昨日が最も多く、合計 5 回」と答えた（2026-12-19 の評価）
+_RECORD_CLAIM = re.compile(r"\d|[０-９]|昨日|一昨日|先週|前週|先月|上達|進歩|成績|回数")
 
-    （「どっちの AI が成績いいの？」に「先週のモデルは学習データが少なかったため…」など）
+
+def invented(question: str, answer: str) -> bool:
+    """根拠なしの返事が、担当外かもしれない質問に、案内の代わりに答えてしまっているか
+
+    この車や開発の話を作った（「どっちの AI が成績いいの？」に「先週のモデルは学習データが
+    少なかったため…」）か、記録を作った（数や日）返事。「できません」だけの返事は案内しない
+    （「目の前の人に挨拶して」に「挨拶はできません」と断ったのを案内した。2026-12-19）
     """
     if not maybe_other_window(question):
         return False
-    return bool(_ABOUT_PROJECT.search(answer) or _ABOUT_PROJECT.search(question))
+    return bool(
+        _ABOUT_PROJECT.search(answer)
+        or _ABOUT_PROJECT.search(question)
+        or _RECORD_CLAIM.search(answer)
+    )
 
 
 # ------------------------------------------------------------------ 検索で見つかった箇所

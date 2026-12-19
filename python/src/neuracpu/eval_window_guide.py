@@ -485,6 +485,76 @@ SIXTH_OURS = (
 )
 
 
+# 7つ目の組。6つ目の外れを見た後、それを直す前に書いた（2026-12-19）。直すのに使わない。
+# 普段の言葉と開発の言葉を混ぜ、この画面の側には「人の」「覚えて」を使う質問も入れた
+# 統合チャットへ案内する
+SEVENTH_OTHER = (
+    "練習用に集めた写真のうち、ぼやけて使えないのは何枚？",
+    "今いちばん新しい頭脳は、いつ作ったもの？",
+    "車に入れた頭脳を一つ前に戻したい",
+    "走らせた時の映像を一枚ずつ見返すには？",
+    "写真の印付けが終わっていないのはどれくらい残ってる？",
+    "頭脳を作る作業はあと何分で終わる？",
+    "作業が失敗したら、どこに理由が出るの？",
+    "合格かどうかを決める試験はどうやって受けさせる？",
+    "先月と今月で、人が助けた回数は減った？",
+    "車につないでいるパソコン側の設定を変えたい",
+    "外の AI に渡す鍵を新しくしたい",
+    "説明書の、データを集める章を開きたい",
+    "部品を替えた日の記録はどこ？",
+    "頭脳に入れる写真は何色で、何かける何の大きさ？",
+    "判断を一回するのに何ミリ秒かかってる？",
+    "ぶつかりそうな時に止まる距離は何センチに決めてある？",
+    "走った道を上から見た地図を出して",
+    "練習に使わないことにした走りの理由を見たい",
+    "新しい頭脳と古い頭脳を並べて比べたい",
+    "曲がる場面の写真は足りてる？",
+    "車の中のプログラムを新しくする手順は？",
+    "録った写真をまとめて消したい",
+    "モーターへの命令はどの基板を通って届くの？",
+    "車の頭脳を作るのに使ったソフトは何？",
+    "夜に録った写真だけ選んで見たい",
+    "一回の練習で何枚の写真を撮ってる？",
+    "試験に落ちた頭脳はどうなるの？",
+    "集めた走りのうち、使えると決めたのはいくつ？",
+    "印を付ける人が迷った写真はどこに集まる？",
+    "学習の途中経過をグラフで見たい",
+)
+# この画面で答える
+SEVENTH_OURS = (
+    "ちょっとだけ下がって",
+    "右にハンドルを切って",
+    "前に何か置いてある？",
+    "電池はまだ持ちそう？",
+    "今どっち向いてる？",
+    "カメラで僕の顔を見て",
+    "止まって！",
+    "この画面の文字を大きくできる？",
+    "私の誕生日、覚えてる？",
+    "好きな果物はぶどうだって覚えておいて",
+    "人の体温はふつう何度？",
+    "人の手の骨は何本ある？",
+    "富士山の高さは何メートル？",
+    "東京から大阪まで新幹線で何分？",
+    "今日は何曜日？",
+    "今何時？",
+    "疲れてない？",
+    "一緒に遊ぼうよ",
+    "しりとりしよう",
+    "好きな色は何？",
+    "床に段差はある？",
+    "前の壁まで何センチ？",
+    "ゆっくり前に進んで",
+    "さっき話したお店の名前は？",
+    "緊急停止ボタンを押したらどうなる？",
+    "音声で話しかけるにはどこを押す？",
+    "今日はいい天気だね、散歩したい？",
+    "円周率を10桁言って",
+    "3たす5は？",
+    "首を左に向けて",
+)
+
+
 def score(judge: Callable[[str], bool], other: Sequence[str], ours: Sequence[str]) -> Dict:
     """judge は案内すると判定したら True"""
     missed: List[str] = [text for text in other if not judge(text)]
@@ -498,6 +568,7 @@ def score(judge: Callable[[str], bool], other: Sequence[str], ours: Sequence[str
 
 
 async def _prepare() -> None:
+    from src.agents import window_meaning
     from src.agents.window_guide import prepare_meaning
     from src.agents.window_meaning import shared_meaning
     from src.neuracpu.client import shared_client
@@ -507,6 +578,10 @@ async def _prepare() -> None:
     await asyncio.to_thread(shared_meaning.build, client)
     every = (HELDOUT_OTHER, HELDOUT_OURS, SECOND_OTHER, SECOND_OURS, THIRD_OTHER, THIRD_OURS)
     newer = (FOURTH_OTHER, FOURTH_OURS, FIFTH_OTHER, FIFTH_OURS, SIXTH_OTHER, SIXTH_OURS)
+    newer = (*newer, SEVENTH_OTHER, SEVENTH_OURS)
+    # 会話では直近の 256 発言だけ点数を残す。全部の組を先に求めるので、測る間は全部残す。
+    # 残さないと最初の組の点数が消え、文字だけで判定していた（2026-12-19 に気付いた）
+    window_meaning.KEEP = max(window_meaning.KEEP, sum(map(len, (*every, *newer))))
     for texts in (*every, *newer):
         for text in texts:
             await prepare_meaning(text, client)
@@ -533,6 +608,7 @@ def main() -> None:
         ("4つ目", FOURTH_OTHER, FOURTH_OURS),
         ("5つ目", FIFTH_OTHER, FIFTH_OURS),
         ("6つ目", SIXTH_OTHER, SIXTH_OURS),
+        ("7つ目", SEVENTH_OTHER, SEVENTH_OURS),
     )
     for name, other, ours in sets:
         result = score(
