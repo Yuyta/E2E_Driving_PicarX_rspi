@@ -26,6 +26,10 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     # 教えた場所も同じ（家の間取りは個人の情報なので、テストから読み書きしない）
     monkeypatch.setenv(PLACES_ENV, str(tmp_path / "places.json"))
     monkeypatch.setattr(place_talk, "_shared", None)
+    # 直近の発言の埋め込みも共有なので、前のテストの偽のベクトルを使わないよう空にする
+    import src.agents.window_meaning as window_meaning
+
+    window_meaning._recent.clear()
 
 
 @pytest.fixture(autouse=True)

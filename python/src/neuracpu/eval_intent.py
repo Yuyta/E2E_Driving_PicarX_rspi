@@ -1,0 +1,321 @@
+"""1つの判定器（agents/intent_judge.py）を、今の規則と同じ質問で比べる。LLM は使わない。
+
+    uv run python -m src.neuracpu.eval_intent             # 文字の並びだけ
+    uv run python -m src.neuracpu.eval_intent --meaning   # NeuraCPU の検索サーバーの埋め込みも使う
+
+1. 例文の中の交差検証（5つに分ける）で、種類の正解率と、埋め込みの重みを見る
+2. 今ある評価の質問を、今の規則と判定器の両方に聞く。判定器は種類を1つ返すので、
+   規則の問いに合わせて読み替える
+   - 担当の案内（eval_window_guide の1〜7つ目）: 種類が operator なら案内
+   - この車の質問（eval_self_questions）: self_spec か this_screen ならこの車の質問
+   - 今の状態（eval_state_questions）: state なら今の状態の質問
+
+判定器の例文は、評価の質問を写していない（tests/test_intent_judge.py）。今の規則は、1〜7つ目と
+seen、dev を見ながら直してきたので、規則に有利な比べ方である。test の組だけが両方に初めての質問。
+"""
+
+import argparse
+import asyncio
+import random
+import sys
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from src.agents.intent_examples import labeled
+from src.agents.intent_judge import NAMES, CharIntent, MeaningIntent, decide
+
+# 13の種類すべてを5問ずつ。例文を足す前に書いて封をした（2026-12-19）。この組を見て例文を
+# 足したり値を直したりしない。直したら新しい組を作る
+SEALED: Dict[str, Tuple[str, ...]] = {
+    "operator": (
+        "きのう集めた走りの映像って何本ある？",
+        "学ばせた結果のグラフを見比べたい",
+        "車に送った頭脳を一つ前のに戻す手順は？",
+        "印を付け忘れた映像はどれ？",
+        "設定に書いてある待ち時間の既定値は？",
+    ),
+    "self_spec": (
+        "このロボットって何キロあるの？",
+        "きみは段ボールの上でも走れる？",
+        "目のカメラは何万画素？",
+        "どれくらいの音量まで出せるの？",
+        "車輪がすり減ったら交換できる？",
+    ),
+    "this_screen": (
+        "話しかける時はどのボタンを押せばいい？",
+        "矢印のボタンを押すと何秒動くの？",
+        "返事を声じゃなく文字だけにできる？",
+        "この画面で非常停止はどこを押すの？",
+        "カメラの絵はこの画面のどこに出てる？",
+    ),
+    "state": (
+        "電池はあと何割？",
+        "いま前に何センチ空いてる？",
+        "床に落ちそうになってない？",
+        "今すぐ走り出せる？",
+        "さっき急に止まったのはなぜ？",
+    ),
+    "learning": (
+        "最近は運転が上達してきた？",
+        "いま入ってる頭脳はいつ作ったもの？",
+        "どんな場面で失敗しやすいの？",
+        "練習の成果は出てる？",
+        "左によけるのはうまくなった？",
+    ),
+    "drive": (
+        "ちょっとだけ前に出てくれる？",
+        "右に曲がりながら進んで",
+        "一歩うしろに下がって",
+        "こっちまで走ってきて",
+        "まっすぐゆっくり進んで",
+    ),
+    "stop": (
+        "止まれ！",
+        "ストップストップ",
+        "いったん止まって",
+        "動くのやめて",
+        "そこで待って",
+    ),
+    "look": (
+        "テーブルの上に何がのってる？",
+        "カメラで部屋を見てみて",
+        "目の前にいるのは誰？",
+        "床に何か落ちてる？",
+        "窓の外は明るい？",
+    ),
+    "memory": (
+        "ぼくの好きな果物を覚えておいて",
+        "わたしの誕生日はいつだったっけ？",
+        "前に話した旅行の話の続きをしよう",
+        "ぼくの名前を覚えてる？",
+        "さっき教えたことは忘れていいよ",
+    ),
+    "place": (
+        "この部屋は寝室って呼んでね",
+        "ここは玄関だよ",
+        "今いる場所はどこ？",
+        "書斎には入らないでね",
+        "覚えてる部屋を教えて",
+    ),
+    "live": (
+        "今日の東京の天気は？",
+        "いま何時何分？",
+        "最新のニュースを教えて",
+        "今週末は晴れる？",
+        "ドルは今いくら？",
+    ),
+    "general": (
+        "月まではどれくらい遠いの？",
+        "ペンギンはなぜ飛べないの？",
+        "味噌汁の作り方を教えて",
+        "100かける12は？",
+        "日本で一番大きい湖は？",
+    ),
+    "chat": (
+        "今日はちょっと疲れちゃった",
+        "きみと話すのは楽しいね",
+        "なにか面白いこと言って",
+        "好きな音楽はある？",
+        "いい夢見てね",
+    ),
+}
+
+WEIGHTS = (0.0, 0.5, 1.0, 2.0, 4.0)
+RIDGES = (0.3, 1.0, 3.0)
+FOLDS = 5
+ABOUT_ME = ("self_spec", "this_screen")
+# 判定器の例文を足すのに使わない組（外れた文も表示しない）。今の規則には、test だけが初めての質問
+CLOSED = ("担当の案内 6つ目", "担当の案内 7つ目", "この車の質問 test", "今の状態 test")
+
+
+def _folds(rows: Sequence[Tuple[str, str]], seed: int = 0) -> List[List[int]]:
+    """種類ごとに順に配って、どの組にも各種類が入るようにする"""
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    groups: List[List[int]] = [[] for _ in range(FOLDS)]
+    by_label: Dict[str, List[int]] = {}
+    for index in order:
+        by_label.setdefault(rows[index][1], []).append(index)
+    turn = 0
+    for indexes in by_label.values():
+        for index in indexes:
+            groups[turn % FOLDS].append(index)
+            turn += 1
+    return groups
+
+
+def cross_validate(rows, vectors: Optional[np.ndarray]) -> Dict[tuple, Tuple[int, Dict[str, str]]]:
+    """（文字の正則化, 埋め込みの重み）ごとの（正解の数, 種類ごとの正解）"""
+    weights = WEIGHTS if vectors is not None else (0.0,)
+    keys = [(r, w) for r in RIDGES for w in weights]
+    right = {k: 0 for k in keys}
+    per_label = {k: {name: [0, 0] for name in NAMES} for k in keys}
+    for held in _folds(rows):
+        held_set = set(held)
+        keep = [i for i in range(len(rows)) if i not in held_set]
+        train = [rows[i] for i in keep]
+        chars = {r: CharIntent(train, r) for r in RIDGES}
+        meaning = None
+        if vectors is not None:
+            meaning = MeaningIntent(vectors[keep], [rows[i][1] for i in keep])
+        for index in held:
+            text, label = rows[index]
+            meaning_scores = meaning.scores(vectors[index]) if meaning is not None else None
+            for r, w in keys:
+                got = decide(chars[r].scores(text), meaning_scores if w else None, w).label
+                right[(r, w)] += got == label
+                per_label[(r, w)][label][0] += got == label
+                per_label[(r, w)][label][1] += 1
+    return {
+        k: (right[k], {name: f"{a}/{b}" for name, (a, b) in per_label[k].items()}) for k in keys
+    }
+
+
+# ------------------------------------------------------------------ 規則との比べ方
+
+
+def _window_sets():
+    from src.neuracpu import eval_window_guide as w
+
+    names = ("HELDOUT", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH")
+    for number, name in enumerate(names, 1):
+        yield f"担当の案内 {number}つ目", getattr(w, f"{name}_OTHER"), getattr(w, f"{name}_OURS")
+
+
+def _self_sets():
+    from src.neuracpu import eval_self_questions as s
+
+    for part, groups in s.PARTS.items():
+        yes = [q[0] if isinstance(q, tuple) else q for k in ("unknown", "known") for q in groups[k]]
+        no = [q for k in ("general", "chat") for q in groups[k]]
+        yield f"この車の質問 {part}", yes, no
+
+
+def _state_sets():
+    from src.neuracpu import eval_state_questions as st
+
+    for part, groups in st.PARTS.items():
+        yield f"今の状態 {part}", groups["now"], groups["other"]
+
+
+def _score(decide_yes: Callable[[str], bool], yes: Sequence[str], no: Sequence[str]):
+    missed = [t for t in yes if not decide_yes(t)]
+    wrong = [t for t in no if decide_yes(t)]
+    return len(yes) - len(missed), len(no) - len(wrong), missed, wrong
+
+
+async def _rules(client) -> Dict[str, Callable[[str], bool]]:
+    """今の規則の判定（同期で読めるよう、意味の近さは先に求めておく）"""
+    from src.agents.body_context import state_topics
+    from src.agents.learning_talk import learning_topic
+    from src.agents.self_question import asks_about_me
+    from src.agents.window_guide import guide, prepare_meaning
+
+    texts = {t for _, yes, no in (*_window_sets(), *_self_sets()) for t in (*yes, *no)}
+    about_me = {}
+    for text in texts:
+        if client is not None:
+            await prepare_meaning(text, client)
+        about_me[text] = await asks_about_me(text, client)
+    return {
+        "operator": lambda t: learning_topic(t) is None and guide(t) is not None,
+        "about_me": lambda t: about_me.get(t, False),
+        "state": lambda t: bool(state_topics(t)),
+    }
+
+
+def _embed_all(client, texts: Sequence[str]) -> Dict[str, np.ndarray]:
+    made = client.embed(list(texts), timeout=300.0)
+    if made is None:
+        raise SystemExit("埋め込みを作れなかった")
+    return {t: np.asarray(v) for t, v in zip(texts, made.vectors)}
+
+
+async def main(use_meaning: bool, show_closed: bool = False) -> None:
+    sys.stdout.reconfigure(errors="replace")
+    rows = labeled()
+    client = None
+    vectors = None
+    if use_meaning:
+        from src.agents import window_meaning
+        from src.agents.window_meaning import shared_meaning
+        from src.neuracpu.client import shared_client
+
+        client = shared_client()
+        await asyncio.to_thread(client.ensure_started)
+        await asyncio.to_thread(shared_meaning.build, client)
+        from src.agents.self_question import self_meaning
+
+        await asyncio.to_thread(self_meaning.build, client)
+        window_meaning.KEEP = 10_000
+        table = _embed_all(client, [t for t, _ in rows])
+        vectors = np.stack([table[t] for t, _ in rows])
+
+    print(f"例文 {len(rows)} 文、種類 {len(NAMES)}")
+    results = cross_validate(rows, vectors)
+    best = max(results, key=lambda w: results[w][0])
+    for (r, w), (right, _) in results.items():
+        mark = " ← 最も良い" if (r, w) == best else ""
+        print(f"交差検証 正則化 {r} 重み {w}: {right}/{len(rows)} ({right / len(rows):.0%}){mark}")
+    print("種類ごと:", ", ".join(f"{k} {v}" for k, v in results[best][1].items()))
+
+    rules = await _rules(client)
+    best_ridge, best_weight = best
+    char = CharIntent(rows, best_ridge)
+    meaning = MeaningIntent(vectors, [label for _, label in rows]) if vectors is not None else None
+    sets = [*_window_sets(), *_self_sets(), *_state_sets()]
+    question_vectors = {}
+    if meaning is not None:
+        every = {t for _, yes, no in sets for t in (*yes, *no)}
+        every |= {t for texts in SEALED.values() for t in texts}
+        question_vectors = _embed_all(client, sorted(every))
+
+    def label_of(text: str) -> str:
+        scores = meaning.scores(question_vectors[text]) if meaning is not None else None
+        return decide(char.scores(text), scores, best_weight).label
+
+    print()
+    sealed_right = 0
+    per_label = []
+    for label, texts in SEALED.items():
+        hits = sum(label_of(t) == label for t in texts)
+        sealed_right += hits
+        per_label.append(f"{label} {hits}/{len(texts)}")
+    total = sum(map(len, SEALED.values()))
+    print(f"封をした組（13の種類）: {sealed_right}/{total} ({sealed_right / total:.0%})")
+    print("  " + ", ".join(per_label))
+
+    print()
+    print("| 組 | 今の規則: 当たり / 外れなかった | 判定器: 当たり / 外れなかった |")
+    print("|---|---|---|")
+    details = []
+    for name, yes, no in sets:
+        if name.startswith("担当"):
+            rule, mine = rules["operator"], lambda t: label_of(t) == "operator"
+        elif name.startswith("この車"):
+            rule, mine = rules["about_me"], lambda t: label_of(t) in ABOUT_ME
+        else:
+            rule, mine = rules["state"], lambda t: label_of(t) == "state"
+        r = _score(rule, yes, no)
+        m = _score(mine, yes, no)
+        print(
+            f"| {name} | {r[0]}/{len(yes)}、{r[1]}/{len(no)} | {m[0]}/{len(yes)}、{m[1]}/{len(no)} |"
+        )
+        details.append((name, m[2], m[3]))
+    print()
+    for name, missed, wrong in details:
+        if name in CLOSED and not show_closed:
+            continue  # 判定器の例文を足すのに使わない組は、外れた文を見ない
+        for text in missed:
+            print(f"  判定器が拾えない [{name}] {text} -> {label_of(text)}")
+        for text in wrong:
+            print(f"  判定器が取り違えた [{name}] {text} -> {label_of(text)}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="1つの判定器を今の規則と比べる（LLM は使わない）")
+    parser.add_argument("--meaning", action="store_true", help="NeuraCPU の埋め込みも使う")
+    parser.add_argument("--show-closed", action="store_true", help="使わない組の外れた文も出す")
+    args = parser.parse_args()
+    asyncio.run(main(args.meaning, args.show_closed))

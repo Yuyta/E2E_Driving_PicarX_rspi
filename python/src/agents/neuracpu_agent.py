@@ -32,6 +32,7 @@ from src.agents.answer_checks import (
 )
 from src.agents.body_context import answer_state_question
 from src.agents.claims import NOT_RECALLED
+from src.agents.intent_judge import observe as observe_intent
 from src.agents.local_agent import (
     ACTIONS,
     ASK_TURN_SIDE,
@@ -90,7 +91,7 @@ from src.agents.window_guide import (
 from src.agents.window_meaning import shared_meaning
 from src.config import settings
 from src.llm_factory import LLMFactory
-from src.metrics.turn_timing import report_route
+from src.metrics.turn_timing import report_intent, report_route
 from src.neuracpu import errors as search_errors
 from src.neuracpu.client import SearchResult, Source, shared_client
 from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
@@ -447,6 +448,10 @@ class NeuraCPUAgent(LocalAgent):
         self._said = text
         self._talk = "\n".join(message_text(m) for m in messages[-TALK_MESSAGES:-1])
         await prepare_meaning(text, self._search)
+        # 1つの判定器は記録だけに使う。返事も、待ちも、処理の順番も変えない
+        intent = observe_intent(text, self._search)
+        if intent is not None:
+            report_intent(intent.label, intent.margin)
         # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
         fixed = fixed_reply(self._places, self._learning, text)
         if fixed is not None:
