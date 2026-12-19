@@ -32,7 +32,7 @@ from src.agents.answer_checks import (
 )
 from src.agents.body_context import answer_state_question
 from src.agents.claims import NOT_RECALLED
-from src.agents.intent_judge import observe as observe_intent
+from src.agents.intent_judge import about_me_for_turn, decide_turn, state_allowed
 from src.agents.local_agent import (
     ACTIONS,
     ASK_TURN_SIDE,
@@ -55,7 +55,7 @@ from src.agents.profile import (
     SCREEN_SECTION,
     profile_sections,
 )
-from src.agents.self_question import NOT_IN_DOCS, asks_about_me, self_meaning
+from src.agents.self_question import NOT_IN_DOCS, self_meaning
 from src.agents.utterance_rules import (
     ASKS_NAME,
     ASKS_USER_NAME,
@@ -448,8 +448,9 @@ class NeuraCPUAgent(LocalAgent):
         self._said = text
         self._talk = "\n".join(message_text(m) for m in messages[-TALK_MESSAGES:-1])
         await prepare_meaning(text, self._search)
-        # 1つの判定器は記録だけに使う。返事も、待ちも、処理の順番も変えない
-        intent = observe_intent(text, self._search)
+        # 1つの判定器。自信がある時だけ、案内・この車の質問・今の状態の判断に使う（段2）。
+        # 待ちと処理の順番は変えない
+        intent = decide_turn(text, self._search)
         if intent is not None:
             report_intent(intent.label, intent.margin)
         # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
@@ -473,7 +474,7 @@ class NeuraCPUAgent(LocalAgent):
                 self.last_action = "fast:" + (motion.drive or motion.steer)
                 return await self._run_motion(motion, text)
             # 「バッテリーの交換手順は？」は今の電池の値ではなく、やり方を聞いている
-            if not HOW_TO.search(text):
+            if not HOW_TO.search(text) and state_allowed():
                 answer = await answer_state_question(text, self._status_client)
                 if answer is not None:
                     self.last_action = "state"
@@ -636,7 +637,7 @@ class NeuraCPUAgent(LocalAgent):
 
     async def _about_me(self, text: str) -> Optional[Reply | str]:
         """この車の作りや能力の質問なら、資料だけで答える。別の話なら None"""
-        if MEMORY_QUESTION.search(text) or not await asks_about_me(text, self._search):
+        if MEMORY_QUESTION.search(text) or not await about_me_for_turn(text, self._search):
             return None
         self.last_action = "self"
         return await self._answer_from_search("local", text)
@@ -715,7 +716,7 @@ class NeuraCPUAgent(LocalAgent):
             # （「▲を押すと何秒進む？」は一般知識の形にも見える）
             return self._defer(kind, question, asked, result) if defer else None
         if kind == "local" and result.ok and not result.sources and asked is None:
-            if not about_project(question) and await asks_about_me(question, self._search):
+            if not about_project(question) and await about_me_for_turn(question, self._search):
                 # 「マイコンとはどうやって通信してるの？」は、統合チャットの担当
                 if maybe_other_window(question):
                     self.last_action = "guide"

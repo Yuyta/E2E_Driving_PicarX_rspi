@@ -1,32 +1,55 @@
-"""発言の担当（種類）を、1つの判定器で決める（docs/CHAT_IMPROVEMENT_RESEARCH.md の 3.1）。
+"""発言の担当（種類）を、1つの判定器で決める（docs/CHAT_IMPROVEMENT_RESEARCH.md の 3.1、段1・段2）。
 
-今は記録だけに使う段1。返事は今までどおり規則（window_guide、self_question、body_context など）
-が決め、ここで決めた種類の名前と自信の差（1番と2番の点数の差）を応答時間の記録に残す。
+段1: 各ターンで種類の名前と自信の差（1番と2番の点数の差）を応答時間の記録に残す。
 発言の文は残さない。
+段2: 判定器が自信を持った時だけ、規則の代わりに3つの判断（統合チャットへの案内、この車の質問、
+今の状態の質問）に使う。自信は、例文の交差検証で、その種類を選んだ時の誤りが MAX_ERROR 以下に
+なる点数の差で決める。走行と停止は任せない（4章の固定する規則）。自信がない時は今までどおり規則
 
-- 文字の1〜3つ組の単純ベイズ（いつでも使える）に、例文の埋め込みの線形の判定（NeuraCPU の
-  検索サーバーが動いている時だけ）を足す
+- 文字の1〜3つ組の重なりの判定（いつでも使える）に、例文の埋め込みの線形の判定（NeuraCPU の
+  検索サーバーが動いている時だけ）を足す。自信を使うのは、埋め込みも使えた時だけ
 - 例文は intent_examples.py。外した言い方は、正しい種類の例文を足して直す。ここは変えない
 """
 
+import json
 import math
+import os
+import random
 import threading
 from collections import Counter
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 import numpy as np
 
 from src.agents.intent_examples import LABELS, labeled
 from src.agents.window_guide import _grams
-from src.agents.window_meaning import DATA_DIR, RIDGE, _load, _save, recent_vector
+from src.agents.window_meaning import (
+    DATA_DIR,
+    RIDGE,
+    _examples_id,
+    _load,
+    _save,
+    recent_vector,
+)
 
 CACHE_FILE = DATA_DIR / "intent_examples.npz"
 # 文字の判定の正則化と、埋め込みの点数に掛ける重み。例文の交差検証（5つに分ける）で選んだ
 # （src/neuracpu/eval_intent.py、2026-12-19）。文字だけ 67%、埋め込みも使うと 74%
 CHAR_RIDGE = 0.3
 MEANING_WEIGHT = 1.0
+# 段2で判定器に任せる時の、誤りの上限（交差検証で、その種類を選んだ時に外れる割合）
+MAX_ERROR = 0.05
+FOLDS = 5
+# 自信があっても任せない種類。走行の語があると、頼みでなくても走行と停止を選んだ
+# （走行の語の封をした組で 16/25。docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.3）
+NEVER = ("drive", "stop")
+# 0 にすると段2を止め、記録だけに戻す（評価で前後を比べる時と、困った時に戻すため）
+DECIDES_ENV = "PICARX_INTENT_DECIDES"
+ABOUT_ME = ("self_spec", "this_screen")
 
 NAMES = tuple(LABELS)
 
@@ -111,12 +134,104 @@ def char_intent() -> CharIntent:
     return CharIntent(labeled())
 
 
+# ------------------------------------------------------------------ 自信のしきい値
+
+
+def folds(rows: Sequence[tuple[str, str]], seed: int = 0) -> List[List[int]]:
+    """種類ごとに順に配って、どの組にも各種類が入るようにする"""
+    order = list(range(len(rows)))
+    random.Random(seed).shuffle(order)
+    groups: List[List[int]] = [[] for _ in range(FOLDS)]
+    by_label: Dict[str, List[int]] = {}
+    for index in order:
+        by_label.setdefault(rows[index][1], []).append(index)
+    turn = 0
+    for indexes in by_label.values():
+        for index in indexes:
+            groups[turn % FOLDS].append(index)
+            turn += 1
+    return groups
+
+
+def out_of_fold(rows, vectors: Optional[np.ndarray], ridge: float, weight: float):
+    """交差検証で、学習に使わなかった例文ごとの（正しい種類, 判定した種類, 点数の差）"""
+    found = []
+    for held in folds(rows):
+        held_set = set(held)
+        keep = [i for i in range(len(rows)) if i not in held_set]
+        char = CharIntent([rows[i] for i in keep], ridge)
+        meaning = None
+        if vectors is not None and weight:
+            meaning = MeaningIntent(vectors[keep], [rows[i][1] for i in keep])
+        for index in held:
+            text, label = rows[index]
+            scores = meaning.scores(vectors[index]) if meaning is not None else None
+            intent = decide(char.scores(text), scores, weight)
+            found.append((label, intent.label, intent.margin))
+    return found
+
+
+def thresholds(found, max_error: float = MAX_ERROR) -> Dict[str, Optional[float]]:
+    """種類ごとに、その種類を選んだ時の誤りが max_error 以下になる、最も小さい点数の差。
+
+    誤りの割合は (誤り + 1) / (数 + 1) で見積もる（数が少ないほど厳しくなる）。届かない種類は None
+    """
+    chosen: Dict[str, Optional[float]] = {}
+    for name in NAMES:
+        picks = sorted((margin, got == label) for label, got, margin in found if got == name)
+        chosen[name] = None
+        for start in range(len(picks)):
+            above = picks[start:]
+            wrong = sum(not right for _, right in above)
+            if (wrong + 1) / (len(above) + 1) <= max_error:
+                chosen[name] = picks[start][0]
+                break
+    return chosen
+
+
+def _limits_key(embedding_id: str, rows: Sequence[tuple[str, str]]) -> dict:
+    examples_id = _examples_id([f"{label}\t{text}" for text, label in rows])
+    return {
+        "embedding_id": embedding_id,
+        "examples_id": examples_id,
+        "char_ridge": CHAR_RIDGE,
+        "meaning_weight": MEANING_WEIGHT,
+        "max_error": MAX_ERROR,
+    }
+
+
+def _load_limits(path, key: dict) -> Optional[Dict[str, Optional[float]]]:
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(saved, dict) or saved.get("key") != key:
+        return None
+    limits = saved.get("limits")
+    return limits if isinstance(limits, dict) and set(limits) == set(NAMES) else None
+
+
+def _save_limits(path, key: dict, limits: Dict[str, Optional[float]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    working = path.with_name(f"{path.stem}.tmp.json")
+    working.write_text(json.dumps({"key": key, "limits": limits}), encoding="utf-8")
+    working.replace(path)
+
+
+# ------------------------------------------------------------------ 判定器
+
+
 class IntentJudge:
     """種類の判定。例文の埋め込みは背景で作り、発言の埋め込みは担当の判定の物を借りる"""
 
     def __init__(self, cache_file=CACHE_FILE):
         rows = labeled()
+        self._rows = rows
         self._cache_file = cache_file
+        # 自信のしきい値は、例文の埋め込みと同じ所に置く（intent_examples_limits.json）
+        cache = Path(cache_file)
+        self._limits_file = cache.with_name(f"{cache.stem}_limits.json")
+        self._limits: Dict[str, Optional[float]] = {}
         self._examples = [text for text, _ in rows]
         self._labels = [label for _, label in rows]
         self._lock = threading.Lock()
@@ -142,8 +257,33 @@ class IntentJudge:
         if vectors.ndim != 2 or len(vectors) != len(self._labels):
             return
         meaning = MeaningIntent(vectors, self._labels)
+        limits = self._find_limits(embedding_id, vectors)
         with self._lock:
             self._meaning, self._embedding_id = meaning, embedding_id
+            self._limits = limits
+
+    def _find_limits(self, embedding_id: str, vectors: np.ndarray) -> Dict[str, Optional[float]]:
+        """自信のしきい値を読むか、交差検証で求める（例文か埋め込みが変わった時だけ。数秒）"""
+        key = _limits_key(embedding_id, self._rows)
+        limits = _load_limits(self._limits_file, key)
+        if limits is None:
+            found = out_of_fold(self._rows, vectors, CHAR_RIDGE, MEANING_WEIGHT)
+            limits = thresholds(found)
+            try:
+                _save_limits(self._limits_file, key, limits)
+            except OSError:
+                pass
+        return limits
+
+    def sure(self, intent: Optional[Intent]) -> Optional[str]:
+        """判定器に任せてよい種類。自信がない時、埋め込みを使えなかった時、走行と停止は None"""
+        if os.environ.get(DECIDES_ENV, "1") == "0":
+            return None
+        if intent is None or not intent.with_meaning or intent.label in NEVER:
+            return None
+        with self._lock:
+            limit = self._limits.get(intent.label)
+        return intent.label if limit is not None and intent.margin >= limit else None
 
     def _build_quietly(self, client) -> None:
         try:
@@ -217,3 +357,67 @@ def observe_on_pc(text: str) -> Optional[Intent]:
     except Exception:
         client = None
     return observe(text, client)
+
+
+# ------------------------------------------------------------------ 段2: ターンの判断
+
+# このターンで判定器に任せる種類（自信がある時だけ）。ターンごとに decide_turn が決め直す。
+# 会話の画面はターンを並行して進めるので、Agent のインスタンスではなくターンの文脈に置く
+_turn_sure: ContextVar[Optional[str]] = ContextVar("intent_sure", default=None)
+
+
+def decide_turn(text: str, client) -> Optional[Intent]:
+    """種類を決めて、自信がある時はこのターンの判断に使えるようにする。記録用の種類を返す"""
+    intent = observe(text, client)
+    try:
+        _turn_sure.set(shared_intent.sure(intent))
+    except Exception:
+        _turn_sure.set(None)
+    return intent
+
+
+def decide_turn_on_pc(text: str) -> Optional[Intent]:
+    """NeuraCPU 以外の AI の時。PC の中の検索サーバーが動いている時だけ埋め込みを使う"""
+    from src.neuracpu.client import shared_client
+
+    try:
+        client = shared_client()
+    except Exception:
+        client = None
+    return decide_turn(text, client)
+
+
+def turn_sure() -> Optional[str]:
+    return _turn_sure.get()
+
+
+def guide_for_turn(text: str) -> Optional[str]:
+    """統合チャットへの案内。判定器が自信を持てばその種類で、なければ規則（window_guide.guide）で。
+
+    判定器が「統合チャットの担当」と決めても、走行の頼み（LLM を呼ばない即答）は案内しない
+    """
+    from src.agents.utterance_rules import asks_turn_side, fast_motion
+    from src.agents.window_guide import GUIDE, guide
+
+    sure = turn_sure()
+    if sure is None:
+        return guide(text)
+    if sure != "operator" or fast_motion(text) is not None or asks_turn_side(text):
+        return None
+    return GUIDE
+
+
+def state_allowed() -> bool:
+    """今の状態の規則（body_context.state_topics）で答えてよいか。判定器が別の種類と決めたら答えない"""
+    sure = turn_sure()
+    return sure is None or sure == "state"
+
+
+async def about_me_for_turn(text: str, client) -> bool:
+    """この車の作りや画面の質問か。判定器が自信を持てばその種類で、なければ規則で"""
+    from src.agents.self_question import asks_about_me
+
+    sure = turn_sure()
+    if sure is None:
+        return await asks_about_me(text, client)
+    return sure in ABOUT_ME

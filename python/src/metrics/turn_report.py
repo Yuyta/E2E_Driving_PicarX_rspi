@@ -6,6 +6,8 @@ uv run python -m src.metrics.turn_report --by-route --since 2026-12-13
 --by-route は Agent が通った道（走行の即答、資料の検索など）でも分ける。
 道が記録されていない古い行は「-」。
 --since はその日時（UTC、ISO 形式の先頭）以降の行だけを数える。切り替えの前後を比べる時に使う。
+--by-intent は、規則が通った道と、1つの判定器（agents/intent_judge.py）が決めた種類の組み合わせを
+数える。判定器に任せる前に、実際の会話で両者がどれだけ食い違うかを見るため。
 """
 
 import argparse
@@ -77,13 +79,48 @@ def summarize(
     return table
 
 
+def intent_table(
+    records: Iterable[dict], since: str = ""
+) -> Dict[Tuple[str, str], Tuple[int, Optional[float]]]:
+    """（規則の道, 判定器の種類）ごとの（回数, 点数の差の中央値）。判定器の記録がない行は数えない"""
+    margins: Dict[Tuple[str, str], List[float]] = defaultdict(list)
+    counts: Dict[Tuple[str, str], int] = defaultdict(int)
+    for record in records:
+        if not record.get("intent") or str(record.get("at") or "") < since:
+            continue
+        key = (record.get("route") or "-", record["intent"])
+        counts[key] += 1
+        if record.get("intent_margin") is not None:
+            margins[key].append(float(record["intent_margin"]))
+    return {
+        key: (n, statistics.median(margins[key]) if margins[key] else None)
+        for key, n in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    }
+
+
+def print_intents(records: List[dict], since: str) -> None:
+    table = intent_table(records, since)
+    if not table:
+        print("判定器の記録がありません")
+        return
+    print("規則の道 | 判定器の種類 | 回数 | 点数の差の中央値")
+    for (route, intent), (n, margin) in table.items():
+        print(f"{route} | {intent} | {n} | {'-' if margin is None else f'{margin:.2f}'}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--file", type=Path, default=None)
     parser.add_argument("--by-route", action="store_true", help="Agent が通った道でも分ける")
     parser.add_argument("--since", default="", help="この日時（UTC）以降だけ。例: 2026-12-13")
+    parser.add_argument(
+        "--by-intent", action="store_true", help="規則の道と判定器の種類の組み合わせを数える"
+    )
     args = parser.parse_args()
     path = args.file or timings_path()
+    if args.by_intent:
+        print_intents(load(path), args.since)
+        return
     table = summarize(load(path), by_route=args.by_route, since=args.since)
     if not table:
         print(f"記録がありません: {path}")
