@@ -822,6 +822,12 @@ def test_the_records_compute_what_the_query_asks():
     # 名前の前後に言葉が付いていても当たる。当たらない時は答えない
     assert "40%" in ask("ゲート試験", [("動き", "右へ避ける試験")], q.VALUE, ["合格率"]).text
     assert ask("モデル", [("版", "v009")], q.VALUE, ["学習率"]) is None
+    # 1つの行の値は、どの行かを質問が言っている時だけ。行が1つの表でも、絞らなければ答えない
+    # （「モデルを採用したかどうかはどこに書いてある」は、画面の場所を聞いている）
+    assert ask("モデル", [], q.VALUE, ["採否"]) is None
+    assert ask("モデル", [("版", "v006")], q.VALUE, ["採否"]) is not None
+    # 一番や合計を聞かれたら、行が1つでもその行の値
+    assert ask("モデル", [], q.MAX, ["学習率"]) is not None
 
 
 def test_a_query_that_does_not_fit_the_table_is_not_used():
