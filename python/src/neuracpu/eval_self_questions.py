@@ -195,13 +195,15 @@ def good(kind: str, words: tuple[str, ...], reply: str, route: str | None = None
     return not refused(reply) and route not in ("state", "look")
 
 
-async def main(part: str, agent: str, out: Path | None) -> None:
+async def main(part: str, agent: str, out: Path | None, groups: tuple[str, ...] = ()) -> None:
     from src.neuracpu.eval_agents import run_single, warm_up
 
     rows = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         await warm_up(agent, folder)
         for kind, questions in PARTS[part].items():
+            if groups and kind not in groups:
+                continue  # Gemini の無料枠を節約して、一部の組だけを聞く
             hits = 0
             for number, item in enumerate(questions):
                 question, words = item if isinstance(item, tuple) else (item, ())
@@ -224,5 +226,7 @@ if __name__ == "__main__":
     parser.add_argument("--part", choices=PARTS, default="dev")
     parser.add_argument("--agent", default="neuracpu")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--groups", default="", help="聞く組（unknown,general など。既定はすべて）")
     args = parser.parse_args()
-    asyncio.run(main(args.part, args.agent, args.out))
+    groups = tuple(g for g in args.groups.split(",") if g)
+    asyncio.run(main(args.part, args.agent, args.out, groups))

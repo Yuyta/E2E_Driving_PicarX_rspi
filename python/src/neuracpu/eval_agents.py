@@ -192,7 +192,7 @@ class GeminiEvalAgent:
         names: List[str] = []
         response = None
         for _ in range(self.MAX_ROUNDS):
-            prompt = [SystemMessage(content=router_prompt())] + with_context(convo, sections)
+            prompt = [SystemMessage(content=router_prompt(text))] + with_context(convo, sections)
             response, waited = await invoke_with_retry(self._llm, prompt)
             self.waited += waited
             convo = convo + [response]

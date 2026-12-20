@@ -6,6 +6,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
 from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
+from src.agents.chosen_examples import examples_block
 from src.agents.claims import false_claim
 from src.agents.intent_judge import decide_turn_on_pc
 from src.agents.learning_talk import LearningTalk
@@ -34,15 +35,27 @@ ROUTER_PROMPT = (
 )
 
 
-def router_prompt() -> str:
+def router_prompt(text: str = "") -> str:
     """Gemini への指示。会話・手動操作の画面の説明を付ける。
 
     説明がないと「緊急停止のボタンはどこ？」に「ボタンはありません」と答えた（2026-12-16）。
     自己紹介の資料の他の節は、NeuraCPU だけに当てはまる文（Web で調べる、など）があるので渡さない。
+    `text` は今の発言。近い例文を選べた時は、案内や一般の知識の決まりの文の代わりに、その例と
+    対応の仕方を入れる（段4、chosen_examples.py）
     """
     screen = profile_sections().get(SCREEN_SECTION)
     if not screen:
         return ROUTER_PROMPT
+    examples = examples_block(text) if text else None
+    if examples is not None:
+        return (
+            f"{ROUTER_PROMPT}\n\n"
+            "下の画面の説明は、利用者が見ている会話・手動操作の画面のものです。"
+            "この画面の使い方を聞かれた時だけ使い、短く答えてください。"
+            "開発の予定を聞かれたら、返事は「それは分かりません」だけにします。\n"
+            f"{examples}\n"
+            f"# {SCREEN_SECTION}\n{screen}"
+        )
     return (
         f"{ROUTER_PROMPT}\n\n"
         "下は、利用者が見ている会話・手動操作の画面の説明です。この画面の使い方を聞かれた時だけ使い、"
@@ -55,6 +68,11 @@ def router_prompt() -> str:
         "「AI のモデルを選ぶ欄」は会話に使う AI のもので、走行のモデルとは別です。\n"
         f"# {SCREEN_SECTION}\n{screen}"
     )
+
+
+def last_said(messages: List[BaseMessage]) -> str:
+    """利用者の最新の発言（ツールの結果を読みに戻った時も、同じ例を選ぶ）"""
+    return next((message_text(m) for m in reversed(messages) if isinstance(m, HumanMessage)), "")
 
 
 def with_context(messages: List[BaseMessage], context: str) -> List[BaseMessage]:
@@ -206,7 +224,7 @@ def create_agent_graph(
         body_context = await fetch_body_context(status_client)
         recalled = memory_context(memory or get_memory_store(), state["messages"])
         sections = "\n\n".join(section for section in (body_context, recalled) if section)
-        system_prompt = SystemMessage(content=router_prompt())
+        system_prompt = SystemMessage(content=router_prompt(last_said(state["messages"])))
         response = await llm.ainvoke([system_prompt] + with_context(compressed_msgs, sections))
         response = checked(response, state["messages"])
         response = await checked_about_me(response, state["messages"], sections)
