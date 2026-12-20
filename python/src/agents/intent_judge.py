@@ -102,6 +102,10 @@ class CharIntent:
     def scores(self, text: str) -> np.ndarray:
         return self._similarity(_grams(text)) @ self._alpha
 
+    def similarity(self, text: str) -> np.ndarray:
+        """例文ごとの近さ（0〜1）"""
+        return self._similarity(_grams(text))
+
 
 class MeaningIntent:
     """例文の埋め込みから作る、種類ごとの線形の判定"""
@@ -236,6 +240,7 @@ class IntentJudge:
         self._labels = [label for _, label in rows]
         self._lock = threading.Lock()
         self._meaning: Optional[MeaningIntent] = None
+        self._unit: Optional[np.ndarray] = None  # 例文の埋め込み（長さ1）。近い例文を選ぶ（段4）
         self._embedding_id = ""
         self._building: Optional[threading.Thread] = None
 
@@ -258,9 +263,11 @@ class IntentJudge:
             return
         meaning = MeaningIntent(vectors, self._labels)
         limits = self._find_limits(embedding_id, vectors)
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        unit = vectors / np.where(norms == 0, 1, norms)
         with self._lock:
             self._meaning, self._embedding_id = meaning, embedding_id
-            self._limits = limits
+            self._limits, self._unit = limits, unit
 
     def _find_limits(self, embedding_id: str, vectors: np.ndarray) -> Dict[str, Optional[float]]:
         """自信のしきい値を読むか、交差検証で求める（例文か埋め込みが変わった時だけ。数秒）"""
@@ -317,6 +324,26 @@ class IntentJudge:
         vector = recent_vector(text, embedding_id) if meaning is not None else None
         scores = meaning.scores(vector) if vector is not None else None
         return decide(char_intent().scores(text), scores)
+
+    def nearest(self, text: str, client=None, count: int = 5) -> List[tuple[str, str]]:
+        """意味の近い例文（文, 種類）を近い順に。段4で、指示に入れる例を選ぶ。
+
+        発言の埋め込みは、担当の判定がこのターンに求めた物を使う（呼び出しを足さない）。
+        埋め込みがない時は、文字の1〜3つ組の重なりで選ぶ
+        """
+        text = text.strip()
+        embedding_id = ""
+        if client is not None and hasattr(client, "embedding_id"):
+            embedding_id = client.embedding_id()
+        with self._lock:
+            unit = self._unit if embedding_id and self._embedding_id == embedding_id else None
+        vector = recent_vector(text, embedding_id) if unit is not None else None
+        if vector is not None:
+            near = unit @ (np.asarray(vector) / (np.linalg.norm(vector) or 1))
+        else:
+            near = char_intent().similarity(text)
+        order = np.argsort(near)[::-1][:count]
+        return [self._rows[int(row)] for row in order if near[int(row)] > 0]
 
 
 shared_intent = IntentJudge()

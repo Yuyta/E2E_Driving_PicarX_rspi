@@ -156,9 +156,10 @@ Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-r
 この窓口の担当外の質問（ほかの画面の使い方、モデルとデータの管理、走行の記録、今の仕様）には、「それは、Control Center のチャットで聞いてください。」と案内する（`agents/window_guide.py`。分担は [CHAT_RESPONSIBILITY_PLAN.md](CHAT_RESPONSIBILITY_PLAN.md)）。
 
 - 担当は、両方の窓口の例文（約640文、`agents/window_examples.py`）と発言の文字の並びを比べて決める。検索サーバーが `POST /embed` に対応していて準備ができている時は、どの AI でも意味の近さも足す（`agents/window_meaning.py`。発言は PC の外へ送らず、ファイルにも残さない。例文の埋め込みは `data/neuracpu/window_examples.npz`）。GUI は NeuraCPU 以外の AI を選んだ時も検索サーバーだけを背景で起こす（ローカル LLM は読み込まない。メモリを約0.9GB 使う）。準備中は待たずに文字の並びだけで決める。はっきり担当外なら、どのモデルでも LLM を呼ばずに案内する。場所の話と学習状況の話の後に見る。緊急停止、この画面、過去の会話の質問は案内しない
-- はっきりしない質問は、Gemini には指示の文で案内させる。ローカル LLM と NeuraCPU は、LLM が資料を使わずにこの車や開発の話を答えた時に、その答えを捨てて案内に替える。NeuraCPU は、検索で見つかった節がほかの画面の説明の時と、資料に見つからない時にも案内する
+- はっきりしない質問は、Gemini には指示に入れた近い例文（下の段4）で案内させる。ローカル LLM と NeuraCPU は、LLM が資料を使わずにこの車や開発の話を答えた時に、その答えを捨てて案内に替える。NeuraCPU は、検索で見つかった節がほかの画面の説明の時と、資料に見つからない時にも案内する
 - 言い方によっては案内できず、作り話で答えることがある（測った値は CHAT_RESPONSIBILITY_PLAN の「AI によらない検査の結果」）
 - 1つの判定器（`agents/intent_judge.py`。13の種類の例文 999文、`agents/intent_examples.py`）が自信を持った時は、規則の代わりにその種類で3つの判断をする: 統合チャットへの案内、この車の質問か、今の状態の値で答えるか。自信は、例文の交差検証で、その種類を選んだ時の誤りが5%以下になる点数の差（1番と2番の差）で決め、例文か埋め込みのモデルが変わった時に背景で求め直す（`data/neuracpu/intent_examples_limits.json`）。埋め込みを使えない時（検索サーバーが準備中など）は自信を持たない。自信があっても、走行と停止は判定器で決めず、判定器が案内と決めても走行の指示は案内しない。自信がない時は、これまでどおり規則で決める。環境変数 `PICARX_INTENT_DECIDES=0` で、判定器を記録だけに戻せる（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段2）
+- Gemini の指示には、案内する話題や一般の知識の決まりの文の代わりに、同じ判定器の例文から今の発言に意味の近い5つを選び、その種類の対応の仕方（統合チャットへ案内、自分の知識で答える、など）を添えて入れる（`agents/chosen_examples.py`）。外した言い方は、指示の文ではなく例文集に足して直す。例文を選べない時（判定の準備中）と、環境変数 `PICARX_CHOSEN_EXAMPLES=0` の時は、今までの決まりの文を使う（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段4）
 
 どのモデルの返事でも、次の誤りは AI に任せずに止める。
 
