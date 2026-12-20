@@ -833,8 +833,11 @@ def test_the_records_compute_what_the_query_asks():
     assert "合計 5 回" in ask("走行記録", [], q.ROWS, ["人の介入の回数"]).text
     # 文字の欄なら、行の数のまま
     assert "1 件" in ask("走行記録", [("日時", "11月16日")], q.ROWS, ["場所"]).text
-    # 「何回」の欄を、2つ以上の行で聞かれたら合計
-    assert "合計 5 回" in ask("走行記録", [], q.VALUE, ["人の介入の回数"]).text
+    # 「何回」の欄を、絞った2つ以上の行で聞かれたら合計
+    assert "合計 5 回" in ask("走行記録", [("場所", "Pi")], q.VALUE, ["人の介入の回数"]).text
+    # 絞らずに全部の行の値を聞かれたら、どの行かが抜けているかもしれないので答えない
+    # （「安全停止が一番多かった走行は何回止まった？」に、全部の走行の合計を答えた）
+    assert ask("走行記録", [], q.VALUE, ["人の介入の回数"]) is None
     # 回数でない欄を2つ以上の行で聞かれたら、どれか分からないので答えない
     assert ask("走行記録", [], q.VALUE, ["自律で走った秒"]) is None
     # 値を別の欄に入れた絞り込みは、その値がそのまま入った欄で絞る
@@ -854,9 +857,43 @@ def test_a_query_that_does_not_fit_the_table_is_not_used():
     parse = query_module.parse_query
     assert parse("{}") is None and parse("not json") is None
     assert parse(query_json("走行記録", [], query_module.VALUE, [])) is None  # 欄がない
-    assert parse(query_json("走行記録", [], query_module.VALUE, ["学習率"])) is None  # 別の表の欄
-    assert parse(query_json("走行記録", [("学習率", "1")], query_module.ROWS, [])) is None
+    assert parse(query_json("走行記録", [], query_module.VALUE, ["どこにもない欄"])) is None
+    assert parse(query_json("走行記録", [("どこにもない欄", "1")], query_module.ROWS, [])) is None
     assert parse(query_json("走行記録", [], query_module.SUM, [])) is None
+    # 答える欄をみな持つ表が2つ（モデルと走行記録）で、選んだ表（セッション）にない時は迷う
+    assert parse(query_json("セッション", [], query_module.SUM, ["人の介入の回数"])) is None
+
+
+def test_a_query_on_the_wrong_table_is_moved_to_the_table_with_its_columns():
+    """欄は合っていて表を取り違えた問い合わせは、その欄を持つ表で引く（NeuraCPU は
+    「auto_8sessions の舵角の誤差」をセッションの表で、「b2 のセッション数」を
+    セッションの表で引いた）。行の数は、選んだ表の行を数える"""
+    q = query_module
+    view = shared_view(catalog())
+    ask = lambda *query: q.run_query(q.parse_query(query_json(*query)), view)  # noqa: E731
+    moved = q.parse_query(query_json("走行記録", [("版", "v006")], q.VALUE, ["学習率"]))
+    assert moved.table == "モデル"
+    assert "学習率は 0.001" in ask("走行記録", [("版", "v006")], q.VALUE, ["学習率"]).text
+    # 行の数は、表にない欄（車体の版の「走行の回数」）を外して、選んだ表の行を数える
+    rows = q.parse_query(query_json("走行記録", [], q.ROWS, ["走行の回数"]))
+    assert rows.table == "走行記録" and rows.columns == []
+
+
+def test_a_filter_on_a_column_the_table_lacks_finds_the_column_with_the_value():
+    """表にない欄の絞り込み（セッションの表を「日時 = 20261113_001948」で）は、その値が
+    入った欄が1つだけなら、その欄で絞る。迷う時、当たらない時は答えない"""
+    q = query_module
+    view = shared_view(catalog())
+    ask = lambda *query: q.run_query(q.parse_query(query_json(*query)), view)  # noqa: E731
+    session = view["sessions"][0]["session_id"]
+    found = ask("セッション", [("日時", session)], q.VALUE, ["フレーム数"])
+    assert found is not None and f"名前 {session}" in found.text
+    # 走行記録にない「動き」で絞って当たる欄がない時は、絞り込みを落とさずに答えない
+    assert ask("走行記録", [("動き", "右へ避ける")], q.VALUE, ["人の介入の回数"]) is None
+    # 値がそのまま入った欄（版）があれば、その欄で絞る
+    assert "1 件" in ask("走行記録", [("名前", "v006")], q.ROWS, []).text
+    # 数の欄には当てない（v006 の 6 を、分割数などの数と取らない）
+    assert ask("交差検証", [("版", "v006")], q.VALUE, ["舵角の誤差"]) is None
 
 
 def test_a_query_must_come_from_the_question():

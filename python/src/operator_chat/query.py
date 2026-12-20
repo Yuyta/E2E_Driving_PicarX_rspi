@@ -167,6 +167,7 @@ def _bodies(view: View) -> List[Dict[str, Any]]:
             "title": b["title"],
             "since": b["since"],
             "sessions": b["sessions"],
+            "frames": b["frames"],
             "runs": b["runs"],
             "current": "はい" if b["current"] else "いいえ",
         }
@@ -282,6 +283,7 @@ TABLES: Dict[str, Table] = {
             Column("title", "説明", kind="text"),
             Column("since", "使い始めた日", kind="when"),
             Column("sessions", "セッション数", "セッション"),
+            Column("frames", "フレーム数", "フレーム"),
             Column("runs", "走行の回数", TIMES),
             Column("current", "今の車体", kind="text"),
         ),
@@ -409,29 +411,37 @@ def parse_query(text: str) -> Optional[Query]:
         return None
     if not isinstance(data, dict) or data.get(RECORD) is not True:
         return None
-    table = TABLES.get(data.get(TABLE))
+    name = data.get(TABLE)
     aggregate = data.get(AGGREGATE)
-    if table is None or aggregate not in AGGREGATES:
+    if name not in TABLES or aggregate not in AGGREGATES:
         return None
-    labels = {c.label for c in table.columns}
+    known = set(COLUMN_LABELS)
     filters = []
     for item in data.get(FILTERS) or []:
-        if not isinstance(item, dict) or item.get("column") not in labels:
+        # 表にない欄の絞り込みは、値の入った欄を run_query が探す
+        if not isinstance(item, dict) or item.get("column") not in known:
             return None
         value = str(item.get("value") or "").strip()
         if value:
             filters.append((item["column"], value))
     columns = [c for c in data.get(COLUMNS) or [] if isinstance(c, str)]
-    if any(c not in labels for c in columns):
+    if any(c not in known for c in columns):
         return None
     columns = list(dict.fromkeys(columns))
     if len(columns) > MAX_VALUE_COLUMNS:
         return None
-    # 数の欄を選んだのに「行の数」なのは、欄の値を聞かれている（「安全停止は何回？」）。
+    name, columns = _table_for(name, columns, aggregate)
+    if name is None:
+        return None
+    table = TABLES[name]
+    # 数の欄を選んだのに「行の数」なのは、欄の数を聞かれている（「安全停止は何回？」）。
+    # 数の欄1つなら、当てはまる行の合計（1つの行なら、その行の値）。
     # 文字の欄（結果、動き）を選んだ時は、行の数のまま（「失敗したデプロイは何回？」）
     if aggregate == ROWS and columns:
         kinds = {c.label: c.kind for c in table.columns}
-        if all(kinds[c] in ("number", "rate") for c in columns):
+        if len(columns) == 1 and kinds[columns[0]] == "number":
+            aggregate = SUM
+        elif all(kinds[c] in ("number", "rate") for c in columns):
             aggregate = VALUE
         else:
             columns = []
@@ -439,7 +449,24 @@ def parse_query(text: str) -> Optional[Query]:
         return None
     if aggregate not in (VALUE, ROWS) and len(columns) != 1:
         return None
-    return Query(data[TABLE], filters, aggregate, columns)
+    return Query(name, filters, aggregate, columns)
+
+
+def _table_for(name: str, columns: List[str], aggregate: str):
+    """答える欄がない表を選んだ時の表。NeuraCPU は欄が合っていても、表を取り違えた
+    （「auto_8sessions の舵角の誤差」をセッションの表で引いた。2026-12-20）。
+    - 行の数は、選んだ表の行を数える。表にない欄は使わないので外す
+    - それ以外は、答える欄をみな持つ表が1つだけなら、その表。ないか2つ以上なら迷うので None
+    """
+    labels = {c.label for c in TABLES[name].columns}
+    if all(c in labels for c in columns):
+        return name, columns
+    if aggregate == ROWS:
+        return name, [c for c in columns if c in labels]
+    holders = [
+        other for other, table in TABLES.items() if set(columns) <= {c.label for c in table.columns}
+    ]
+    return (holders[0], columns) if len(holders) == 1 else (None, columns)
 
 
 # ------------------------------------------------------------------ 計算
@@ -520,17 +547,28 @@ def _rows_where(table: Table, column: Column, value: str, rows):
     return same or [r for r in rows if _matches(column, value, r.get(column.key))]
 
 
-def _filter_column(table: Table, column: Column, value: str, rows) -> Column:
+def _filter_column(table: Table, column: Optional[Column], value: str, rows) -> Optional[Column]:
     """値を別の欄に入れた絞り込み（「学習のサンプル数 = v006」）は、その値がそのまま入った欄が
-    1つだけなら、その欄で絞る。迷う時は、選んだ欄のまま"""
-    if _rows_where(table, column, value, rows):
+    1つだけなら、その欄で絞る。迷う時は、選んだ欄のまま。
+
+    表にない欄の絞り込み（セッションの表を「日時 = 20261113_001948」で）は、値がそのまま入った
+    欄、なければ値が当たる文字か日時の欄が1つだけの時に、その欄。迷う時は None"""
+    if column is not None and _rows_where(table, column, value, rows):
         return column
     exact = [
         c
         for c in table.columns
         if c.kind == "text" and any(_plain(value) == _plain(r.get(c.key)) for r in rows)
     ]
-    return exact[0] if len(exact) == 1 else column
+    if len(exact) == 1 or column is not None:
+        return exact[0] if len(exact) == 1 else column
+    # 数の欄は見ない（「v006」の 6 がエポックに当たる）
+    near = [
+        c
+        for c in table.columns
+        if c.kind in ("text", "when") and any(_matches(c, value, r.get(c.key)) for r in rows)
+    ]
+    return near[0] if len(near) == 1 else None
 
 
 def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
@@ -540,7 +578,9 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
     rows = table.rows(view)
     where = []
     for label, value in query.filters:
-        column = _filter_column(table, by_label[label], value, rows)
+        column = _filter_column(table, by_label.get(label), value, rows)
+        if column is None:
+            return None
         rows = _rows_where(table, column, value, rows)
         where.append(f"{column.label} {value}")
     if not rows:
@@ -560,8 +600,12 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
         aggregate = VALUE  # 1つの行の合計や一番は、その行の値
     if aggregate == VALUE:
         if len(rows) != 1:
-            if len(columns) == 1 and columns[0].kind == "number" and columns[0].unit == TIMES:
-                aggregate = SUM  # 「11月16日の走行で安全停止は何回？」は、その日の走行の合計
+            # 「11月16日の走行で安全停止は何回？」は、その日の走行の合計。絞らずに全部の行の
+            # 値を聞いた時は、どの行かが抜けているかもしれないので答えない（「安全停止が一番
+            # 多かった走行は何回止まった？」に、全部の走行の合計を答えた。2026-12-20）
+            one = len(columns) == 1 and columns[0].kind == "number"
+            if one and columns[0].unit == TIMES and query.filters:
+                aggregate = SUM
             else:
                 return None
         else:
