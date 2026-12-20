@@ -10,6 +10,7 @@ from src.facts.overview import Overview
 from src.facts.shared_view import shared_view
 from src.neuracpu.eval_records import ANSWER, NOT_EXACT
 from src.operator_chat import chat as chat_module
+from src.operator_chat import query as query_module
 from src.operator_chat.chat import (
     CLOUD,
     GUIDE,
@@ -195,7 +196,10 @@ class FakeLLM:
         return "\n".join(str(m.content) for m in self.calls[-1])
 
 
-def make(reply="v006 です [1]。", error=None, status=None, local=None):
+NOT_RECORD = json.dumps({query_module.RECORD: False})
+
+
+def make(reply="v006 です [1]。", error=None, status=None, local=None, query=NOT_RECORD):
     stops = []
 
     def stop():
@@ -203,7 +207,16 @@ def make(reply="v006 です [1]。", error=None, status=None, local=None):
         return {"ok": True, "robot": "", "stopped_jobs": []}
 
     models = {CLOUD: FakeLLM(reply, error), LOCAL: local or FakeLLM("PC の答え [1]")}
-    operator = OperatorChat(catalog, lambda: JOBS, lambda: status, stop, make_llm=models.get)
+    # 記録の表への問い合わせ（段3）。既定は「記録の質問ではない」で、これまでの答え方になる
+    models["query"] = FakeLLM(query)
+    operator = OperatorChat(
+        catalog,
+        lambda: JOBS,
+        lambda: status,
+        stop,
+        make_llm=models.get,
+        make_query_llm=lambda choice: models["query"],
+    )
     return operator, models, stops
 
 
@@ -702,7 +715,12 @@ def test_the_stages_of_an_answer_are_reported_in_order():
         chat_module.STAGE_CHECK,
     ]
     _, seen = stages_of(operator, "モデルの選び方は？", model=LOCAL)
-    assert seen[1] == f"NeuraCPU で答えを作っています。{chat_module.LOCAL_WAIT}"
+    # NeuraCPU では、先に記録の表で答えられるかを調べる（段3）
+    assert seen[:3] == [
+        chat_module.STAGE_QUERY,
+        chat_module.STAGE_SEARCH,
+        f"NeuraCPU で答えを作っています。{chat_module.LOCAL_WAIT}",
+    ]
 
 
 def test_the_stages_say_why_the_computer_answers_instead():
@@ -725,3 +743,106 @@ def test_answers_without_the_model_report_no_writing_stage():
     assert seen == []
     _, seen = stages_of(operator, "Pi で使っているモデルはどれ？")
     assert not any("答えを作って" in s for s in seen)
+
+
+# -------------------------------------------------------------- 記録の表への問い合わせ（段3）
+
+
+def query_json(table, filters, aggregate, columns):
+    return json.dumps(
+        {
+            query_module.RECORD: True,
+            query_module.TABLE: table,
+            query_module.COLUMNS: columns,
+            query_module.FILTERS: [{"column": c, "value": v} for c, v in filters],
+            query_module.AGGREGATE: aggregate,
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_numbers_from_the_computer_come_from_the_records_not_the_model():
+    """NeuraCPU には問い合わせだけを選ばせ、値はコードが記録から出す"""
+    query = query_json(
+        "ゲート試験", [("動き", "右")], query_module.VALUE, ["試した数", "合格した数"]
+    )
+    operator, models, _ = make(query=query)
+    reply = operator.ask("右へ避ける試験は何回中何回合格した？", model=LOCAL)
+    assert reply["kind"] == "record"
+    assert "試した数は 10 回、合格した数は 4 回" in reply["answer"]
+    assert reply["sources"] == [{"title": "記録: ゲート試験", "href": "#/models"}]
+    assert not models[LOCAL].calls  # 根拠を読ませて答えを書かせる LLM は呼ばない
+    assert reply["local_only"]
+
+
+def test_questions_the_records_cannot_answer_are_written_as_before():
+    # 当てはまる行がない（v009 はない）時は、これまでどおり根拠を読ませて答える
+    query = query_json("モデル", [("版", "v009")], query_module.VALUE, ["学習率"])
+    operator, models, _ = make(query=query)
+    reply = operator.ask("v009 の学習率は？", model=LOCAL)
+    assert reply["kind"] == "answer" and models[LOCAL].calls
+    operator, models, _ = make(query="これは JSON ではない")
+    assert operator.ask("v006 の学習率は？", model=LOCAL)["kind"] == "answer"
+
+
+def test_the_query_is_not_used_for_gemini_or_follow_ups():
+    query = query_json("モデル", [("版", "v006")], query_module.VALUE, ["学習率"])
+    operator, models, _ = make(query=query)
+    operator.ask("v006 の学習率を教えて", model=CLOUD)
+    assert not models["query"].calls  # Gemini の無料枠を問い合わせに使わない
+    history = [{"role": "user", "text": "v006 は？"}, {"role": "assistant", "text": "候補です"}]
+    operator.ask("じゃあ学習率は？", history, model=LOCAL)
+    assert not models["query"].calls  # 前のやり取りの続きは、何を指すかを落とすので使わない
+
+
+def test_the_records_compute_what_the_query_asks():
+    """値と計算はコードが出す。LLM は呼ばない"""
+    whole = catalog()
+    second = {**whole["runs"][0], "run_id": "r2", "started_at": "2026-11-17T10:00:00+0900"}
+    whole["runs"].append({**second, "autonomous_s": 40.0, "human": 2, "safety": 0})
+    view = shared_view(whole)
+    ask = lambda *q: query_module.run_query(  # noqa: E731
+        query_module.parse_query(query_json(*q)), view
+    )
+    q = query_module
+    assert "2 件" in ask("走行記録", [], q.ROWS, []).text
+    assert "合計 5 回" in ask("走行記録", [], q.SUM, ["人の介入の回数"]).text
+    assert "40 秒" in ask("走行記録", [], q.MAX, ["自律で走った秒"]).text
+    assert "3 回" in ask("走行記録", [("日時", "11月16日")], q.VALUE, ["人の介入の回数"]).text
+    # 答える欄を選んだのに「行の数」は、欄の値を聞いている
+    assert "合計 5 回" in ask("走行記録", [], q.ROWS, ["人の介入の回数"]).text
+    # 文字の欄なら、行の数のまま
+    assert "1 件" in ask("走行記録", [("日時", "11月16日")], q.ROWS, ["場所"]).text
+    # 「何回」の欄を、2つ以上の行で聞かれたら合計
+    assert "合計 5 回" in ask("走行記録", [], q.VALUE, ["人の介入の回数"]).text
+    # 回数でない欄を2つ以上の行で聞かれたら、どれか分からないので答えない
+    assert ask("走行記録", [], q.VALUE, ["自律で走った秒"]) is None
+    # 値を別の欄に入れた絞り込みは、その値がそのまま入った欄で絞る
+    assert "4 回" in ask("ゲート試験", [("試した数", "右へ避ける")], q.VALUE, ["合格した数"]).text
+    # 名前の前後に言葉が付いていても当たる。当たらない時は答えない
+    assert "40%" in ask("ゲート試験", [("動き", "右へ避ける試験")], q.VALUE, ["合格率"]).text
+    assert ask("モデル", [("版", "v009")], q.VALUE, ["学習率"]) is None
+
+
+def test_a_query_that_does_not_fit_the_table_is_not_used():
+    parse = query_module.parse_query
+    assert parse("{}") is None and parse("not json") is None
+    assert parse(query_json("走行記録", [], query_module.VALUE, [])) is None  # 欄がない
+    assert parse(query_json("走行記録", [], query_module.VALUE, ["学習率"])) is None  # 別の表の欄
+    assert parse(query_json("走行記録", [("学習率", "1")], query_module.ROWS, [])) is None
+    assert parse(query_json("走行記録", [], query_module.SUM, [])) is None
+
+
+def test_a_query_must_come_from_the_question():
+    """答える欄は質問と語を分け合い、絞り込みの値は質問に書いてある"""
+
+    def fits(question, filters, columns):
+        query = query_module.parse_query(query_json("モデル", filters, query_module.VALUE, columns))
+        return query_module.fits_question(query, question)
+
+    assert fits("v006 は何エポック学習した？", [("版", "v006")], ["エポック"])
+    assert fits("v006 の検証データは何サンプル？", [("版", "v006")], ["検証のサンプル数"])
+    assert not fits("確認した方がいいことはある？", [], ["エポック", "バッチの大きさ"])
+    assert not fits("v006 の調子はどう？", [("版", "v006")], ["学習のサンプル数"])
+    assert not fits("学習率はいくつ？", [("版", "v009")], ["学習率"])  # 質問にない版
+    assert fits("学習率はいくつ？", [], ["学習率"])

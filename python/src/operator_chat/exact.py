@@ -284,6 +284,9 @@ def versions(text: str) -> List[str]:
     return list(dict.fromkeys(re.findall(r"(?<![A-Za-z0-9])v\d{3}(?!\d)", text)))
 
 
+_NAMED_ROW = re.compile(r"[A-Za-z0-9]+_[A-Za-z0-9_]+")
+
+
 def exact_answer(
     text: str, view: Dict[str, Any], talking_about: Collection[str] = ()
 ) -> Optional[ExactAnswer]:
@@ -298,6 +301,10 @@ def exact_answer(
     summary = view["summary"]
     named = re.findall(r"v\d{3}", text)
     if re.search(r"(?<![a-z])b\d", text) or len(named) > 1:
+        return None
+    # セッションや交差検証の名前（20261113_001948、auto_8sessions）を名指しした質問は、
+    # ここの値では答えられない。全体のフレーム数や v006 の誤差を答えていた（2026-12-20）
+    if _NAMED_ROW.search(text):
         return None
     found = [(t, make) for t, pattern, make in _OVERVIEW if re.search(pattern, text)]
     model_topics = [(t, make) for t, pattern, make in _MODEL if re.search(pattern, text)]

@@ -14,6 +14,7 @@
 - 記憶 DB（会話と人物の事実）は読まず、書かない。Web も調べない
 """
 
+import os
 import re
 from datetime import date
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
@@ -34,6 +35,13 @@ from src.operator_chat.proposals import (
     note_for_llm,
     proposal_answer,
     propose,
+)
+from src.operator_chat.query import (
+    fits_question,
+    parse_query,
+    query_prompt,
+    query_schema,
+    run_query,
 )
 from src.operator_chat.records import record_passages
 from src.operator_chat.stop import stopped_reply, wants_stop
@@ -61,6 +69,11 @@ STAGE_SEARCH = "記録と資料から根拠を探しています"
 STAGE_WRITE = "{name} で答えを作っています"
 STAGE_RETRY = "{name} に聞き直しています"
 STAGE_CHECK = "答えが根拠に合っているか確かめています"
+STAGE_QUERY = "記録の表を調べています"
+# 問い合わせの JSON の長さ。欄を3つ選んでも足りる
+QUERY_TOKENS = 200
+# 0 にすると、記録の表への問い合わせ（段3）を使わず、根拠を読ませて答える
+QUERY_ENV = "PICARX_RECORD_QUERY"
 # PC の中の AI は CPU で動くので待ち時間が長い（2026-12-18 の記録で中央値 40 秒、最長 67 秒）
 LOCAL_WAIT = "PC の中で動かすので、1分ほどかかることがあります"
 PROMPT = (
@@ -261,6 +274,7 @@ class OperatorChat:
         stop: Callable[[], Dict[str, Any]],
         docs: Optional[ProjectDocs] = None,
         make_llm: Optional[Callable[[str], Any]] = None,
+        make_query_llm: Optional[Callable[[str], Any]] = None,
     ):
         self._catalog = catalog
         self._jobs = jobs
@@ -268,6 +282,7 @@ class OperatorChat:
         self._stop = stop
         self._docs = docs or ProjectDocs()
         self._make_llm = make_llm or self._create_llm
+        self._make_query_llm = make_query_llm or self._create_query_llm
 
     @staticmethod
     def _create_llm(choice: str):
@@ -276,6 +291,41 @@ class OperatorChat:
                 model=settings.neuracpu_model, temperature=0.0, num_predict=LOCAL_TOKENS
             )
         return LLMFactory.create(preset=ModelPreset.GEMINI_FLASH_LITE)
+
+    @staticmethod
+    def _create_query_llm(choice: str):
+        """記録の表への問い合わせを、決めた形（JSON）で選ぶ LLM。今は NeuraCPU だけ"""
+        return LLMFactory.create_local(
+            model=settings.neuracpu_model,
+            temperature=0.0,
+            format=query_schema(),
+            num_predict=QUERY_TOKENS,
+        )
+
+    def _query(self, text: str, view: Dict[str, Any], progress) -> Optional[Dict[str, Any]]:
+        """記録の数字の質問なら、LLM が選んだ問い合わせでコードが答える（段3）。迷う時は None
+
+        LLM に記録の行を読ませて数を書かせると、別の行や欄の値を書き、数え間違えた
+        （docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.5）。値と計算は記録から出す
+        """
+        progress(STAGE_QUERY)
+        try:
+            llm = self._make_query_llm(LOCAL)
+            reply = llm.invoke([SystemMessage(content=query_prompt()), HumanMessage(content=text)])
+            query = parse_query(message_text(reply))
+        except Exception:
+            return None  # 問い合わせを作れない時は、これまでどおり根拠を読ませて答える
+        if query is None or not fits_question(query, text):
+            return None
+        found = run_query(query, view)
+        if found is None:
+            return None
+        return {
+            "kind": "record",
+            "answer": found.text,
+            "sources": [{"title": found.title, "href": found.href}],
+            "local_only": True,
+        }
 
     def ask(
         self,
@@ -330,6 +380,11 @@ class OperatorChat:
                 "local_only": model == LOCAL,
             }
             return _with_proposals(reply, proposals)
+        # 前のやり取りに続く質問（「じゃあ v005 は？」）は、問い合わせにすると何を指すかを落とす
+        if model == LOCAL and not history and os.environ.get(QUERY_ENV) != "0":
+            found = self._query(text, view, progress)
+            if found is not None:
+                return _with_proposals(found, proposals)
         reply = self._answer(text, history, model, proposals, progress)
         return _with_proposals(reply, proposals)
 
