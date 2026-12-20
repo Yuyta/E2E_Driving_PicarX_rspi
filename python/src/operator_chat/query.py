@@ -551,6 +551,11 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
         return source._replace(text=f"{subject}は {len(rows)} 件です。")
     columns = [by_label[label] for label in query.columns]
     aggregate = query.aggregate
+    if aggregate == VALUE and not query.filters and len(rows) == 1:
+        # 1つの行の値なのに、質問はどの行かを言っていない。表に行が1つしかないから答えが
+        # 出るだけで、記録を聞いた質問とは限らない（「モデルを採用したかどうかはどこに
+        # 書いてある」に採否を、「「データを検証」は何を確かめ直す？」にサンプル数を答えた）
+        return None
     if len(rows) == 1 and aggregate != VALUE:
         aggregate = VALUE  # 1つの行の合計や一番は、その行の値
     if aggregate == VALUE:
