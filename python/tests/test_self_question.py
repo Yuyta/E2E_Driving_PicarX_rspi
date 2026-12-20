@@ -51,17 +51,21 @@ async def test_meaning_decides_when_the_search_server_is_ready(meaning):
         "新幹線の最高速度は？",
         "ロボットという言葉の由来は？",
         "わたしの車のタイヤを替えたい",
-        "走るのは好き？",
-        "きみの夢は何？",
     ],
 )
-async def test_other_things_and_feelings_are_never_about_the_car(meaning, text):
+async def test_other_things_are_never_about_the_car(meaning, text):
     client = FakeClient(1.0)
     meaning.build(client)
     client.calls.clear()
     assert not may_be_about_me(text)
     assert not await asks_about_me(text, client)
     assert client.calls == []
+
+
+@pytest.mark.parametrize("text", ["走るのは好き？", "きみの夢は何？"])
+def test_feelings_are_left_to_the_examples(text):
+    """気持ちや好みの話は語の一覧で外さず、例文（NOT_ABOUT_CAR）との意味の近さで決める"""
+    assert may_be_about_me(text)
 
 
 async def test_without_the_server_only_clear_questions_are_caught(meaning):

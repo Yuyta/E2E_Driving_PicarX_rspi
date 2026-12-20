@@ -36,10 +36,6 @@ _OTHER = re.compile(
     r"って(?:何|なに)[?？]?$|の違い|昔|"
     r"(?:私|わたし|僕|ぼく|俺|おれ|うち|父|母|兄|姉|弟|妹|友だち|友達)の"
 )
-# 気持ちや好みの話は、資料になくても会話として答えてよい
-_FEELING = re.compile(
-    r"好き|嫌い|思う|気持ち|幸せ|楽し|寂し|悲し|怖|うれし|嬉し|疲れ|眠|夢|友だち|友達"
-)
 # 例文の交差検証で、作りや能力の質問の87%を見分け、ほかの発言の7%を取り違えた値
 LEVEL = 0.0
 
@@ -47,9 +43,11 @@ self_meaning = WindowMeaning(DATA_DIR / "self_examples.npz", ABOUT_CAR, NOT_ABOU
 
 
 def may_be_about_me(text: str) -> bool:
-    """意味の近さを調べる前の、明らかに違うものを外す確かめ"""
-    if _FEELING.search(text):
-        return False
+    """意味の近さを調べる前の、明らかに違うものを外す確かめ。
+
+    気持ちや好みの話（「走るのは好き？」）は、例文（NOT_ABOUT_CAR）との意味の近さで外れる。
+    語の一覧で外していたが、外さなくても評価の答えは変わらなかった（調査の報告書 5.8）
+    """
     return bool(_ME.search(text)) or not _OTHER.search(text)
 
 
