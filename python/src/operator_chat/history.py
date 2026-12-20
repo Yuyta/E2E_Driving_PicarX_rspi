@@ -8,7 +8,7 @@ import json
 import os
 import re
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -16,8 +16,21 @@ CHAT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 TITLE_CHARS = 40
 
 
+_last: Optional[datetime] = None
+_clock = threading.Lock()
+
+
 def now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+    """聞いた時刻。同じミリ秒に2つ聞いても、後の方を必ず後にする（並べ替えで前後しない。
+    CI で一覧の順が入れ替わった）"""
+    global _last
+    with _clock:
+        at = datetime.now().astimezone()
+        at = at.replace(microsecond=at.microsecond // 1000 * 1000)
+        if _last is not None and at <= _last:
+            at = _last + timedelta(milliseconds=1)
+        _last = at
+    return at.isoformat(timespec="milliseconds")
 
 
 def messages(chat: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
