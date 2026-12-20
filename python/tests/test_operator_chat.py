@@ -563,6 +563,26 @@ def test_chats_are_kept_apart_and_listed_by_the_latest_question(tmp_path):
     assert all(m["local_only"] for m in messages(chats.get("chat-bbbb")))
 
 
+def test_questions_asked_in_the_same_millisecond_keep_their_order(monkeypatch):
+    """同じミリ秒の2つの質問で、一覧の順が入れ替わった（CI の test_gui_web）"""
+    from datetime import datetime as real
+
+    from src.operator_chat import history
+
+    fixed = real(2026, 12, 20, 10, 0, 0, 123456).astimezone()
+
+    class Frozen(real):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed
+
+    monkeypatch.setattr(history, "datetime", Frozen)
+    monkeypatch.setattr(history, "_last", None)
+    times = [history.now() for _ in range(3)]
+    assert times == sorted(set(times))
+    assert times[0].endswith(".123" + times[0][-6:])
+
+
 def test_a_reply_that_arrives_late_stays_in_the_order_asked(tmp_path):
     chats = ChatHistory(tmp_path)
     chats.add("chat-aaaa", "2026-12-16T10:05", "止めて", turn())
