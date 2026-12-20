@@ -9,12 +9,17 @@
   「きみ」「このロボット」のような呼び方と、作りや能力の言葉の両方がある時だけ当てはまる
 
 Gemini は資料を検索しないので、ツールを使わずに答えた返事が、渡した画面の説明と参考情報に
-基づくかを文字の重なりで確かめる（unfounded_about_me）。
+基づくかを、PC の中の AI に「はい・いいえ」で確かめる（unfounded_about_me、段5）。PC の中の AI が
+答えられない時は、文字の重なりで確かめる。
 """
 
+import asyncio
+import json
+import os
 import re
 import unicodedata
-from typing import Iterable
+from functools import lru_cache
+from typing import Iterable, Optional
 
 from src.agents.other_things import OTHER_THINGS
 from src.agents.self_examples import ABOUT_CAR, NOT_ABOUT_CAR
@@ -89,6 +94,55 @@ def grounded_share(answer: str, sources: Iterable[str]) -> float:
     return sum(gram in source for gram in grams) / len(grams)
 
 
+# PC の中の AI に、返事が根拠から言えるかを聞く（docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.10）。
+# 文字の重なりより、根拠から言える返事を多く通し、言えない返事を多く止めた
+CHECK_ENV = "PICARX_MODEL_CHECK"  # "0" で止めて、文字の重なりだけで確かめる
+CHECK_SECONDS = 8.0  # これより遅い時（モデルの読み込み中など）は、文字の重なりで確かめる
+CHECK_TOKENS = 20
+CHECK_PROMPT = (
+    "根拠の文と、質問への返事がある。返事に書いてある事実（場所、数、できること、状態）が、"
+    "すべて根拠の文から言えるなら supported を true にする。根拠にない事実や、根拠と違う事実が"
+    "1つでもあれば false。返事が正しそうでも、根拠に書いていなければ false。JSON だけを書く。"
+)
+CHECK_SCHEMA = {
+    "type": "object",
+    "properties": {"supported": {"type": "boolean"}},
+    "required": ["supported"],
+}
+
+
+@lru_cache(maxsize=1)
+def _checker():
+    from src.config import settings
+    from src.llm_factory import LLMFactory
+
+    return LLMFactory.create_local(
+        model=settings.neuracpu_model,
+        temperature=0.0,
+        num_predict=CHECK_TOKENS,
+        format=CHECK_SCHEMA,
+    )
+
+
+async def supported(question: str, answer: str, sources: Iterable[str]) -> Optional[bool]:
+    """返事が根拠から言えるか。PC の中の AI が答えられない時は None"""
+    if os.environ.get(CHECK_ENV) == "0":
+        return None
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    evidence = "\n".join(source for source in sources if source)
+    text = f"根拠:\n{evidence}\n\n質問: {question}\n返事: {answer}"
+    try:
+        reply = await asyncio.wait_for(
+            _checker().ainvoke([SystemMessage(content=CHECK_PROMPT), HumanMessage(content=text)]),
+            CHECK_SECONDS,
+        )
+        value = json.loads(str(reply.content)).get("supported")
+    except Exception:  # Ollama が動いていない、遅い、形が違う
+        return None
+    return value if isinstance(value, bool) else None
+
+
 async def unfounded_about_me(
     question: str, answer: str, sources: Iterable[str], client=None
 ) -> bool:
@@ -98,4 +152,8 @@ async def unfounded_about_me(
 
     if not await about_me_for_turn(question, client):
         return False
+    sources = list(sources)
+    verdict = await supported(question, answer, sources)
+    if verdict is not None:
+        return not verdict
     return grounded_share(answer, sources) < GROUNDED

@@ -21,6 +21,8 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     monkeypatch.setenv(TIMINGS_ENV, str(tmp_path / "timings.jsonl"))
     monkeypatch.setenv(MEMORY_DB_ENV, str(tmp_path / "memory.db"))
     monkeypatch.setenv(DEPLOYMENTS_ENV, str(tmp_path / "deployments.jsonl"))
+    # 返事の確かめで、PC の中の AI（Ollama）を呼ばない。呼ぶテストは偽の AI に替えて有効にする
+    monkeypatch.setenv("PICARX_MODEL_CHECK", "0")
     # アプリ全体で共有する記憶は最初に開いた DB を使い続けるので、テストごとに開き直す
     monkeypatch.setattr(memory_store, "_default_store", None)
     # 教えた場所も同じ（家の間取りは個人の情報なので、テストから読み書きしない）

@@ -143,3 +143,71 @@ async def test_a_made_up_answer_about_the_car_is_unfounded():
     assert not await self_question.unfounded_about_me(
         "象の体重はどのくらい？", "アフリカゾウは約3トンから6トンです。", [SCREEN]
     )
+
+
+class FakeChecker:
+    """PC の中の AI の代わり。決めた答えを返すか、失敗するか、待たせる"""
+
+    def __init__(self, content="", error=None, wait=0.0):
+        self.content, self.error, self.wait, self.calls = content, error, wait, []
+
+    async def ainvoke(self, messages):
+        import asyncio
+
+        from langchain_core.messages import AIMessage
+
+        self.calls.append(messages[-1].content)
+        await asyncio.sleep(self.wait)
+        if self.error:
+            raise self.error
+        return AIMessage(content=self.content)
+
+
+@pytest.fixture
+def checker(monkeypatch):
+    def use(fake):
+        monkeypatch.setenv(self_question.CHECK_ENV, "1")
+        monkeypatch.setattr(self_question, "_checker", lambda: fake)
+        return fake
+
+    return use
+
+
+async def test_the_model_decides_whether_the_answer_is_supported(checker):
+    """文字の重なりでは通る作り話（根拠の語を使った「▲で2秒進みます」）も、AI が止める"""
+    question = "きみは▲のボタンでどれくらい進められる？"
+    answer = "▲のボタンを押すと、2秒だけ前に進みます。"
+    assert self_question.grounded_share(answer, [SCREEN]) >= self_question.GROUNDED
+    fake = checker(FakeChecker('{"supported": false}'))
+    assert await self_question.unfounded_about_me(question, answer, [SCREEN])
+    assert "根拠:" in fake.calls[0] and answer in fake.calls[0] and "0.4 秒" in fake.calls[0]
+    checker(FakeChecker('{"supported": true}'))
+    assert not await self_question.unfounded_about_me(question, "0.4 秒だけ進みます。", [SCREEN])
+
+
+@pytest.mark.parametrize(
+    "fake",
+    [
+        FakeChecker(error=ConnectionError("Ollama が動いていない")),
+        FakeChecker("JSON ではない"),
+        FakeChecker('{"supported": "たぶん"}'),
+    ],
+)
+async def test_the_overlap_decides_when_the_model_cannot(checker, fake):
+    checker(fake)
+    question = "きみの身長は何センチ？"
+    assert await self_question.supported(question, "全高は約15センチです。", [SCREEN]) is None
+    assert await self_question.unfounded_about_me(question, "全高は約15センチです。", [SCREEN])
+
+
+async def test_a_slow_model_does_not_hold_the_reply(checker, monkeypatch):
+    monkeypatch.setattr(self_question, "CHECK_SECONDS", 0.05)
+    checker(FakeChecker('{"supported": true}', wait=1.0))
+    assert await self_question.supported("きみの身長は？", "15センチです。", [SCREEN]) is None
+
+
+async def test_the_model_is_asked_only_about_the_car(checker):
+    fake = checker(FakeChecker('{"supported": false}'))
+    answer = "アフリカゾウは約3トンから6トンです。"
+    assert not await self_question.unfounded_about_me("象の体重はどのくらい？", answer, [SCREEN])
+    assert fake.calls == []
