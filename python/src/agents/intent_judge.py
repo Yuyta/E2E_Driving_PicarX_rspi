@@ -375,17 +375,6 @@ def observe(text: str, client) -> Optional[Intent]:
         return None
 
 
-def observe_on_pc(text: str) -> Optional[Intent]:
-    """NeuraCPU 以外の AI の時。PC の中の検索サーバーが動いている時だけ埋め込みを使う"""
-    from src.neuracpu.client import shared_client
-
-    try:
-        client = shared_client()
-    except Exception:
-        client = None
-    return observe(text, client)
-
-
 # ------------------------------------------------------------------ 段2: ターンの判断
 
 # このターンで判定器に任せる種類（自信がある時だけ）。ターンごとに decide_turn が決め直す。

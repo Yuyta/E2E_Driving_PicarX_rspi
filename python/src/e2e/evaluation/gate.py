@@ -71,7 +71,6 @@ EXPECTATION_LABELS = {LEFT: "左へ避ける", RIGHT: "右へ避ける", STRAIGH
 
 # 走行データの既定の置き場所（自動収集と、介入の修正操作）
 DEFAULT_DATA_DIRS = ("data/raw", "data/interventions")
-DEFAULT_MODELS_DIR = "models"
 
 # 舵角（度）を受け取り、(フレーム数, 3, H, W) の画像と (フレーム数, 3) の意図から予測する関数
 Predictor = Callable[[np.ndarray, np.ndarray], np.ndarray]

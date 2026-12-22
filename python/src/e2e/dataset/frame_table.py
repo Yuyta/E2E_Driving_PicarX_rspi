@@ -91,14 +91,6 @@ WARN_AGAINST_INTENT = "意図と逆の舵"
 WARN_TURN_IN_CLEAR = "空いているのに曲がる"
 WARN_STRAIGHT_NEAR = "近いのに直進"
 WARN_JUMP = "舵の急変"
-WARNINGS = (
-    WARN_MISMATCH,
-    WARN_STUCK,
-    WARN_AGAINST_INTENT,
-    WARN_TURN_IN_CLEAR,
-    WARN_STRAIGHT_NEAR,
-    WARN_JUMP,
-)
 # 意図が any で前が空いているのに、これより大きく切っている（約17°）。2026-11-16 の介入の修正は、
 # 左へ寄る車を戻すために、空いていても右へ 20〜30° 切っていた
 TURN_IN_CLEAR = 0.5

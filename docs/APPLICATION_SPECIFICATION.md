@@ -388,6 +388,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 | `uv run python -m src.chat_eval.failures` | 検索が使えない時の表示、読み上げ、走行 |
 | `uv run python -m src.chat_eval.record_numbers` | 記録の数字の質問（調整に使う組 20問と、`--part heldout` の調整に使わない組 20問）を統合チャットに聞き、正しい数か、根拠にある別の数か、根拠にない数か、数なしかに分ける（既定は PC の中の AI。`--model gemini` は1つの組で最大20回使う） |
 | `uv run python -m src.chat_eval.doc_answers` | 資料の質問（書いた形と声の形）を統合チャットに聞き、答えに正しい値があるかを測る（既定は PC の中の AI。`--model gemini` は54回使う） |
+| `uv run python -m src.chat_eval.summaries --part dev` | 会話の要約に要点が残るか、会話と食い違わないか（作り物の会話。`--part test` は封をした組で、直した後に1回だけ使う） |
 | `uv run python -m src.chat_eval.data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |
 
 `knowledge_search.toml` の値、操作マニュアル（`manual.html`）、`src/agents/knowledge/` を変えると、索引の区切りが変わって答えも変わるので、`chat_eval/evidence` で測り直す。
@@ -777,7 +778,8 @@ cargo nextest run --locked --release --profile ci
 - **保存先**: Brain 側の SQLite に一本化する。`python/src/memory/store.py` で実装済み
 - **検索**: FTS5（日本語はトリグラムを想定、要検証）と新しさで検索する
 - **要約**: 終わった会話を `python -m src.memory.summarize` で短くまとめる（Control Center の「会話の要約を作る」でも動く）。PC の LLM だけで作り、ローカルの Agent だけが読む。Gemini へは渡さない
-  - 小さなモデルは話していないことを足すので、要約の文に出てくる漢字・カタカナ・英数字の語が元の会話に全部ある時だけ残す。元の会話は消さない
+  - 小さなモデルは話していないことを足すので、要約の文に出てくる漢字・カタカナ・英数字の語が元の会話に全部ある時だけ残す。「移動」「変更」などの言い換えは、会話に「動か」「替え」など元の言い方がある時だけ認める。利用者の「私」は「ユーザー」に直す（車の Agent が自分のことと読まないように）。元の会話は消さない
+  - 質は `src.chat_eval.summaries`（作り物の会話16個）で測る。指示の文や検査を変える時は、前後で比べる（CHAT_IMPROVEMENT_RESEARCH の 5.17）
   - 使っている会話、最後の発言から30分たっていない会話、4発言より短い会話は除く。続きがあった会話は作り直す
   - 自動では動かさない。毎晩動かすなら、利用者が Windows のタスク スケジューラに上の命令を登録する（PC の設定を変えるので、アプリからは登録しない）
 - **人物の事実**: 出所と日時を持ち、ユーザーが確認と削除をできるようにする

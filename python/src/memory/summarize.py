@@ -9,7 +9,7 @@
 - 元の会話は消さない。要約は探すための手がかりで、細かい答えは元の会話から取る
 - 今の会話と、最後の発言から30分たっていない会話は要約しない。続きが来ると話が途中になる
 
-使い方（車もPi も要らない。1つの会話に1〜2分かかる）:
+使い方（車も Pi も要らない。1つの会話に数秒。最初だけモデルの読み込みを待つ）:
     uv run python -m src.memory.summarize              # まだの会話を新しい順に10個まで
     uv run python -m src.memory.summarize --limit 50
     uv run python -m src.memory.summarize --list       # 作った要約を見る
@@ -28,9 +28,9 @@ QUIET = timedelta(minutes=30)
 MIN_MESSAGES = 4
 # 1回に読ませる長さ。長い会話は分けて要約し、つなぐ（文脈の長さと待ち時間を抑える）
 CHUNK_CHARS = 1500
-MAX_SENTENCES = 2
+MAX_SENTENCES = 3
 MAX_SENTENCE_CHARS = 80
-MAX_SUMMARY_TOKENS = 120
+MAX_SUMMARY_TOKENS = 160
 
 PROMPT = f"""次の会話の要点を、日本語の{MAX_SENTENCES}文以内で書いてください。
 - 会話に出てきた言葉だけを使い、書いていないことは足さない
@@ -42,21 +42,45 @@ ROLES = {"user": "ユーザー", "assistant": "車"}
 WORDS = re.compile(r"[一-龥々]{2,}|[ァ-ヶー]{2,}|[A-Za-z0-9.]{2,}|\d+")
 # 会話のことを言う語。元の会話になくてよい
 ABOUT_TALK = {"ユーザー", "会話", "質問", "回答", "説明", "確認", "返事", "内容", "要点", "依頼"}
+ABOUT_TALK |= {"予定", "計画", "希望", "相談"}
+# 要約でよくある言い換え。元の会話にその言い方がある時だけ認める（していない移動などを通さない）
+PARAPHRASES = {
+    "移動": ("動か", "動い", "動く"),
+    "交換": ("替え", "換え"),
+    "変更": ("替え", "変え", "やめ", "違"),
+    "中止": ("やめ",),
+    "現在": ("今",),
+}
+# 「3 時」のように、数字の前後に入る空白
+DIGIT_SPACE = re.compile(r"(?<=\d) +(?=[^\x00-\x7f])|(?<=[^\x00-\x7f]) +(?=\d)")
+# 要約は後で車の Agent が読むので、利用者の「私」を残すと車のことに読める
+FIRST_PERSON = re.compile(r"(?:私|僕|俺)(?=[はがのをにもと、])")
 NOTHING = re.compile(r"(?:要点は)?(?:なし|ありません|特になし)[。]?")
 
 
 def supported(sentence: str, source: str) -> bool:
     """文に出てくる語が、全部元の会話にあるか。語がない文は、何も言っていないので捨てる"""
     words = [w for w in WORDS.findall(sentence) if w not in ABOUT_TALK]
-    return bool(words) and all(word in source for word in words)
+    return bool(words) and all(
+        word in source or any(stem in source for stem in PARAPHRASES.get(word, ()))
+        for word in words
+    )
 
 
 def clean(answer: str, source: str) -> List[str]:
+    answer = DIGIT_SPACE.sub("", answer)
+    car_said = "".join(line for line in source.splitlines() if line.startswith(ROLES["assistant"]))
+    if not FIRST_PERSON.search(car_said):
+        answer = FIRST_PERSON.sub(ROLES["user"], answer)
     sentences = [s.strip(" \t-・") for s in re.split(r"(?<=。)|\n", answer)]
     return [
         s
         for s in sentences
-        if s and len(s) <= MAX_SENTENCE_CHARS and not NOTHING.fullmatch(s) and supported(s, source)
+        if s
+        and len(s) <= MAX_SENTENCE_CHARS
+        and not NOTHING.fullmatch(s)
+        and not FIRST_PERSON.search(s)  # 車も「私」と言った会話では、だれのことか決められない
+        and supported(s, source)
     ][:MAX_SENTENCES]
 
 
