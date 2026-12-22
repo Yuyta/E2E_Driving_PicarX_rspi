@@ -36,13 +36,15 @@ from src.agents.window_guide import GUIDE, invented, prepare_on_pc
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
 from src.models import REASON_TEXT
-from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
+from src.tools.drive_tool import (
+    DRIVE_MS,
+    drive_backward,
+    drive_forward,
+    steer_wheels,
+    stop_moving,
+)
 from src.vision.local_vlm import is_look_question, shared_vision
 
-MOTION_SPEED = 50  # 実機では速度50前後でないと動きが弱い
-SHORT_MS = 500
-NORMAL_MS = 1000
-STEER_ANGLE = 30
 MAX_REPLY_TOKENS = 128
 # 履歴を毎ターン削ると先頭がずれて読み直しになるので、溜まってからまとめて削る
 HISTORY_MAX_MESSAGES = 24
@@ -460,11 +462,9 @@ class LocalAgent:
         if not motion.drive:
             return STEER_REPLIES[motion.steer]
 
-        duration_ms = SHORT_MS if SHORT_MOTION.search(text) else NORMAL_MS
+        amount = "少し" if SHORT_MOTION.search(text) else "普通"
         tool = "drive_forward" if motion.drive == "forward" else "drive_backward"
-        result = str(
-            await self._tools[tool].ainvoke({"speed": MOTION_SPEED, "duration_ms": duration_ms})
-        )
+        result = str(await self._tools[tool].ainvoke({"amount": amount}))
         turning = motion.steer in ("left", "right")
         if not self._succeeded(result):
             if turning:
@@ -473,13 +473,13 @@ class LocalAgent:
         if not turning:
             return DRIVE_REPLIES[motion.drive]
         # 次の走行が曲がらないよう、走り終わったら舵を戻す
-        await self._sleep(duration_ms / 1000)
+        await self._sleep(DRIVE_MS[amount] / 1000)
         await self._steer("center")
         return f"{SIDE_TEXT[motion.steer]}に曲がりながら{DRIVE_REPLIES[motion.drive]}"
 
     async def _steer(self, side: str) -> str:
-        angle = {"left": -STEER_ANGLE, "right": STEER_ANGLE, "center": 0}[side]
-        return str(await self._tools["steer_wheels"].ainvoke({"angle": angle}))
+        chosen = {**SIDE_TEXT, "center": "まっすぐ"}[side]
+        return str(await self._tools["steer_wheels"].ainvoke({"side": chosen}))
 
     @staticmethod
     def _succeeded(result: str) -> bool:
