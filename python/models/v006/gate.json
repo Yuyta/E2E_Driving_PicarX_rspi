@@ -2,7 +2,7 @@
  "format": 1,
  "model_version": "v006",
  "model_sha256": "8721cdfbfe2a0588ee9fd845c1789f66b70f09cf366c4451ffedb0424a0bf473",
- "tested_at": "2026-11-24T21:04:40+0900",
+ "tested_at": "2026-12-23T07:53:02+0900",
  "passed": false,
  "reasons": [
   "右へ避ける: 合格率 42%（28/67）が基準 70% より低い"
@@ -43,6 +43,23 @@
    "cases": 38,
    "passed": 38,
    "rate": 1.0
+  }
+ },
+ "image_use": {
+  "sessions": [
+   "20261113_001948"
+  ],
+  "by_intent": {
+   "left": {
+    "frames": 370,
+    "mae_deg": 8.74,
+    "blind_mae_deg": 12.52
+   },
+   "right": {
+    "frames": 175,
+    "mae_deg": 9.63,
+    "blind_mae_deg": 12.74
+   }
   }
  },
  "frames": [

@@ -24,6 +24,13 @@
     2. 種類（左、右、まっすぐ）ごとの合格率が min_rate 以上
     3. 比べる元のモデル（Pi で使用中、なければ有効な版）より、種類ごとの合格率が max_drop を
        超えて下がっていない
+    4. 画像を見て舵を決めている: 学習に使っていない走行の記録（`metadata.json` の
+       `val_sessions`）で、左と右の意図のそれぞれについて、舵角の誤差が「画像を見ない答え」の
+       どれよりも小さい
+
+4 は、1〜3 だけでは画像を見ないモデルを見分けられないので足した（2026-12-23）。意図ごとに決まった
+舵角（自動収集の平均は左 -18.8°、おまかせ 0°、右 14.1°）を返すだけで、選んだ144フレームすべてに
+合格する。画像を見ない答えのうち誤差が最も小さいのは、その記録の舵角の中央値なので、それと比べる。
 
 記録した画像の再生なので、モデルの判断で次の画像が変わる閉じたループは試せない。
 数値は提案値で、実機の結果を見て調整する。
@@ -68,11 +75,15 @@ STRAIGHT = "straight"
 EXPECTATIONS = (LEFT, RIGHT, STRAIGHT)
 # 採点の時にモデルへ渡す意図。避ける場面はその向き、まっすぐはおまかせ
 INTENT_FOR = {LEFT: INTENT_LEFT, RIGHT: INTENT_RIGHT, STRAIGHT: INTENT_ANY}
+INTENT_LABELS = {INTENT_LEFT: "左の意図", INTENT_RIGHT: "右の意図"}
 EXPECTATION_LABELS = {LEFT: "左へ避ける", RIGHT: "右へ避ける", STRAIGHT: "まっすぐ"}
 
 
 # 走行データの既定の置き場所（自動収集と、介入の修正操作）
 DEFAULT_DATA_DIRS = ("data/raw", "data/interventions")
+
+# 画像を見ているかは、この数以上のフレームで比べる（左右それぞれ）
+MIN_IMAGE_USE_FRAMES = 30
 
 # 舵角（度）を受け取り、(フレーム数, 3, H, W) の画像と (フレーム数, 3) の意図から予測する関数
 Predictor = Callable[[np.ndarray, np.ndarray], np.ndarray]
@@ -269,6 +280,61 @@ def predict_cases(
     return [round(float(v), 2) for v in predictor(images, intents)]
 
 
+def held_out_sessions(
+    model_dir: Union[str, Path], data_dirs: Sequence[Union[str, Path]] = DEFAULT_DATA_DIRS
+) -> List[Path]:
+    """学習に使わなかったと `metadata.json` に記録のあるセッションのうち、手元にあるもの"""
+    metadata = json.loads((Path(model_dir) / "metadata.json").read_text(encoding="utf-8"))
+    split = metadata.get("split") or {}
+    names = set(split.get("val_sessions") or []) - set(split.get("train_sessions") or [])
+    found: Dict[str, Path] = {}
+    for data_dir in data_dirs:
+        try:
+            sessions = resolve_session_dirs(data_dir)
+        except FileNotFoundError:
+            continue
+        for session in sessions:
+            if session.name in names:
+                found.setdefault(session.name, session)
+    return [found[name] for name in sorted(found)]
+
+
+def measure_image_use(
+    sessions: Sequence[Path],
+    predictor: Predictor,
+    preprocessing: Dict[str, Any],
+    store: Optional[AnnotationStore] = None,
+) -> Dict[str, Any]:
+    """学習に使っていない記録での舵角の誤差を、画像を見ない答えの最も小さい誤差と比べる
+
+    使うフレームと意図は学習と同じ（`DrivingDataset`、曲がりの区間は曲がった向きの意図）。
+    おまかせの意図は、ほとんどがまっすぐの手本なので比べない。"""
+    by_intent: Dict[str, Dict[str, Any]] = {
+        name: {"frames": 0, "mae_deg": None, "blind_mae_deg": None}
+        for name in (INTENT_LEFT, INTENT_RIGHT)
+    }
+    samples: List[Dict[str, Any]] = []
+    if sessions:
+        # torch を読むので、使う時だけ読み込む
+        from src.e2e.training.dataset import DrivingDataset
+
+        samples = DrivingDataset(
+            list(sessions), turn_intent=True, annotations=store or AnnotationStore()
+        ).samples
+    for name, entry in by_intent.items():
+        chosen = [s for s in samples if s["intent"] == name]
+        entry["frames"] = len(chosen)
+        if not chosen:
+            continue
+        actual = np.asarray([s["steering"] for s in chosen]) * MAX_STEERING_DEG
+        images = np.stack([load_image(s["image_path"], preprocessing) for s in chosen])
+        intents = np.tile(np.asarray(one_hot(name), dtype=np.float32), (len(chosen), 1))
+        steer = np.asarray(predictor(images, intents), dtype=np.float64)
+        entry["mae_deg"] = round(float(np.abs(steer - actual).mean()), 2)
+        entry["blind_mae_deg"] = round(float(np.abs(np.median(actual) - actual).mean()), 2)
+    return {"sessions": [Path(s).name for s in sessions], "by_intent": by_intent}
+
+
 # ----------------------------------------------------------------------------- 採点
 
 
@@ -304,6 +370,7 @@ def judge(
     result: Dict[str, Any],
     criteria: GateCriteria,
     baseline: Optional[Dict[str, Any]] = None,
+    image_use: Optional[Dict[str, Any]] = None,
 ) -> List[str]:
     """不合格の理由の一覧（空なら合格）"""
     reasons = []
@@ -336,6 +403,31 @@ def judge(
                     f"{EXPECTATION_LABELS[name]}: 合格率 {kind['rate']:.0%} が比べる元の "
                     f"{base_rate:.0%} より {criteria.max_drop:.0%} を超えて下がった"
                 )
+    if image_use is not None:
+        reasons.extend(_image_use_reasons(image_use))
+    return reasons
+
+
+def _image_use_reasons(image_use: Dict[str, Any]) -> List[str]:
+    if not image_use["sessions"]:
+        return [
+            "学習に使っていない走行の記録が手元にないので、画像を見て舵を決めているか"
+            "確かめられません（metadata.json の val_sessions）"
+        ]
+    reasons = []
+    for name, label in INTENT_LABELS.items():
+        entry = image_use["by_intent"][name]
+        if entry["frames"] < MIN_IMAGE_USE_FRAMES:
+            reasons.append(
+                f"画像を見ているか（{label}）: 学習に使っていない記録に、この意図のフレームが "
+                f"{entry['frames']} しかありません（{MIN_IMAGE_USE_FRAMES} 以上必要）"
+            )
+        elif entry["mae_deg"] >= entry["blind_mae_deg"]:
+            reasons.append(
+                f"画像を見ているか（{label}）: 舵角の誤差 {entry['mae_deg']:.1f}° が、"
+                f"画像を見ずに同じ舵角を答え続けた時の {entry['blind_mae_deg']:.1f}° より"
+                "小さくありません"
+            )
     return reasons
 
 
@@ -386,13 +478,22 @@ def run_gate(
     criteria: Optional[GateCriteria] = None,
     predictor_factory: Callable[[Path], Predictor] = onnx_predictor,
     warnings: Sequence[str] = (),
+    held_out: Optional[Sequence[Path]] = None,
+    store: Optional[AnnotationStore] = None,
 ) -> Dict[str, Any]:
-    """試験をして結果（`gate.json` の中身）を返す。合否は `passed`"""
+    """試験をして結果（`gate.json` の中身）を返す。合否は `passed`
+
+    `held_out` は学習に使っていないセッション。None なら、画像を見ているかは試さない
+    （`gate_model` は必ず渡す。空なら不合格）"""
     criteria = criteria or GateCriteria()
     model_dir = Path(model_dir)
     preprocessing = load_preprocessing(model_dir)
-    result = score(
-        cases, predict_cases(cases, predictor_factory(model_dir), preprocessing), criteria
+    predictor = predictor_factory(model_dir)
+    result = score(cases, predict_cases(cases, predictor, preprocessing), criteria)
+    image_use = (
+        measure_image_use(held_out, predictor, preprocessing, store)
+        if held_out is not None
+        else None
     )
 
     baseline_report = None
@@ -408,7 +509,7 @@ def run_gate(
             "regressed_frames": regressions(result, baseline),
             "frames": baseline["frames"],
         }
-    reasons = judge(result, criteria, baseline_report)
+    reasons = judge(result, criteria, baseline_report, image_use)
     return {
         "format": GATE_FORMAT,
         "model_version": model_dir.name,
@@ -424,6 +525,7 @@ def run_gate(
         },
         "criteria": asdict(criteria),
         "by_kind": result["by_kind"],
+        "image_use": image_use,
         "frames": result["frames"],
         "baseline": baseline_report,
     }
@@ -467,6 +569,14 @@ def summary_lines(report: Dict[str, Any]) -> List[str]:
         if base and base["by_kind"][name]["rate"] is not None:
             text += f"  比べる元 {base['version']}: {base['by_kind'][name]['rate']:.0%}"
         lines.append(text)
+    image_use = report.get("image_use")
+    for name, label in INTENT_LABELS.items():
+        entry = image_use["by_intent"][name] if image_use else {}
+        if entry.get("mae_deg") is not None:
+            lines.append(
+                f"  画像を見ているか（{label}、{entry['frames']} フレーム）: 誤差 "
+                f"{entry['mae_deg']:.1f}°（画像を見ない答えは {entry['blind_mae_deg']:.1f}°）"
+            )
     if base and base["regressed_frames"]:
         shown = ", ".join(base["regressed_frames"][:10])
         more = len(base["regressed_frames"]) - 10
@@ -500,7 +610,16 @@ def gate_model(
         baseline_dir = models_dir / version if version else None
     elif baseline:
         baseline_dir = Path(baseline)
-    report = run_gate(model_dir, cases, baseline_dir, criteria, warnings=warnings)
+    load_preprocessing(model_dir)  # metadata.json がなければ、ここで理由を示して止まる
+    report = run_gate(
+        model_dir,
+        cases,
+        baseline_dir,
+        criteria,
+        warnings=warnings,
+        held_out=held_out_sessions(model_dir, data_dirs),
+        store=store,
+    )
     if write:
         write_report(model_dir, report)
     return report
