@@ -215,7 +215,8 @@ impl CliffCalibration {
         for (sensor, &value) in baseline.iter().enumerate() {
             if u32::from(value) * 100 < brightest * MIN_SENSOR_RATIO_PERCENT {
                 return Err(format!(
-                    "床センサー{sensor}の値 ({value}) が他のセンサー ({brightest}) よりずっと低いです。                     コードや暗い物の上にないか確かめて、何もない床の上に置いてください"
+                    "床センサー{sensor}の値 ({value}) が他のセンサー ({brightest}) よりずっと低いです。\
+                     コードや暗い物の上にないか確かめて、何もない床の上に置いてください"
                 ));
             }
         }

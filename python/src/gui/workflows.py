@@ -347,6 +347,19 @@ WORKFLOWS = (
         id="pi_headroom",
     ),
     Workflow(
+        "場所ごとの床の確認",
+        "今いる床で校正し、その場所の普段の床と違わないか確かめる。車は動かさない",
+        "src.e2e.places.floor",
+        "operate",
+        arguments="list",
+        examples=(
+            ("覚えた床の値を見る", "list"),
+            ("リビングの床を確かめる", "check リビング"),
+            ("違う床（敷物など）も普段の床として覚える", "check リビング --accept"),
+        ),
+        id="places_floor",
+    ),
+    Workflow(
         "介入率の集計",
         "モデル別の介入の回数を集計",
         "src.e2e.evaluation.interventions",

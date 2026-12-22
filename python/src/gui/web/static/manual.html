@@ -512,6 +512,7 @@
       <tr><td><code>--intent</code></td><td>行きたい向き: <code>any</code>、<code>left</code>、<code>right</code></td><td><code>any</code></td></tr>
       <tr><td><code>--gamepad</code></td><td>パッドで人が運転を引き継げるようにする。引き継いだ間の画像と操作を、学習データとして残す</td><td>なし</td></tr>
       <tr><td><code>--corrections_dir</code></td><td>引き継いだ間のデータの置き場所</td><td><code>data/interventions</code></td></tr>
+      <tr><td><code>--place</code></td><td>今いる場所の名前。床の値が、その場所の普段の床と違えば知らせる</td><td>なし</td></tr>
     </tbody></table>
     <p class="example">例: <code>--speed 50</code> / パッドで介入 <code>--speed 50 --gamepad</code> / 左へ <code>--speed 50 --intent left</code></p>
   </div>
@@ -543,6 +544,19 @@
       <tr><td><code>--seconds</code></td><td>測る時間（秒）</td><td><code>60</code></td></tr>
       <tr><td><code>--output</code></td><td>結果を書く JSON</td><td>なし</td></tr>
     </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-places_floor">
+    <h4>場所ごとの床の確認 <code>src.e2e.places.floor</code></h4>
+    <p class="when"><b>使う場面</b>: 走らせる前に、床センサーがその場所の普段の床を見ているか確かめたい時。コードや敷物の上で校正すると、段差に気づくのが遅れます。車を床に置いて実行します。車は動きません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>check 場所</code></td><td>今いる床で校正し、普段の値と比べる。近ければ覚える</td><td>—</td></tr>
+      <tr><td><code>--accept</code></td><td><code>check</code> と一緒に使う。違う床も、その場所の普段の床として覚える</td><td>なし</td></tr>
+      <tr><td><code>list</code></td><td>覚えた値を場所ごとに表示する</td><td>—</td></tr>
+      <tr><td><code>forget 場所</code></td><td>その場所の床の値を忘れる</td><td>—</td></tr>
+      <tr><td><code>--file</code></td><td>場所グラフのファイル。操作の前に書く</td><td><code>data/places/graph.json</code></td></tr>
+    </tbody></table>
+    <p>場所は、先に会話で「ここはリビングだよ」と教えておきます。</p>
   </div>
 
   <div class="tool" id="tool-interventions">

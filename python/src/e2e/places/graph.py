@@ -98,6 +98,8 @@ class Place:
     note: str = ""
     # 占有格子の地図の上の目安の位置（m）。地図と一緒に使う時だけ
     map_xy: Optional[Tuple[float, float]] = None
+    # 床センサーの普段の値 {"at", "baseline": [左, 中央, 右]}（floor.py）。閾値としては使わない
+    floors: List[Dict[str, Any]] = field(default_factory=list)
     created_at: str = field(default_factory=_now)
     updated_at: str = field(default_factory=_now)
 

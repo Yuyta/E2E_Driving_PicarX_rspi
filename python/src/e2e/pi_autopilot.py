@@ -35,6 +35,8 @@ import httpx
 import numpy as np
 
 from src.e2e.intent import INTENT_ANY, INTENTS
+from src.e2e.places.floor import calibrated_baseline, check_floor
+from src.e2e.places.graph import PlaceError, PlaceStore
 from src.e2e.sound import beep
 from src.models import DRIVE_SPEED, DriveDirection
 from src.picarx_client.client import AutopilotError, PicarxClient
@@ -122,6 +124,8 @@ class PiAutopilotSession:
         speed: int = DRIVE_SPEED,
         stream=None,
         notifier: Optional[Notifier] = None,
+        place: Optional[str] = None,
+        places: Optional[PlaceStore] = None,
     ):
         self.client = client
         self.gamepad = gamepad
@@ -144,6 +148,9 @@ class PiAutopilotSession:
         self._next_help_notice: Optional[float] = None
         self._next_refused_notice = 0.0
         self.cliff_guard = True
+        # 今いる場所（人が教えた時だけ）。校正の値を、その場所の普段の床と比べる
+        self.place = place
+        self.places = places
 
     def start(self, intent: str = INTENT_ANY) -> dict:
         # 前の PC が途中で落ちると、Pi の走行が残って次を始められない。残っていれば終える
@@ -156,6 +163,7 @@ class PiAutopilotSession:
         self.cliff_guard = status.cliff.guard_enabled
         if status.cliff.guard_enabled:
             self.client.calibrate_floor_sync()
+            self._compare_floor()
         self.info = self.client.autopilot_start_sync(
             speed=self.speed, intent=intent, wait_for_help=self.wait_for_help
         )
@@ -165,6 +173,16 @@ class PiAutopilotSession:
             self.corrections_dir, self.info.get("run_id", "pi_run"), identity
         )
         return self.info
+
+    def _compare_floor(self) -> None:
+        """普段の床と違えば知らせる。走ってよいかは Pi が決めるので、ここでは止めない"""
+        if self.place is None:
+            return
+        baseline = calibrated_baseline(self.client)
+        if baseline is None:
+            return
+        result = check_floor(self.places or PlaceStore(), self.place, baseline)
+        self.notifier.out(f"[FLOOR] {result.text(self.place)}")
 
     def step(self, now: float) -> Optional[str]:
         """1周分。Pi の走行が終わっていれば、その理由を返す"""
@@ -265,12 +283,21 @@ def main(argv=None) -> int:
     parser.add_argument("--intent", choices=INTENTS, default=INTENT_ANY)
     parser.add_argument("--gamepad", action="store_true", help="Take over with the gamepad")
     parser.add_argument("--corrections_dir", default="data/interventions")
+    parser.add_argument("--place", help="Where the car is now; compares the floor with usual")
     args = parser.parse_args(argv)
+    if args.place:
+        try:
+            PlaceStore().load().get(args.place)
+        except PlaceError as e:
+            print(f"[START REFUSED] {e}")
+            return 1
 
     client = PicarxClient(timeout=2.0)
     gamepad = Gamepad() if args.gamepad else None
     stream = client.open_camera_stream().start() if args.gamepad else None
-    session = PiAutopilotSession(client, gamepad, args.corrections_dir, args.speed, stream)
+    session = PiAutopilotSession(
+        client, gamepad, args.corrections_dir, args.speed, stream, place=args.place
+    )
     try:
         model = client.autopilot_model_sync()
         if not model.get("verified"):
