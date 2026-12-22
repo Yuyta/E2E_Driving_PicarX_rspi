@@ -22,6 +22,7 @@ from src.vision.local_vlm import (
     Look,
     is_look_question,
 )
+from src.vision.pc_memory import free_memory_gb
 from tests.test_local_agent import make_llm, make_status_client, make_tools
 
 
@@ -270,7 +271,7 @@ async def test_requests_to_move_first_are_not_prefetched(text):
 async def test_warm_up_loads_the_vlm_and_keeps_it():
     http = AsyncMock()
     http.post = AsyncMock(return_value=httpx.Response(200, request=httpx.Request("POST", "x")))
-    assert await LocalVision(http=http).warm_up()
+    assert await LocalVision(http=http, free_memory=lambda: 12.0).warm_up()
     body = http.post.await_args.kwargs["json"]
     assert (body["model"], body["keep_alive"]) == ("qwen3.5:4b", "30m")
     # 見る時と同じ文脈の長さで読み込まないと、見る時に読み込み直しになる
@@ -278,7 +279,22 @@ async def test_warm_up_loads_the_vlm_and_keeps_it():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("free, loads", [(3.0, False), (7.0, True), (None, True)])
+async def test_warm_up_leaves_the_memory_alone_when_it_is_short(free, loads):
+    """空きが少ない時は読まない（見る時に読む）。空きが分からない時は、今までどおり読む"""
+    http = AsyncMock()
+    http.post = AsyncMock(return_value=httpx.Response(200, request=httpx.Request("POST", "x")))
+    assert await LocalVision(http=http, free_memory=lambda: free).warm_up() is loads
+    assert http.post.await_count == int(loads)
+
+
+def test_free_memory_is_read_from_this_computer():
+    free = free_memory_gb()
+    assert free is None or 0 < free < 4096
+
+
+@pytest.mark.asyncio
 async def test_warm_up_failure_does_not_raise():
     http = AsyncMock()
     http.post = AsyncMock(side_effect=httpx.ConnectError("ollama down"))
-    assert not await LocalVision(http=http).warm_up()
+    assert not await LocalVision(http=http, free_memory=lambda: 12.0).warm_up()

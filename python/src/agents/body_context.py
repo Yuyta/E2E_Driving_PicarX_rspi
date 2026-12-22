@@ -3,6 +3,7 @@
 Agent が自分の状況を推測で答えないよう、取得できない値は「不明」と明記する。
 """
 
+import asyncio
 import re
 from typing import Iterable, List, Optional
 
@@ -13,6 +14,8 @@ from src.picarx_client.client import PicarxClient
 
 UNKNOWN = "不明"
 STATUS_TIMEOUT_SEC = 1.0
+# 前回つながらなかった時の待ち時間。つながっている Pi は、これより早く返事をする
+AWAY_WAIT_SEC = 0.3
 
 MODE_TEXT = {
     "idle": "停止中",
@@ -109,6 +112,10 @@ STATE_QUESTION = re.compile(
     r"[?？]|どう|何|なに|いくつ|いくら|どれ|教えて|測って|はかって|調べて|確認|残って|大丈夫|"
     r"知りたい|か[。！!]*$"
 )
+# 車体の値や動きに関わりそうな言葉。広めに拾う（拾いすぎても、待ち時間が今までと同じになるだけ）
+BODY_WORDS = re.compile(
+    r"進|走|動|曲|回|向|下が|さが|バック|戻|止|停|行|来|避|ぶつか|充電|センサー|安全|車|元気|疲れ|つなが|通信"
+)
 # 過去の話や記憶の指示は、今の実測値では答えられない
 NOT_CURRENT = re.compile(r"覚え|忘れ|前回|この前|さっき|昨日|きのう|先週|買")
 # 今の値ではなく、もしもの時、やり方、画面の見方、ほかの場所や物の質問。「じゅうたんの上でも
@@ -129,6 +136,35 @@ ABOUT_DESIGN = re.compile(
     r"センサー(?:は|って)?(?:どれ|何|なに|どこ)|"
     r"(?:何|いくつ|どれくらい|どのくらい)[^。]{0,8}(?:止まる|判定|検知)"
 )
+
+
+def about_body(text: str) -> bool:
+    """車体の値や動きに関わるかもしれない発言か"""
+    return bool(BODY_WORDS.search(text)) or any(p.search(text) for p in STATE_TOPICS.values())
+
+
+class BodyReader:
+    """毎ターンの車体の状態を取る。
+
+    Pi の電源が切れていると、雑談や一般の質問でも毎回1秒待っていた。前回つながらなかった時は、
+    車体に関わらない発言だけ、待つのを短くする。毎回取りに行くので、つながればすぐ元に戻る。
+    """
+
+    def __init__(self, client):
+        self._client = client
+        self._away = False
+
+    async def context(self, text: str) -> str:
+        """text は利用者の発言。空なら（ツールを使った後など）いつもどおり待つ"""
+        wait = AWAY_WAIT_SEC if self._away and text and not about_body(text) else None
+        try:
+            context = await asyncio.wait_for(fetch_body_context(self._client), wait)
+        except asyncio.TimeoutError:
+            return UNAVAILABLE_CONTEXT
+        self._away = context == UNAVAILABLE_CONTEXT
+        return context
+
+
 UNREACHABLE_ANSWER = "車体と通信できないため、分かりません。"
 
 

@@ -36,6 +36,7 @@ from src.operator_chat.exact import exact_answer, versions
 from src.operator_chat.proposals import (
     Proposal,
     asks_how,
+    missing_version_answer,
     note_for_llm,
     proposal_answer,
     propose,
@@ -435,6 +436,14 @@ class OperatorChat:
                 "local_only": model == LOCAL,
             }
             return _with_proposals(reply, proposals)
+        missing = None if proposals else missing_version_answer(text, catalog)
+        if missing:
+            return {
+                "kind": "record",
+                "answer": missing,
+                "sources": [],
+                "local_only": model == LOCAL,
+            }
         view = shared_view(catalog, self._jobs())
         exact = exact_answer(text, view, _talking_about(history))
         if exact is not None:

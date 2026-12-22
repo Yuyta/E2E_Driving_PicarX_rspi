@@ -1,12 +1,19 @@
 import asyncio
+import re
 import sqlite3
 from typing import List, Literal, Optional
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langgraph.graph import END, StateGraph
 from langgraph.prebuilt import ToolNode
 
-from src.agents.body_context import STATUS_TIMEOUT_SEC, fetch_body_context
+from src.agents.body_context import STATUS_TIMEOUT_SEC, BodyReader
 from src.agents.chosen_examples import examples_block
 from src.agents.claims import false_claim
 from src.agents.intent_judge import decide_turn_on_pc
@@ -147,6 +154,40 @@ def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
     return reply_message(Reply(instead))
 
 
+# 動かすツールの結果は「前進成功 (速度:50, …)」のような記録なので、話す文に替える
+_MOVED = {
+    "drive_forward": "前に進みました。",
+    "drive_backward": "後ろに下がりました。",
+    "steer_wheels": "舵を切りました。",
+    "stop_moving": "止まりました。",
+}
+_TOOL_FAILED = re.compile(r"失敗|エラー")
+TOOL_FAILED = "うまくいきませんでした。車体とつながっているか確かめてください。"
+
+
+def filled(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
+    """ツールを使った後の返事が空なら、ツールの結果から作る。
+
+    Gemini は、動いた後に空の返事をすることがある（2026-12-23 の評価で、走行の指示42問のうち2問）。
+    そのままだと、画面は1つ前の質問への返事をもう一度出す
+    """
+    if response.tool_calls or message_text(response).strip():
+        return response
+    results = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage):
+            results.insert(0, message)
+    if not results:
+        return response
+    if any(_TOOL_FAILED.search(message_text(result)) for result in results):
+        return reply_message(Reply(TOOL_FAILED))
+    said = [_MOVED.get(result.name or "") or message_text(result) for result in results]
+    # 曲がりながら進んだ後に舵を戻した時など、同じ文は1回だけ言う
+    return reply_message(Reply("".join(dict.fromkeys(said))))
+
+
 def check_sources(context: str) -> tuple[str, str]:
     """この車についての返事を確かめる根拠"""
     return profile_sections().get(SCREEN_SECTION, ""), context
@@ -240,10 +281,13 @@ def create_agent_graph(
     llm = LLMFactory.create(preset=preset).bind_tools(ALL_TOOLS)
     place_talk = places or shared_place_talk()
     learning_talk = learning or LearningTalk()
+    body_reader = BodyReader(status_client)
 
     async def agent_node(state: AgentState) -> dict:
         # 車体の状態は、担当の判定と並べて取りに行く。LLM を呼ばずに答える時は捨てる
-        body = asyncio.create_task(fetch_body_context(status_client))
+        latest = state["messages"][-1]
+        said = message_text(latest) if isinstance(latest, HumanMessage) else ""
+        body = asyncio.create_task(body_reader.context(said))
         try:
             await prepare_guide(state["messages"])
             answer = answer_on_pc(place_talk, learning_talk, state["messages"])
@@ -259,7 +303,7 @@ def create_agent_graph(
         start_read_ahead(state["messages"], sections)
         system_prompt = SystemMessage(content=router_prompt(last_said(state["messages"])))
         response = await llm.ainvoke([system_prompt] + with_context(compressed_msgs, sections))
-        response = checked(response, state["messages"])
+        response = checked(filled(response, state["messages"]), state["messages"])
         response = await checked_about_me(response, state["messages"], sections)
         return {"messages": [response]}
 

@@ -2,7 +2,7 @@
 
 - 画像は Pi から PC へ1枚だけ取り、PC の外へは送らない。Gemini の Agent には説明の文章だけを返す
 - CPU で1枚あたり約8秒かかる。聞かれた時だけ使う
-- モデルの読み込みに約5.6秒かかるので、GUI の起動時に読み込み、30分は残す（`warm_up`）
+- モデルの読み込みに約5.6秒かかるので、空きメモリが足りれば起動時に読み、30分は残す（`warm_up`）
 - Gemini が look を使うと決める前に、見始めておく（`prefetch`）。Gemini の1往復分が縮む
 - 「周りの様子どう？」では、カメラを左・正面・右に振って写し、横に並べた1枚を見せる（`look_around`）
 - 生成した画像の試験では、床に置いた細い棒を見落とした。走行の安全の判断には使わない
@@ -20,11 +20,16 @@ from src.config import settings
 from src.llm_factory import OLLAMA_NUM_CTX, OLLAMA_NUM_THREAD, LLMFactory
 from src.picarx_client.client import CameraPanError, PicarxClient
 from src.vision.look_around import look_around, side_by_side
+from src.vision.pc_memory import free_memory_gb
 
 # 画像処理部を持つ元のモデル。会話用のテキスト専用モデルとは別に読み込まれる
 VLM_MODEL = "qwen3.5:4b"
 # 読み込みに約5.6秒かかる（2026-11-07 計測）。メモリを約3.2GB 使うが、会話の間は残す
 VLM_KEEP_ALIVE = "30m"
+# 起動時に読み込むのに要る空きメモリ。VLM 3.2 + 会話や確かめのモデル 2.5 + 検索サーバー 0.8。
+# これより少ない時は、先に読んでも最初の1枚は約24秒のままで（足りていれば約6秒）、会話の AI の
+# 最初の返事が12〜17秒から17〜31秒に延びた（2026-12-23 計測）
+WARM_UP_FREE_GB = 6.5
 MAX_DESCRIPTION_TOKENS = 120
 # 初回はモデルの読み込みを含む
 VLM_TIMEOUT_SEC = 60.0
@@ -84,11 +89,14 @@ class Look(NamedTuple):
 
 
 class LocalVision:
-    def __init__(self, client=None, llm=None, clock=time.monotonic, http=None):
+    def __init__(
+        self, client=None, llm=None, clock=time.monotonic, http=None, free_memory=free_memory_gb
+    ):
         self._client = client
         self._llm = llm
         self._clock = clock
         self._http = http
+        self._free_memory = free_memory
         self._prefetched = None  # (見始めた時刻, 結果を待つ task)
         # 振っている途中のカメラで、別の質問の画像を写さない
         self._camera_lock = asyncio.Lock()
@@ -110,7 +118,13 @@ class LocalVision:
         return self._llm
 
     async def warm_up(self) -> bool:
-        """モデルを読み込んでおく。失敗しても、見る時に読み込み直すだけなので会話は止めない"""
+        """モデルを読み込んでおく。失敗しても、見る時に読み込み直すだけなので会話は止めない。
+
+        空きメモリが足りない時は読まず、見る時に読む。
+        """
+        free = self._free_memory()
+        if free is not None and free < WARM_UP_FREE_GB:
+            return False
         # 見る時と同じ設定で読み込む。num_ctx が違うと、見る時に読み込み直しになる
         body = {
             "model": VLM_MODEL,
