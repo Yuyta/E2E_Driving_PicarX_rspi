@@ -55,6 +55,8 @@ class Camera:
         "ねえ、こっち向いて",
         "私の方を見てくれる？",
         "こちらを向いてください",
+        "カメラをこっちに向けて",
+        "PiCar、こっち見て",
     ],
 )
 def test_requests_to_look_at_me(text):
@@ -70,6 +72,9 @@ def test_requests_to_look_at_me(text):
         "こっちを見て何が見える？",
         "友だちがこっちを見てた",
         "左を向いて",
+        "カメラを右に向けて",
+        "カメラを私の部屋に向けて",
+        "猫が、こっちを見て",
     ],
 )
 def test_other_requests_are_left_alone(text):
