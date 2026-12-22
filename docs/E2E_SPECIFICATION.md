@@ -438,6 +438,10 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
 6. **Phase 3.6: スタック検知 (`safety/stuck_detector.py`)**: 画像の変化が小さい状態が続くと、後退、ウィグル、迂回前進を実行する。既定では指令と実際の動きの食い違いの検出（§4.7）に置き換え、`--disable_motion_check` の時だけ使う。
    - **制限**: 検知までの時間は周期に比例する（10fps で約2秒の計算。実機未確認）。
 7. **場所グラフ (`places/graph.py`)**: 家の中の場所（名前、別名、立ち入らない印、階）と、つながりを持つ。つながりは向きごとに、出る時に走行モデルへ渡す意図と、通れた回数・失敗の回数を持つ。道筋は通る場所が一番少ないものを選び、立ち入らない場所は通らない。保存先は `data/places/graph.json`（Git に入らない）。会話（APPLICATION_SPECIFICATION の 3.9）か `python -m src.e2e.places.graph` で足す。つながりを足せるのはコマンドだけ。
+   - **床の普段の値 (`places/floor.py`)**: 場所ごとに、校正した床の値（左、中央、右）を新しい順に10個まで覚える。次に校正した値が、覚えたどれとも1.6倍より離れていれば「普段の床と違う」と知らせる。同じ白い床でも日によって約1.25倍違い、敷物やコードとの違いは2倍を超えるため、その間に置いた
+     - **Pi の判断は変えない**: 閾値の計算（床の35%、上限300）、校正を断る下限（60）、段差で止まる判断は Pi だけが持つ。覚えた値を閾値として Pi へ送らない。場所を間違えた時に段差を見逃すため
+     - 違う床の値は、人が `--accept` を付けた時だけ覚える。自動で混ぜると基準が少しずつずれる
+     - 自律走行では `pi_autopilot --place リビング` の時に比べ、知らせるだけで止めない。1.6倍は机上の値で、**実機の敷物では未確認**
 8. **場所の認識の試作 (`places/images.py`, `places/carry_gui.py`, `places/recognize.py`)**: 見回した画像が、教えた場所のどこかを当てる。まだ会話や走行では使わない。
    - **画像**: 1回の収集を「訪問」として `data/places/images/<日時>/` に残す（Git に入らず、PC の外へ送らない）。`look` は床に置いて左・正面・右の3枚を1問とし、`carry` は手で運びながら1秒に1枚のぶれの少ない画像を残し、5秒分を1問とする。手で集める時は画面（`places/carry_gui.py`）を使う。1か所で15秒かけて1周し、始まり・半分・終わりを車の声と PC の音で知らせる。回った角度を画像の動きから推定し、270°未満、540°超、画像の途切れは保存せずにやり直す（2回やり直しても角度が合わなければ印を付けて残す）。模様の少ない部屋は、外すと正答率が高く出るので残す。角度の推定は合成した映像で確かめ、実機ではまだ確かめていない。場所は ID で残す。場所を消しても画像は残る（`list` に「消した場所」と出る。要らなければフォルダを消す）
    - **人の写り込み (`places/people.py`)**: 同じ人の足や服が別の部屋にも写ると、場所を間違える手がかりになるので、人の範囲の特徴点と色を使わない。PC のローカル VLM（`qwen3.5:4b`）に、写っているかと位置を1枚ずつ聞き、結果を `visit.json` の `people` に残す（1枚5〜20秒、1枚につき1回。画像は PC の外へ送らず、元の画像も変えない）。足や脚が見つかったら、その上端までも人とみなす。画像の半分を超えて隠れていれば、その画像は使わない。`recognize` が先に自動で調べ、Ollama を使えない時は調べていない枚数を知らせて続ける。`people --sheet` で、見つけた範囲に枠を描いた一覧を訪問のフォルダに作り、目で確かめられる
@@ -542,6 +546,7 @@ PiCarX/
 | **Pi の走行サーバーの起動と停止** | `uv run python -m src.e2e.deploy.pi_server start`（床で走らせる時は `start --no_cliff_guard`、止めるのは `stop`、確かめるのは `status`。ssh で入り、Pi の上で後ろで動かす。出力は Pi の `~/picarx/server.log`。パスワードを聞かないので、鍵で入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か `python/.env`）） |
 | **Pi 上の自律走行** | `uv run python -m src.e2e.pi_autopilot --speed 50`（`--intent left` / `right`、パッドで引き継いで修正操作を記録するなら `--gamepad`。Ctrl+C で止める） |
 | **実機自律走行** | `uv run python -m src.e2e.autonomous_driver --model models/<version>/model.onnx --speed 50`（行きたい向きは `--intent left` / `right`、既定は `any`。パッドで引き継いで修正操作を記録するなら `--gamepad`、地図を続きから使うなら `--map_file data/maps/home.npz`） |
+| **場所ごとの床の確認** | `uv run python -m src.e2e.places.floor check リビング`（車は動かない。違う床を覚えるなら `--accept`、一覧は `list`、忘れるなら `forget リビング`） |
 | **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
 | **動きの実機計測** | `uv run python -m src.e2e.m3_check run --scenario still`（走る場面は `--i-understand-the-car-will-move`） |
