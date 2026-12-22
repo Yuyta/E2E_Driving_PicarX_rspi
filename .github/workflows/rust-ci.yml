@@ -12,7 +12,6 @@ concurrency:
 
 permissions:
   contents: read
-  checks: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -25,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust 1.95 toolchain
         uses: dtolnay/rust-toolchain@1.95.0
@@ -33,7 +32,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -75,13 +74,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Rust 1.95 toolchain
         uses: dtolnay/rust-toolchain@1.95.0
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -115,7 +114,7 @@ jobs:
 
       - name: Publish JUnit test report
         if: ${{ always() }}
-        uses: dorny/test-reporter@v1
+        uses: dorny/test-reporter@v3
         with:
           name: Rust unit tests
           path: rust/test-results/junit.xml
@@ -128,7 +127,7 @@ jobs:
 
       - name: Upload JUnit XML
         if: ${{ always() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rust-unit-test-results
           path: rust/test-results/junit.xml
@@ -139,11 +138,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # 依存の部品を毎回作り直さない。自分のコードは checkout で新しくなるので作り直す
       - name: Cache compiled dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: rust/target
           key: ${{ runner.os }}-rust-pi5-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/build/Dockerfile', 'rust/build/Makefile') }}
@@ -171,7 +170,7 @@ jobs:
 
       - name: Upload Pi 5 binary
         if: ${{ steps.build.outcome == 'success' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: picar-x-rust-pi5
           path: rust/target/aarch64-unknown-linux-gnu/release/picar-x-rust
