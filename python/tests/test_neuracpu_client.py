@@ -616,7 +616,7 @@ def test_picarx_profile_keeps_the_measured_search_settings():
     }
     root = search_profile.PROJECT_ROOT
     assert profile.sources == (
-        root / "python" / "src" / "neuracpu" / "knowledge",
+        root / "python" / "src" / "agents" / "knowledge",
         root / "python" / "src" / "gui" / "web" / "static" / "manual.html",
         root / "python" / "data" / "knowledge",
     )
