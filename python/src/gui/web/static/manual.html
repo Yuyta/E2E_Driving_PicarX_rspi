@@ -546,6 +546,17 @@
     </tbody></table>
   </div>
 
+  <div class="tool" id="tool-weakness">
+    <h4>苦手な状況を探す <code>src.e2e.evaluation.weakness</code></h4>
+    <p class="when"><b>使う場面</b>: 次にどんな走行データを集めるか決める時。介入や自動停止が起きる2秒前の状況（前の距離、舵、意図、減速）ごとに、走った時間あたりの回数を比べます。偶然では起きにくい偏りだけを「集中している」と表示します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--runs_dir</code></td><td>走行の記録のフォルダ</td><td><code>data/runs</code></td></tr>
+      <tr><td><code>--model</code></td><td>このモデルの版の走行だけを見る</td><td>全部</td></tr>
+      <tr><td><code>--json</code></td><td>表の代わりに JSON で出す</td><td>なし</td></tr>
+    </tbody></table>
+    <p>走行の記録が数分しかない時は、何も見つからないのがふつうです。</p>
+  </div>
+
   <div class="tool" id="tool-places_floor">
     <h4>場所ごとの床の確認 <code>src.e2e.places.floor</code></h4>
     <p class="when"><b>使う場面</b>: 走らせる前に、床センサーがその場所の普段の床を見ているか確かめたい時。コードや敷物の上で校正すると、段差に気づくのが遅れます。車を床に置いて実行します。車は動きません。</p>

@@ -549,6 +549,7 @@ PiCarX/
 | **場所ごとの床の確認** | `uv run python -m src.e2e.places.floor check リビング`（車は動かない。違う床を覚えるなら `--accept`、一覧は `list`、忘れるなら `forget リビング`） |
 | **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
+| **苦手な状況を探す** | `uv run python -m src.e2e.evaluation.weakness --runs_dir data/runs`（介入の2秒前の状況ごとに、走った時間あたりの回数を全体と比べる。3回以上で、偶然に起きる確率が1%未満の時だけ「集中している」とする。`--model v006` で版を絞る） |
 | **動きの実機計測** | `uv run python -m src.e2e.m3_check run --scenario still`（走る場面は `--i-understand-the-car-will-move`） |
 | **記録の動きの解析** | `uv run python -m src.e2e.motion.analyze --data_dir data/raw/<session_id>` |
 | **場所の画像を集める** | `uv run python -m src.e2e.places.carry_gui`（手で持って合図に合わせて1周ずつ。ランチャーの「場所の画像集め」と同じ）。画面なしでは `uv run python -m src.e2e.places.images look キッチン`（床に置いて見回す）、`carry キッチン`（手で持って30秒運ぶ）、`list`（一覧）。教えない場所は名前の代わりに `--unknown`。車輪は動かさない |
