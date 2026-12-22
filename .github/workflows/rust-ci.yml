@@ -141,6 +141,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 依存の部品を毎回作り直さない。自分のコードは checkout で新しくなるので作り直す
+      - name: Cache compiled dependencies
+        uses: actions/cache@v4
+        with:
+          path: rust/target
+          key: ${{ runner.os }}-rust-pi5-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/build/Dockerfile', 'rust/build/Makefile') }}
+
       - name: Build cross-compilation image
         run: make -C rust/build image
 
