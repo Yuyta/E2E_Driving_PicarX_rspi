@@ -646,7 +646,7 @@ uv sync --extra dev
 uv run python -m src.gui.launcher
 ```
 
-統合ランチャーはツールを MLOps のフェーズ（車体準備 → データ収集 → データ整備 → モデル学習 → モデル評価 → デプロイ → 実走行 → データ収集へ戻る、と共通）の順に、フェーズのアイコンと色を付けて表示する（一覧とフェーズの定義は `src/workflows.py` の `WORKFLOWS`、`PHASES`、`PHASE_ICONS`。Control Center と共通で、色とアイコンも同じ）。幅が狭い時はカードを2列に並べる。既存ツールは個別プロセスで起動し、標準出力とエラーをランチャーのログに表示する。車体を動かす走行ツールと、Pi のモデルを変える操作は起動前に確認を求める。会話・手動操作GUIを直接起動する場合は `uv run python -m src.gui.app` を使う。
+統合ランチャーはツールを MLOps のフェーズ（車体準備 → データ収集 → データ整備 → モデル学習 → モデル評価 → デプロイ → 実走行 → データ収集へ戻る、と共通）の順に、フェーズのアイコンと色を付けて表示する（一覧とフェーズの定義は `src/workflows.py` の `WORKFLOWS`、`PHASES`、`PHASE_ICONS`。Control Center と共通で、色とアイコンも同じ）。幅が狭い時はカードを2列に並べる。上には、いつも使う画面（会話・手動操作、走行データ収集、データ確認・ラベル、Control Center）の大きいボタンを置き、「ツールを探す」の欄で名前と説明から絞り込める。引数のない画面は、起動の設定を聞かずにすぐ開く。既存ツールは個別プロセスで起動し、標準出力とエラーと、終わった時の成功か失敗かをランチャーのログに表示する。車体を動かす走行ツールと、Pi のモデルを変える操作は起動前に確認を求める。会話・手動操作GUIを直接起動する場合は `uv run python -m src.gui.app` を使う。
 
 #### Control Center（ブラウザの画面、MLOps / Physical AI の管理）
 
@@ -654,7 +654,7 @@ uv run python -m src.gui.launcher
 uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:8765/ を開く
 ```
 
-ランチャーの「Control Center を開く」からも起動できる。標準ライブラリの HTTP サーバーと、外部のライブラリと CDN を使わない HTML / CSS / JavaScript（`src/gui/web/static`）で動く。画面の JavaScript は TypeScript で型だけを確かめる（`python/tsconfig.json`。ファイルは作らず、配る `app.js` はそのまま）。API が返す値の形は `src/gui/web/api.d.ts` に書き、サーバーの返す形を変えた時はここも直す。
+ランチャーの「記録・モデルを管理する（Control Center）」からも起動できる。標準ライブラリの HTTP サーバーと、外部のライブラリと CDN を使わない HTML / CSS / JavaScript（`src/gui/web/static`）で動く。画面の JavaScript は TypeScript で型だけを確かめる（`python/tsconfig.json`。ファイルは作らず、配る `app.js` はそのまま）。API が返す値の形は `src/gui/web/api.d.ts` に書き、サーバーの返す形を変えた時はここも直す。
 
 サイドバーは「概要」「開発の流れ（フェーズ順の画面）」「横断」の順に並べ、開発の流れの部分はフェーズを縦に並べ、アイコンをつなぐ線に沿って光の粒が流れる。概要とフェーズの画面の上には、段階を線でつないだ流れの図を出す。記録のある区間（前後の段階の両方に記録がある）に光の粒が流れ、運用から収集へ戻る輪も描く（`prefers-reduced-motion` の時は止める）。フェーズの画面では今のフェーズを強調し、そのフェーズで使うツールのボタンを出す（フェーズの定義は `/api/phases` で `src/workflows.py` から読む）。画面:
 
