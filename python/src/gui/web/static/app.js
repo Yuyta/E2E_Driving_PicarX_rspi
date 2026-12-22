@@ -930,11 +930,17 @@ function gateCard(m) {
       extra: [[null, "合格", `${fmtInt(kind.passed)}/${fmtInt(kind.cases)}`],
         [null, g.baseline_version || "比べる元", base?.rate == null ? "—" : `${fmt(base.rate * 100, 0)}%`]] };
   });
+  // 画像を見ずに決まった舵角を答えるだけのモデルを見分ける
+  const seen = [["left", "左の意図"], ["right", "右の意図"]].filter(([k]) => g.image_use?.[k]?.mae_deg != null)
+    .map(([k, label]) => `${label} ${fmt(g.image_use[k].mae_deg, 1)}°（見ない答え ${fmt(g.image_use[k].blind_mae_deg, 1)}°）`);
   const verdict = !g.current ? "試した後にモデルが変わった" : g.passed ? "合格" : "不合格";
   return card("ゲート試験", sub, h("div", { class: "stack" },
     h("div", { class: "row" }, h("b", {}, verdict), h("span", { class: "muted small" }, `${fmtInt(g.cases)} フレーム・${fmtDate(g.tested_at, true)}`
       + (g.regressed_frames ? `・前は合格して今回不合格 ${fmtInt(g.regressed_frames)}` : ""))),
     rows.length ? hbars(rows, { max: 1, title: "種類ごとの合格率" }) : null,
+    h("div", { class: "small" }, h("b", {}, "画像を見て舵を決めているか: "), seen.length
+      ? `舵角の誤差 ${seen.join("、")}。見ない答えより小さければ、画像を使っています`
+      : "この結果では測っていません。もう一度試すと測ります"),
     g.reasons.length ? h("ul", {}, g.reasons.map((r) => h("li", {}, r))) : null));
 }
 

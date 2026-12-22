@@ -203,6 +203,8 @@ def _gate_summary(report: Optional[Dict[str, Any]], onnx_sha256: Optional[str]):
         "baseline_version": baseline.get("version"),
         "baseline_by_kind": baseline.get("by_kind") or {},
         "regressed_frames": len(baseline.get("regressed_frames") or []),
+        # 画像を見て舵を決めているか。2026-12-23 より前の結果にはない
+        "image_use": (report.get("image_use") or {}).get("by_intent") or {},
     }
 
 

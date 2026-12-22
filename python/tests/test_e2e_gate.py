@@ -242,6 +242,105 @@ def test_a_model_without_metadata_cannot_be_tested(tmp_path: Path):
         gate.onnx_predictor(tmp_path)
 
 
+# ----------------------------------------------------------------------------- 画像を見ているか
+
+
+def make_turns(root: Path, name: str, frames: int = 80) -> Path:
+    """左右の意図を交互に渡し、明るい画像では大きく、暗い画像では切らずに走った記録"""
+    session = root / "raw" / name
+    (session / "images").mkdir(parents=True)
+    with open(session / "labels.jsonl", "w", encoding="utf-8") as f:
+        for i in range(frames):
+            side, bright = ("left", "right")[i % 2], (i // 2) % 2
+            frame = f"frame_{i:06d}.jpg"
+            Image.new("RGB", (160, 120), (200 * bright,) * 3).save(session / "images" / frame)
+            steering = 0.8 * bright * (-1 if side == "left" else 1)
+            record = {"index": i, "frame": frame, "steering": steering, "throttle": 0.5}
+            f.write(json.dumps({**record, "intent": side}) + "\n")
+    return session
+
+
+def always_turning(_model_dir: Path):
+    """意図の向きへ、いつも同じだけ切る。画像は見ない"""
+    return lambda images, intents: np.asarray([0.0, -18.8, 14.1])[np.argmax(intents, axis=1)]
+
+
+def looking(_model_dir: Path):
+    """明るい画像の時だけ、意図の向きへ切る"""
+
+    def predict(images, intents):
+        side = np.asarray([0.0, -25.0, 25.0])[np.argmax(intents, axis=1)]
+        return side * (images.mean(axis=(1, 2, 3)) > 0)
+
+    return predict
+
+
+def trained(tmp_path: Path, name: str, train=("s0",), val=("s1",)) -> Path:
+    model = fake_model(tmp_path, name)
+    path = model / "metadata.json"
+    metadata = json.loads(path.read_text(encoding="utf-8"))
+    metadata["split"] = {"train_sessions": list(train), "val_sessions": list(val)}
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    return model
+
+
+def test_a_model_that_ignores_the_picture_fails_even_if_every_scene_passes(tmp_path: Path):
+    session = make_turns(tmp_path, "s1")
+    model = trained(tmp_path, "v007")
+    # 選んだ場面は、意図の向きへ切るだけで全部合格する
+    cases = [GateCase(str(session), "frame_000002.jpg", LEFT, "left") for _ in range(5)]
+    cases += [GateCase(str(session), "frame_000000.jpg", STRAIGHT, "any") for _ in range(5)]
+    held_out = gate.held_out_sessions(model, [tmp_path / "raw"])
+    assert held_out == [session]
+
+    blind = gate.run_gate(model, cases, predictor_factory=always_turning, held_out=held_out)
+    assert all(frame["passed"] for frame in blind["frames"])
+    assert not blind["passed"] and len(blind["reasons"]) == 2
+    assert "左の意図" in blind["reasons"][0] and "右の意図" in blind["reasons"][1]
+
+    seeing = gate.run_gate(model, cases, predictor_factory=looking, held_out=held_out)
+    assert seeing["passed"], seeing["reasons"]
+    left = seeing["image_use"]["by_intent"]["left"]
+    assert left["frames"] == 40 and left["mae_deg"] < left["blind_mae_deg"]
+    assert any("画像を見ているか（右の意図" in line for line in gate.summary_lines(seeing))
+
+
+@pytest.mark.parametrize(
+    "made, split, expected",
+    [
+        ([], {}, "手元にない"),
+        (["s1"], {"train": ("s0", "s1")}, "手元にない"),  # 学習に使った記録では確かめない
+        (["short"], {"val": ("short",)}, "20 しかありません"),
+    ],
+)
+def test_the_picture_use_must_be_measurable(tmp_path: Path, made, split, expected):
+    for name in made:
+        make_turns(tmp_path, name, 40 if name == "short" else 80)
+    model = trained(tmp_path, "v007", **split)
+    report = gate.run_gate(
+        model,
+        [],
+        criteria=GateCriteria(min_cases=0),
+        predictor_factory=looking,
+        held_out=gate.held_out_sessions(model, [tmp_path / "raw", tmp_path / "missing"]),
+    )
+    assert not report["passed"] and expected in report["reasons"][0]
+
+
+def test_the_check_before_sending_always_measures_the_picture_use(tmp_path: Path, monkeypatch):
+    make_turns(tmp_path, "s1")
+    model = trained(tmp_path, "v007")
+    seen = {}
+
+    def fake_run(*_args, **kwargs):
+        seen.update(kwargs)
+        return {"passed": True}
+
+    monkeypatch.setattr(gate, "run_gate", fake_run)
+    gate.gate_model(model, [tmp_path / "raw"], baseline=None, write=False)
+    assert [path.name for path in seen["held_out"]] == ["s1"]
+
+
 # ----------------------------------------------------------------------------- 比べる元
 
 
