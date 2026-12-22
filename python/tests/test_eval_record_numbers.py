@@ -1,6 +1,6 @@
-"""統合チャットの記録の数字の評価（eval_record_numbers.py）の採点。LLM は呼ばない"""
+"""統合チャットの記録の数字の評価（chat_eval/record_numbers.py）の採点。LLM は呼ばない"""
 
-from src.neuracpu.eval_record_numbers import CASES, HELDOUT, numbers, score
+from src.chat_eval.record_numbers import CASES, HELDOUT, numbers, score
 from src.operator_chat.query import query_prompt
 
 

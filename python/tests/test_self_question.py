@@ -8,8 +8,8 @@ from src.agents.self_examples import ABOUT_CAR, NOT_ABOUT_CAR
 from src.agents.self_question import asks_about_me, may_be_about_me
 from src.agents.window_guide import likely_other_window
 from src.agents.window_meaning import WindowMeaning
+from src.chat_eval.self_questions import PARTS, good
 from src.neuracpu.client import Embedding
-from src.neuracpu.eval_self_questions import PARTS, good
 
 
 class FakeClient:

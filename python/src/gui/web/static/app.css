@@ -166,7 +166,7 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 650; color: var(--ink-2); te
 .stat .value small { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 3px; }
 .stat .foot { color: var(--muted); font-size: 12px; }
 
-/* ---------- MLOps phases（色とアイコンは src/gui/workflows.py の PHASES から渡す） */
+/* ---------- MLOps phases（色とアイコンは src/workflows.py の PHASES から渡す） */
 .ph-icon { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0; vertical-align: middle;
   background: color-mix(in srgb, var(--ph, var(--muted)) 14%, transparent); color: var(--ph, var(--muted)); }
 .ph-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }

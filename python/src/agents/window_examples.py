@@ -1,8 +1,8 @@
 """どちらの窓口の担当かを見分ける例文（window_guide.py が使う）。
 
 足りない言い方が見つかったら、その話題の例文をここに足す（1行に「|」で区切って書く）。
-足した後は `uv run python -m src.neuracpu.eval_window_guide` で測る。eval_window_guide.py の質問は、
-測るためのものなので写さない。
+足した後は `uv run python -m src.chat_eval.window_guide` で測る。
+chat_eval/window_guide.py の質問は、測るためのものなので写さない。
 """
 
 

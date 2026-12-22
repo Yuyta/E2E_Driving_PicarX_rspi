@@ -204,9 +204,9 @@ def create_agent_graph(
             status_client=status_client, memory=memory, places=places, learning=learning
         )
     if selected == ModelPreset.NEURACPU:
-        from src.agents.neuracpu_agent import NeuraCPUAgent
+        from src.agents.research_agent import ResearchAgent
 
-        return NeuraCPUAgent(
+        return ResearchAgent(
             status_client=status_client, memory=memory, places=places, learning=learning
         )
 

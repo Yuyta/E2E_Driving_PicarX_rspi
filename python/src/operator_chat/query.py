@@ -18,7 +18,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
-from src.operator_chat.docs import tokens
+from src.facts.docs import tokens
 from src.operator_chat.records import ACTION_TEXT, SIDE_TEXT, STAGE_TEXT, rate_text, when_text
 
 View = Dict[str, Any]

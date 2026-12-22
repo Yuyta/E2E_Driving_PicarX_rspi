@@ -3,8 +3,8 @@
 PiCar-X の仮想環境で実行する。車は動かない（走行のツールは記録するだけ）。Ollama は要る。
 NeuraCPU は起動しない（検索が使えない状態を作って測る）。
 
-    uv run python -m src.neuracpu.eval_failures
-    uv run python -m src.neuracpu.eval_failures --cases unavailable,timeout
+    uv run python -m src.chat_eval.failures
+    uv run python -m src.chat_eval.failures --cases unavailable,timeout
 
 検索が使えない状態（client.py と errors.py の種類ごと）:
 - not_configured: NEURACPU_URL がこの PC の外を指している
@@ -31,11 +31,11 @@ from typing import Callable, Dict, List, Tuple
 
 from langchain_core.messages import HumanMessage
 
-from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.agents.research_agent import ResearchAgent
+from src.chat_eval.routing import FakeVision
 from src.config import settings
 from src.llm_eval import RecordingTool, eval_places, make_memory, status_client
 from src.neuracpu.client import NeuraCPUClient, loopback_url_error
-from src.neuracpu.eval_routing import FakeVision
 from src.neuracpu.launcher import LocalLauncher
 
 RESULT_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu_bench"
@@ -193,7 +193,7 @@ async def run_case(name: str, directory: Path) -> List[Dict]:
                 tool: RecordingTool(tool, calls)
                 for tool in ("drive_forward", "drive_backward", "steer_wheels", "stop_moving")
             }
-            agent = NeuraCPUAgent(
+            agent = ResearchAgent(
                 search_client=client,
                 status_client=status_client(),
                 memory=memory,

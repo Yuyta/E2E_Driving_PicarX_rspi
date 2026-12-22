@@ -10,13 +10,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from src.agents.graph import create_agent_graph, without_local_only
 from src.agents.local_agent import LocalAgent
 from src.agents.place_talk import CONFIRM_SEC, LOCAL_ONLY, UNREADABLE, PlaceTalk, when_text
+from src.chat_eval.data import ROUTE_CASES
 from src.config import ModelPreset
 from src.e2e.places.graph import PlaceStore
 from src.llm_eval import CASES, COMPOUND_CASES, HELDOUT_CASES
 from src.memory.store import MemoryStore
-from src.neuracpu.eval_data import ROUTE_CASES
 from tests.test_local_agent import make_status_client, make_tools
-from tests.test_neuracpu_agent import make_agent, make_llm, say
+from tests.test_research_agent import make_agent, make_llm, say
 
 
 class Clock:
@@ -346,7 +346,7 @@ async def test_local_agent_learns_without_the_llm(store):
     assert here(store) == "キッチン"
 
 
-async def test_neuracpu_agent_learns_without_the_llm_or_search(store):
+async def test_research_agent_learns_without_the_llm_or_search(store):
     agent = make_agent()
     agent._places = PlaceTalk(store)
     await say(agent, "ここはキッチンだよ")

@@ -112,7 +112,7 @@ function bodyBadge(id, source, changed) {
 
 /* ------------------------------------------------------------------ MLOps phases */
 
-// フェーズの定義（名前、色、アイコン、画面）はサーバー（src/gui/workflows.py の PHASES）から読む。
+// フェーズの定義（名前、色、アイコン、画面）はサーバー（src/workflows.py の PHASES）から読む。
 // ランチャーと同じ色と絵を使う。番号は並び順にだけ使い、画面には出さない
 const phaseById = (id) => state.phases.find((p) => p.id === id);
 const loopPhases = () => state.phases.filter((p) => p.number !== null);
@@ -479,7 +479,7 @@ function nextVersion() {
   return `v${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(3, "0")}`;
 }
 
-/* 引数の文字列 ⇔ フォーム。フォルダやファイルの引数（src/gui/workflows.py の PATH_ARGS）は欄と「選ぶ…」にする */
+/* 引数の文字列 ⇔ フォーム。フォルダやファイルの引数（src/workflows.py の PATH_ARGS）は欄と「選ぶ…」にする */
 function tokenize(text) {
   const out = [];
   const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g;

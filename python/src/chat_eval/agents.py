@@ -2,12 +2,12 @@
 
 PiCar-X の仮想環境で実行する。NeuraCPU の検索サーバーは自動で起動する。
 
-    uv run python -m src.neuracpu.eval_agents
-    uv run python -m src.neuracpu.eval_agents --agents neuracpu --sets car
+    uv run python -m src.chat_eval.agents
+    uv run python -m src.chat_eval.agents --agents neuracpu --sets car
 
 比べる Agent:
 - local: GUI の「ollama/qwen3.5:4b-text」と同じ LocalAgent（従来のローカル LLM）
-- neuracpu: GUI の「NeuraCPU」と同じ NeuraCPUAgent（検索は本物、走行・カメラは記録するだけ）
+- neuracpu: GUI の「NeuraCPU」と同じ ResearchAgent（検索は本物、走行・カメラは記録するだけ）
 - gemini: GUI の「gemini-3.5-flash-lite」と同じ指示・記憶・車体の情報で答える Gemini。
   ツールは実行せず記録する（車は動かない）。架空の評価の発言だけを Google の API に送る
 
@@ -44,8 +44,15 @@ from src.agents.graph import (
 )
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import LocalAgent, message_text
-from src.agents.neuracpu_agent import NeuraCPUAgent, build_examples
+from src.agents.research_agent import ResearchAgent, build_examples, warm_up_models
 from src.agents.window_guide import GUIDE, for_this_window, guide
+from src.chat_eval.data import (
+    GENERAL_QA_HELDOUT,
+    PICARX_QA,
+    PICARX_QA_HELDOUT,
+    UNKNOWN_MARKERS,
+)
+from src.chat_eval.routing import FakeVision
 from src.config import ModelPreset
 from src.llm_eval import (
     CASES,
@@ -61,14 +68,7 @@ from src.llm_eval import (
 )
 from src.llm_factory import LLMFactory
 from src.neuracpu.client import shared_client
-from src.neuracpu.eval_data import (
-    GENERAL_QA_HELDOUT,
-    PICARX_QA,
-    PICARX_QA_HELDOUT,
-    UNKNOWN_MARKERS,
-)
-from src.neuracpu.eval_routing import FakeVision
-from src.neuracpu.ollama_model import ensure_ollama_model, preload_models
+from src.neuracpu.ollama_model import ensure_ollama_model
 
 RESULT_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu_bench"
 # 答えが変わりにくい一般的な知識。モデルが覚えていても、Web で調べても正解にする
@@ -255,7 +255,7 @@ def make_agent(kind: str, memory, tools) -> object:
         return LocalAgent(**common)
     if kind == "gemini":
         return GeminiEvalAgent(memory, tools)
-    return NeuraCPUAgent(search_client=shared_client(), **common)
+    return ResearchAgent(search_client=shared_client(), **common)
 
 
 def recording(memory, calls: List[Tuple[str, dict]]):
@@ -390,7 +390,7 @@ async def warm_up(kind: str, directory: str) -> None:
         await asyncio.to_thread(shared_client().ensure_started)
         await asyncio.to_thread(build_examples, shared_client())
         # GUI がモデルを選んだ時と同じ準備（あいさつは LLM を呼ばないので、別に読み込む）
-        await asyncio.to_thread(preload_models)
+        await asyncio.to_thread(warm_up_models)
     else:
         # GUI と同じく、ほかの AI でも検索サーバーだけは起こし、担当外の案内に意味の近さを使う
         await asyncio.to_thread(shared_client().ensure_started)

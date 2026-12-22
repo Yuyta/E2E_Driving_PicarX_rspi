@@ -3,18 +3,18 @@
 import json
 import sys
 
-from src.agents.neuracpu_agent import ANSWER_PROMPT, NO_SURE_ANSWER, NOT_FOUND
-from src.neuracpu import errors as search_errors
-from src.neuracpu import eval_data
-from src.neuracpu.client import SearchResult, Source
-from src.neuracpu.eval_data import (
+from src.agents.research_agent import ANSWER_PROMPT, NO_SURE_ANSWER, NOT_FOUND
+from src.chat_eval import data as eval_data
+from src.chat_eval.data import (
     PICARX_QA,
     QA_SETS,
     SPOKEN_QA,
     SPOKEN_QA_HELDOUT,
     UNKNOWN_MARKERS,
 )
-from src.neuracpu.eval_evidence import measure, report
+from src.chat_eval.evidence import measure, report
+from src.neuracpu import errors as search_errors
+from src.neuracpu.client import SearchResult, Source
 
 
 def read_like_bench_qa(path):

@@ -21,15 +21,15 @@ from src.agents.learning_talk import (
 )
 from src.agents.local_agent import LocalAgent
 from src.agents.place_talk import LOCAL_ONLY
+from src.chat_eval.agents import CASES as AGENT_CASES
+from src.chat_eval.agents import COMPOUND_CASES, HELDOUT_CASES
+from src.chat_eval.data import ROUTE_CASES
+from src.chat_eval.surfaces import CASES as SURFACE_CASES
 from src.config import ModelPreset
 from src.facts.learning import learning_facts
 from src.memory.store import MemoryStore
-from src.neuracpu.eval_agents import CASES as AGENT_CASES
-from src.neuracpu.eval_agents import COMPOUND_CASES, HELDOUT_CASES
-from src.neuracpu.eval_data import ROUTE_CASES
-from src.neuracpu.eval_surfaces import CASES as SURFACE_CASES
 from tests.test_local_agent import make_llm, make_status_client, make_tools
-from tests.test_neuracpu_agent import make_agent
+from tests.test_research_agent import make_agent
 
 ASKED = {
     MODEL: [
@@ -239,7 +239,7 @@ async def test_local_agent_answers_without_the_llm(learning):
     agent._llm.ainvoke.assert_not_awaited()
 
 
-async def test_neuracpu_agent_answers_without_the_llm_or_search(learning):
+async def test_research_agent_answers_without_the_llm_or_search(learning):
     agent = make_agent()
     agent._learning = learning
     reply = await say(agent, "右と左、どっちによけるのが苦手？")

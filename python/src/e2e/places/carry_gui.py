@@ -36,11 +36,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src import qt_theme as theme
 from src.e2e.places.graph import PlaceError, PlaceStore
 from src.e2e.places.images import VisitWriter, default_images_dir, load_visits
 from src.e2e.places.laps import DEFAULT_LAPS, LAP_SEC, MOVE_SEC, STALE_SEC, LapSession
 from src.e2e.sound import beep
-from src.gui import theme
 from src.picarx_client.client import PicarxClient
 
 POLL_MS = 25

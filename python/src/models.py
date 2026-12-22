@@ -105,6 +105,34 @@ class SafetyReason(str, Enum):
         return cls.UNKNOWN
 
 
+# 期限切れは通常の走行でも起きるので、安全停止としては危険による停止だけを数える
+REPORTED_STOP_REASONS = {
+    "obstacle",
+    "cliff",
+    "distance_unknown",
+    "floor_unknown",
+    "battery_empty",
+    "low_voltage",
+    "overheated",
+}
+# 停止や走行拒否の理由を、人に伝える言葉（会話、記憶、画面で同じ言葉を使う）
+REASON_TEXT = {
+    SafetyReason.EMERGENCY_STOP.value: "緊急停止中",
+    SafetyReason.OBSTACLE.value: "障害物が近い",
+    SafetyReason.CLIFF.value: "段差を検知",
+    SafetyReason.DISTANCE_UNKNOWN.value: "距離が不明",
+    SafetyReason.FLOOR_UNKNOWN.value: "床センサーが不明",
+    SafetyReason.CLIFF_UNCALIBRATED.value: "段差の校正が未完了",
+    SafetyReason.REFLEX_STALLED.value: "安全監視が停止している",
+    SafetyReason.TTL_EXPIRED.value: "指令の期限切れ",
+    SafetyReason.CAMERA_TURNED.value: "カメラが横を向いている",
+    SafetyReason.BATTERY_EMPTY.value: "電池切れが近い",
+    SafetyReason.LOW_VOLTAGE.value: "電源の電圧が低い",
+    SafetyReason.OVERHEATED.value: "熱くなりすぎた",
+    SafetyReason.UNKNOWN.value: "車体が止めている（理由は不明）",
+}
+
+
 class DistanceStatus(BaseModel):
     cm: Optional[float] = Field(default=None, description="古い、または読めない時は None")
     age_ms: Optional[int] = None

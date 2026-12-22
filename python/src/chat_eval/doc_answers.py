@@ -1,12 +1,12 @@
 """資料の質問（書いた形と声の形）を統合チャットに聞き、答えに正しい値があるかを測る。
 
-eval_evidence.py は根拠に答えが残るかを測る。ここは、統合チャットの答えそのものを見る
+chat_eval/evidence.py は根拠に答えが残るかを測る。ここは、統合チャットの答えそのものを見る
 （ROADMAP の「声の形の質問で、根拠ではなく答えの正しさを測る」。2026-12-19）。
-質問は eval_data.py の QA_SETS。期待する語のどれかが答えにあれば正解、期待する語がない質問は
-「分かりません」などと答えれば正解。記録は本物、車体の状態は固定の値（eval_surfaces.py と同じ）。
+質問は chat_eval/data.py の QA_SETS。期待する語のどれかが答えにあれば正解、期待する語がない質問は
+「分かりません」などと答えれば正解。記録は本物、車体の状態は固定の値（chat_eval/surfaces.py と同じ）。
 
-    uv run python -m src.neuracpu.eval_doc_answers            # PC の中の AI（外へ送らない）
-    uv run python -m src.neuracpu.eval_doc_answers --model gemini --sets spoken
+    uv run python -m src.chat_eval.doc_answers            # PC の中の AI（外へ送らない）
+    uv run python -m src.chat_eval.doc_answers --model gemini --sets spoken
 
 Gemini で測る時は、無料枠（1日500回）を利用者のチャットと分け合うので、質問の数（54）を
 確かめてから。held-out の組（*-heldout）は、資料、設定、規則を直すのに使わない。
@@ -19,8 +19,8 @@ import sys
 import time
 from typing import Any, Dict, List, Sequence
 
-from src.neuracpu.eval_data import QA_SETS, UNKNOWN_MARKERS
-from src.neuracpu.eval_surfaces import RESULT_DIR, ask_operator
+from src.chat_eval.data import QA_SETS, UNKNOWN_MARKERS
+from src.chat_eval.surfaces import RESULT_DIR, ask_operator
 
 
 def correct(reply: str, expect: Sequence[str]) -> bool:

@@ -38,7 +38,7 @@ from src.agents.window_meaning import (
 
 CACHE_FILE = DATA_DIR / "intent_examples.npz"
 # 文字の判定の正則化と、埋め込みの点数に掛ける重み。例文の交差検証（5つに分ける）で選んだ
-# （src/neuracpu/eval_intent.py、2026-12-19）。文字だけ 67%、埋め込みも使うと 74%
+# （src/chat_eval/intent.py、2026-12-19）。文字だけ 67%、埋め込みも使うと 74%
 CHAR_RIDGE = 0.3
 MEANING_WEIGHT = 1.0
 # 段2で判定器に任せる時の、誤りの上限（交差検証で、その種類を選んだ時に外れる割合）

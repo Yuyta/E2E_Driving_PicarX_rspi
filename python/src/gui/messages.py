@@ -5,8 +5,7 @@ from typing import Optional
 
 import httpx
 
-from src.agents.body_context import REASON_TEXT
-from src.models import RobotStatus
+from src.models import REASON_TEXT, RobotStatus
 
 ROBOT = "PiCar-X"
 YOU = "あなた"

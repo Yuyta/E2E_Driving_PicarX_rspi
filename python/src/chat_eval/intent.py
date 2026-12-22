@@ -1,14 +1,14 @@
 """1つの判定器（agents/intent_judge.py）を、今の規則と同じ質問で比べる。LLM は使わない。
 
-    uv run python -m src.neuracpu.eval_intent             # 文字の並びだけ
-    uv run python -m src.neuracpu.eval_intent --meaning   # NeuraCPU の検索サーバーの埋め込みも使う
+    uv run python -m src.chat_eval.intent             # 文字の並びだけ
+    uv run python -m src.chat_eval.intent --meaning   # NeuraCPU の検索サーバーの埋め込みも使う
 
 1. 例文の中の交差検証（5つに分ける）で、種類の正解率と、埋め込みの重みを見る
 2. 今ある評価の質問を、今の規則と判定器の両方に聞く。判定器は種類を1つ返すので、
    規則の問いに合わせて読み替える
-   - 担当の案内（eval_window_guide の1〜7つ目）: 種類が operator なら案内
-   - この車の質問（eval_self_questions）: self_spec か this_screen ならこの車の質問
-   - 今の状態（eval_state_questions）: state なら今の状態の質問
+   - 担当の案内（chat_eval/window_guide の1〜7つ目）: 種類が operator なら案内
+   - この車の質問（chat_eval/self_questions）: self_spec か this_screen ならこの車の質問
+   - 今の状態（chat_eval/state_questions）: state なら今の状態の質問
 
 判定器の例文は、評価の質問を写していない（tests/test_intent_judge.py）。今の規則は、1〜7つ目と
 seen、dev を見ながら直してきたので、規則に有利な比べ方である。test の組だけが両方に初めての質問。
@@ -225,7 +225,7 @@ def cross_validate(rows, vectors: Optional[np.ndarray]) -> Dict[tuple, Tuple[int
 
 
 def _window_sets():
-    from src.neuracpu import eval_window_guide as w
+    from src.chat_eval import window_guide as w
 
     names = ("HELDOUT", "SECOND", "THIRD", "FOURTH", "FIFTH", "SIXTH", "SEVENTH")
     for number, name in enumerate(names, 1):
@@ -233,7 +233,7 @@ def _window_sets():
 
 
 def _self_sets():
-    from src.neuracpu import eval_self_questions as s
+    from src.chat_eval import self_questions as s
 
     for part, groups in s.PARTS.items():
         yes = [q[0] if isinstance(q, tuple) else q for k in ("unknown", "known") for q in groups[k]]
@@ -242,7 +242,7 @@ def _self_sets():
 
 
 def _state_sets():
-    from src.neuracpu import eval_state_questions as st
+    from src.chat_eval import state_questions as st
 
     for part, groups in st.PARTS.items():
         yield f"今の状態 {part}", groups["now"], groups["other"]

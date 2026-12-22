@@ -1,6 +1,6 @@
 """統合チャットが、記録の値の質問に LLM を通さず答えられるか（operator_chat/exact.py）を測る質問。
 
-    uv run python -m src.neuracpu.eval_records
+    uv run python -m src.chat_eval.records
 
 ANSWER は、今の記録から期待する話題。NOT_EXACT は、値だけでは答えにならない質問で、LLM に任せる。
 どちらも exact.py を書く前に書いて固定した（2026-12-16）。外した質問に合わせて直した時は、新しい組を作る。

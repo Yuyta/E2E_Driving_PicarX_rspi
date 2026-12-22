@@ -1,7 +1,7 @@
 """ロボットとの会話で、担当外の質問を案内できるか（window_guide.py）を測る質問。LLM は使わない。
 
-    uv run python -m src.neuracpu.eval_window_guide
-    uv run python -m src.neuracpu.eval_window_guide --meaning   # 意味の近さも使う
+    uv run python -m src.chat_eval.window_guide
+    uv run python -m src.chat_eval.window_guide --meaning   # 意味の近さも使う
 
 HELDOUT は、判定の例文（agents/window_examples.py）を書く前に書いて固定した（2026-12-16）。
 例文に写したり、外した質問を見て例文やしきい値を直したりしない。直した時は新しい組を作る。

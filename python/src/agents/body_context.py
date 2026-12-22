@@ -8,7 +8,7 @@ from typing import Iterable, List, Optional
 
 from src.agents.other_things import OTHER_THINGS
 from src.facts.body import read_body, read_status, recent_stop_reasons
-from src.models import RobotStatus, SafetyEvent, SafetyReason
+from src.models import REASON_TEXT, RobotStatus, SafetyEvent, SafetyReason
 from src.picarx_client.client import PicarxClient
 
 UNKNOWN = "不明"
@@ -19,21 +19,6 @@ MODE_TEXT = {
     "forward": "前進中",
     "backward": "後退中",
     "emergency_stop": "緊急停止中（解除するまで走行できない）",
-}
-REASON_TEXT = {
-    SafetyReason.EMERGENCY_STOP.value: "緊急停止中",
-    SafetyReason.OBSTACLE.value: "障害物が近い",
-    SafetyReason.CLIFF.value: "段差を検知",
-    SafetyReason.DISTANCE_UNKNOWN.value: "距離が不明",
-    SafetyReason.FLOOR_UNKNOWN.value: "床センサーが不明",
-    SafetyReason.CLIFF_UNCALIBRATED.value: "段差の校正が未完了",
-    SafetyReason.REFLEX_STALLED.value: "安全監視が停止している",
-    SafetyReason.TTL_EXPIRED.value: "指令の期限切れ",
-    SafetyReason.CAMERA_TURNED.value: "カメラが横を向いている",
-    SafetyReason.BATTERY_EMPTY.value: "電池切れが近い",
-    SafetyReason.LOW_VOLTAGE.value: "電源の電圧が低い",
-    SafetyReason.OVERHEATED.value: "熱くなりすぎた",
-    SafetyReason.UNKNOWN.value: "車体が止めている（理由は不明）",
 }
 
 UNAVAILABLE_CONTEXT = (

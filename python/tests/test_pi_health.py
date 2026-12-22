@@ -2,10 +2,9 @@
 
 import httpx
 
-from src.agents.body_context import REASON_TEXT
 from src.e2e import pi_headroom
 from src.memory.events import summarize_event
-from src.models import BlockedStatus, HealthReport, SafetyEvent, SafetyReason
+from src.models import REASON_TEXT, BlockedStatus, HealthReport, SafetyEvent, SafetyReason
 
 
 def _event(kind, reason=None):

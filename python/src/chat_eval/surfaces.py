@@ -13,8 +13,8 @@
 学習やデータの数字は変わるので、正解を固定せず、Control Center の概要と同じ元（src/facts/overview.py）
 から測る時に求める。走行・カメラは記録するだけの偽物で、車は動かない。
 
-    uv run python -m src.neuracpu.eval_surfaces
-    uv run python -m src.neuracpu.eval_surfaces --agents neuracpu,gemini
+    uv run python -m src.chat_eval.surfaces
+    uv run python -m src.chat_eval.surfaces --agents neuracpu,gemini
 
 gemini を選ぶと質問を Google の API に送る。質問はすべて架空で、正解の数字は送らない。
 """
@@ -316,9 +316,9 @@ def measurable(case: SurfaceCase, facts: Dict[str, str], agent: str = "") -> boo
 
 async def ask_operator(model: str, text: str) -> Tuple[str, List[str], float, str]:
     """統合チャットに聞く。記録は本物、車体の状態は固定の値、緊急停止は記録するだけ"""
+    from src.chat_eval.agents import status_client
     from src.facts.overview import Overview
     from src.models import RobotStatus
-    from src.neuracpu.eval_agents import status_client
     from src.operator_chat.chat import NEAR_NOTE, OperatorChat
 
     calls: List[str] = []
@@ -358,7 +358,7 @@ def rescore(path: Path, facts: Dict[str, str]) -> Dict[str, Any]:
 
 
 async def run(agent: str, facts: Dict[str, str], directory: str) -> List[Dict[str, Any]]:
-    from src.neuracpu.eval_agents import run_single
+    from src.chat_eval.agents import run_single
 
     rows = []
     for index, case in enumerate(c for c in CASES if measurable(c, facts, agent)):
@@ -409,8 +409,8 @@ def summarize(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 async def main_async(agents: List[str], facts: Dict[str, str]) -> Dict[str, Any]:
+    from src.chat_eval.agents import warm_up
     from src.neuracpu.client import shared_client
-    from src.neuracpu.eval_agents import warm_up
 
     report = {"created": time.strftime("%Y-%m-%d %H:%M:%S"), "summary": {}, "rows": {}}
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
