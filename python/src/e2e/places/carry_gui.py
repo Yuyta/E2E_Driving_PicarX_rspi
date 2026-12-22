@@ -188,12 +188,7 @@ class CarryWindow(QMainWindow):
         self.combo.setInsertPolicy(QComboBox.NoInsert)
         self.combo.lineEdit().setPlaceholderText("選ぶか、新しい部屋の名前を書く")
         self.combo.currentTextChanged.connect(self._show_history)
-        pick = QHBoxLayout()
-        pick.addWidget(self.combo, 1)
-        self.btn_places = QPushButton("一覧 ▾")
-        self.btn_places.clicked.connect(self.combo.showPopup)
-        pick.addWidget(self.btn_places)
-        form.addLayout(pick)
+        form.addWidget(self.combo)
         self.lbl_history = QLabel()
         self.lbl_history.setObjectName("hint")
         self.lbl_history.setWordWrap(True)
@@ -346,7 +341,7 @@ class CarryWindow(QMainWindow):
         self._show_history(self.combo.currentText())
 
     def _set_editable(self, on: bool) -> None:
-        for widget in (self.combo, self.btn_places, self.spin, self.btn_less, self.btn_more):
+        for widget in (self.combo, self.spin, self.btn_less, self.btn_more):
             widget.setEnabled(on)
 
     # ------------------------------------------------------------------ 表示の更新
