@@ -43,3 +43,23 @@ def test_compress_history_keeps_tool_calls_with_their_results():
     assert "【過去の対話要約】" in compressed[0].content
     assert isinstance(compressed[1], HumanMessage)
     assert not any(isinstance(message, ToolMessage) for message in compressed)
+
+
+def test_old_turns_are_words_not_data():
+    turn = [
+        HumanMessage(content="前の距離を測って"),
+        AIMessage(content="", tool_calls=[{"name": "measure", "args": {}, "id": "x"}]),
+        ToolMessage(content="{'distance_cm': 45.2}", tool_call_id="x"),
+        AIMessage(
+            content=[{"type": "text", "text": "45センチです。", "extras": {"signature": "Ep"}}]
+        ),
+    ]
+    lines = TokenOptimizer().compress_history(turn * 5)[0].content.splitlines()
+    assert lines[1:3] == ["- User: 前の距離を測って", "- Bot: 45センチです。"]
+    assert set(lines[1:]) == set(lines[1:3])
+
+
+def test_a_cut_sentence_is_marked():
+    long = "あ" * 80
+    messages = [HumanMessage(content=long), AIMessage(content="はい")] * 6
+    assert f"- User: {'あ' * 50}…" in TokenOptimizer().compress_history(messages)[0].content
