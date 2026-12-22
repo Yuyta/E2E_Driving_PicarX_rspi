@@ -395,10 +395,12 @@ mod tests {
     /// 1秒ごとに1枚。`seconds` 秒まで走っていた
     fn recorder(dir: &Path, t0: Instant, seconds: u64, moving: bool) -> Recorder {
         let recorder = Recorder::new(dir.to_path_buf());
-        let moments = &mut lock(&recorder.inner).moments;
-        for s in 0..=seconds {
-            let at = t0 + Duration::from_secs(s);
-            moments.push_back(moment(at, moving, Some(b"jpeg")));
+        {
+            let mut inner = lock(&recorder.inner);
+            for s in 0..=seconds {
+                let at = t0 + Duration::from_secs(s);
+                inner.moments.push_back(moment(at, moving, Some(b"jpeg")));
+            }
         }
         recorder
     }
