@@ -24,6 +24,7 @@ from src.agents.claims import false_claim
 from src.agents.clock import clock_answer
 from src.agents.intent_judge import guide_for_turn
 from src.agents.learning_talk import LearningTalk
+from src.agents.motion_guard import motion_guard
 from src.agents.place_talk import (
     LOCAL_ONLY,
     TEACH_ME,
@@ -185,7 +186,8 @@ def fixed_reply(
 ) -> Optional[Tuple[str, Reply]]:
     """LLM を呼ばずに決まる返事と、その種類。どの AI でも、会話の最初にここを通る。
 
-    場所、自分の学習状況、担当外の質問の案内、日付と時刻。どれでもなければ None
+    場所、自分の学習状況、向きの決まらない指示と危ない指示、担当外の質問の案内、日付と時刻。
+    どれでもなければ None
     """
     place = places.handle(text)
     if place is not None:
@@ -193,6 +195,9 @@ def fixed_reply(
     answer = learning.handle(text)
     if answer is not None:
         return "learning", Reply(answer, local_only=True)
+    asked = motion_guard(text)
+    if asked is not None:
+        return "motion_guard", Reply(asked)
     # 判定器が自信を持った時はその種類で、なければ規則で決める（intent_judge.py、段2）
     guided = guide_for_turn(text)
     if guided is not None:
