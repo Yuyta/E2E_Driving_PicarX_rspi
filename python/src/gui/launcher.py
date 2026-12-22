@@ -33,6 +33,7 @@ from src.workflows import (
     PATH_ARGS,
     PHASES,
     WORKFLOWS,
+    WORKFLOWS_BY_ID,
     Phase,
     Workflow,
     join_path_args,
@@ -42,6 +43,12 @@ from src.workflows import (
 
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 WEB_PORT = 8765
+# いつも使う画面。一覧を探さずに、上の大きいボタンからすぐ開ける
+DAILY = (
+    ("app", "話す・動かす"),
+    ("collector", "運転してデータを集める"),
+    ("data_viewer", "集めたデータを見る"),
+)
 
 __all__ = ["WORKFLOWS", "Workflow", "LauncherWindow"]
 
@@ -101,6 +108,7 @@ class WorkflowCard(QFrame):
     def __init__(self, workflow: Workflow, launch, color: str = theme.BORDER):
         super().__init__()
         self.setObjectName("workflowCard")
+        self.workflow = workflow
         # 左の色の帯で、どのフェーズのツールかが分かるようにする
         self.setStyleSheet(f"#workflowCard {{ border-left: 4px solid {color}; }}")
         layout = QHBoxLayout(self)
@@ -122,6 +130,12 @@ class WorkflowCard(QFrame):
         layout.addLayout(text_layout, 1)
         button.setFixedSize(116, 36)
         layout.addWidget(button)
+
+
+def matches(workflow: Workflow, words: str) -> bool:
+    """名前、説明、モジュール名に、空白で区切った語が全部あるか"""
+    text = f"{workflow.title} {workflow.description} {workflow.module}".lower()
+    return all(word in text for word in words.lower().split())
 
 
 class ArgumentsDialog(QDialog):
@@ -235,7 +249,7 @@ class ArgumentsDialog(QDialog):
 class LauncherWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("PiCar-X Control Center")
+        self.setWindowTitle("PiCar-X ランチャー")
         self.resize(1080, 860)
         self.setMinimumSize(760, 620)
         self.processes: list[QProcess] = []
@@ -247,19 +261,39 @@ class LauncherWindow(QMainWindow):
         layout = QVBoxLayout(root)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(12)
-        header = QLabel("PiCar-X Control Center")
-        header.setObjectName("header")
-        web_button = QPushButton("Control Center を開く")
-        web_button.setObjectName("primary")
-        web_button.setToolTip("モデル・データ・デプロイ・ジョブを管理する画面")
-        web_button.clicked.connect(self._open_web)
+        header = QLabel("PiCar-X ランチャー")
+        header.setObjectName("launcherTitle")
         header_row = QHBoxLayout()
         header_row.addWidget(header)
         header_row.addStretch(1)
-        header_row.addWidget(web_button)
         layout.addLayout(header_row)
+
+        # いつも使う4つ
+        daily = QHBoxLayout()
+        daily.setSpacing(12)
+        for workflow_id, purpose in DAILY:
+            workflow = WORKFLOWS_BY_ID[workflow_id]
+            daily.addWidget(
+                self._daily_button(
+                    purpose, workflow.title, lambda _=False, w=workflow: self._launch(w)
+                )
+            )
+        web_button = self._daily_button("記録・モデルを管理する", "Control Center", self._open_web)
+        web_button.setToolTip("モデル・データ・デプロイ・ジョブを管理する画面（ブラウザで開く）")
+        daily.addWidget(web_button)
+        layout.addLayout(daily)
+
         # 開発の流れ（MLOps のフェーズ）を1行で見せる。下の区分も同じ順番と色
         layout.addWidget(PhaseFlow())
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("ツールを探す（例: 学習、電池、地図）")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        layout.addWidget(self.search)
+        self.no_match = QLabel("見つかりません。別の言葉で探すか、欄を空にすると全部出ます")
+        self.no_match.setObjectName("muted")
+        self.no_match.hide()
+        layout.addWidget(self.no_match)
 
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(14)
@@ -270,7 +304,8 @@ class LauncherWindow(QMainWindow):
             for phase in PHASES
             if (entries := workflows_in(phase.id))
         ]
-        self.columns = 0
+        self.words = ""
+        self.shown = None
         self._arrange(3)
         content = QWidget()
         content.setLayout(self.grid)
@@ -292,7 +327,9 @@ class LauncherWindow(QMainWindow):
         self.setStyleSheet(
             theme.APP_STYLE
             + f"""
-            #header {{ font-size: 26px; font-weight: 700; }}
+            #launcherTitle {{ font-size: 24px; font-weight: 700; }}
+            QPushButton#daily {{ text-align: left; padding: 10px 16px; min-height: 44px;
+                border-radius: 10px; font-size: 14px; font-weight: 700; }}
             #muted {{ color: {theme.MUTED}; }}
             #sectionTitle {{ font-size: 16px; font-weight: 650; color: {theme.TEXT}; }}
             #phaseFlow {{ background: {theme.SURFACE}; border: 1px solid {theme.BORDER};
@@ -317,21 +354,43 @@ class LauncherWindow(QMainWindow):
             """
         )
 
+    @staticmethod
+    def _daily_button(purpose: str, title: str, action) -> QPushButton:
+        """することを先に、画面の名前を後に書いた大きいボタン"""
+        button = QPushButton(f"{purpose}\n{title}")
+        button.setObjectName("daily")
+        button.clicked.connect(action)
+        return button
+
+    def _filter(self, words: str):
+        self.words = words.strip()
+        self._arrange(self.shown[0])
+
     def _arrange(self, columns: int):
-        if columns == self.columns:
+        if (columns, self.words) == self.shown:
             return
-        self.columns = columns
+        self.shown = (columns, self.words)
         while self.grid.count():  # 置き場所だけを外す（カードはそのまま使う）
             self.grid.takeAt(0)
         for col in range(3):
             self.grid.setColumnStretch(col, 1 if col < columns else 0)
         row = 0
         for header, cards in self.sections:
+            found = [card for card in cards if matches(card.workflow, self.words)]
+            header.setVisible(bool(found))
+            for card in cards:
+                card.setVisible(card in found)
+            if not found:
+                continue
             self.grid.addWidget(header, row, 0, 1, columns)
             row += 1
-            for i, card in enumerate(cards):
+            for i, card in enumerate(found):
                 self.grid.addWidget(card, row + i // columns, i % columns)
-            row += (len(cards) + columns - 1) // columns
+            row += (len(found) + columns - 1) // columns
+        # 残りの高さは最後の行が受け持つ（少ない時にカードが縦に伸びないように）
+        for index in range(self.grid.rowCount() + 1):
+            self.grid.setRowStretch(index, 1 if index == row else 0)
+        self.no_match.setVisible(row == 0)
 
     def resizeEvent(self, event):
         # 狭い時は2列にして、カードが右へはみ出さないようにする
@@ -360,6 +419,11 @@ class LauncherWindow(QMainWindow):
             )
             if answer != QMessageBox.Yes:
                 return
+
+        # 引数のない画面は、設定を聞かずにすぐ開く
+        if workflow.kind == "window" and not workflow.arguments and not workflow.examples:
+            self._start(workflow.title, workflow.module, [])
+            return
 
         dialog = ArgumentsDialog(workflow, self)
         if dialog.exec() != QDialog.Accepted:
@@ -395,14 +459,16 @@ class LauncherWindow(QMainWindow):
         process.readyReadStandardError.connect(
             lambda p=process, name=title: self._append_output(name, p.readAllStandardError())
         )
-        process.finished.connect(lambda *_args, p=process: self._reap(p))
+        process.finished.connect(
+            lambda code, status, p=process, name=title: self._finished(name, code, status, p)
+        )
         process.errorOccurred.connect(
             lambda _error, p=process, name=title: self.log.append(
                 f"起動エラー ({name}): {p.errorString()}"
             )
         )
         self.processes.append(process)
-        self.log.append(f"▶ {title}: {module}")
+        self.log.append(f"▶ {title}: 始めました（{module}）")
         process.start()
         return process
 
@@ -410,6 +476,15 @@ class LauncherWindow(QMainWindow):
         output = bytes(data).decode("utf-8", errors="replace").strip()
         if output:
             self.log.append(f"[{name}] {output}")
+
+    def _finished(self, name: str, code: int, status, process: QProcess):
+        if status == QProcess.NormalExit and code == 0:
+            self.log.append(f"✓ {name}: 終わりました")
+        else:
+            self.log.append(
+                f"✗ {name}: 途中で止まりました（終了コード {code}）。上の出力を見てください"
+            )
+        self._reap(process)
 
     def _reap(self, process: QProcess):
         if process in self.processes:
