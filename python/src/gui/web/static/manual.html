@@ -610,7 +610,7 @@
 
   <div class="tool" id="tool-memory_summarize">
     <h4>会話の要約を作る <code>src.memory.summarize</code></h4>
-    <p class="when"><b>使う場面</b>: 会話をたくさんした後、PC を使っていない時に。終わった会話を短くまとめておくと、「先週何を話した？」に答えやすくなります。PC の中の AI で作り、外へは送りません。1つの会話に1〜2分かかります。</p>
+    <p class="when"><b>使う場面</b>: 会話をたくさんした後、PC を使っていない時に。終わった会話を短くまとめておくと、「先週何を話した？」に答えやすくなります。PC の中の AI で作り、外へは送りません。1つの会話に数秒かかります（最初だけ、モデルの読み込みを待ちます）。</p>
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>--limit</code></td><td>1回に要約する会話の数</td><td><code>10</code></td></tr>
       <tr><td><code>--list</code></td><td>要約を作らず、今までの要約を見る</td><td>なし</td></tr>

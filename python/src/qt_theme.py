@@ -29,7 +29,6 @@ GOOD_INK = "#006300"
 GOOD_SOFT = "#e5f4e5"
 WARN_STRONG = "#fab219"
 CAMERA_BG = "#101214"
-SIDEBAR = "#15171c"
 USED = "#1baf7a"
 UNUSED = "#d6d5ce"
 

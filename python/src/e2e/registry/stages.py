@@ -25,12 +25,6 @@ DEPLOYMENTS_ENV = "PICARX_DEPLOYMENTS_FILE"
 
 STAGES = ("candidate", "approved", "rejected", "archived")
 DEFAULT_STAGE = "candidate"
-STAGE_LABELS = {
-    "candidate": "候補",
-    "approved": "有効",
-    "rejected": "却下",
-    "archived": "廃止",
-}
 
 
 class StageError(ValueError):

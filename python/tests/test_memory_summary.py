@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta, timezone
 
 from src.memory.store import MemoryStore
-from src.memory.summarize import CHUNK_CHARS, chunks, run, supported
+from src.memory.summarize import CHUNK_CHARS, chunks, clean, run, supported
 
 TALK = [
     ("user", "週末に金沢へ旅行に行くんだ"),
@@ -31,6 +31,20 @@ def test_a_sentence_must_be_backed_by_the_conversation():
     assert not supported("ユーザーは京都へ旅行に行く。", source)
     assert not supported("旅行は3日間。", source)
     assert not supported("そうです。", source)
+
+
+def test_a_paraphrase_counts_only_when_the_conversation_says_so():
+    moving = "ユーザー: ベッドを窓際に動かしたい"
+    assert supported("ベッドを窓際に移動する予定。", moving)
+    refused = "ユーザー: キッチンまで行ってきて\n車: 場所が分からないので行けません"
+    assert not supported("車はキッチンへ移動した。", refused)
+
+
+def test_the_users_first_person_is_not_read_as_the_car():
+    source = "ユーザー: 私は図書館まで歩く\n車: 気をつけて"
+    assert clean("私は図書館まで歩く。午後 3 時だ。", source) == ["ユーザーは図書館まで歩く。"]
+    # 車も「私」と言った会話では、だれのことか分からない文を残さない
+    assert clean("私は図書館まで歩く。", source + "\n車: 私は家で待ちます") == []
 
 
 def test_summary_keeps_only_backed_sentences_and_is_found_later(tmp_path):
