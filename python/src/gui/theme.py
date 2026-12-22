@@ -110,7 +110,7 @@ QLabel#pill[level="warn"] {{ background: {WARN_SOFT}; color: {WARN}; border-colo
 QLabel#pill[level="bad"] {{ background: {DANGER}; color: white; border-color: {DANGER}; }}
 QLabel#pill[level="accent"] {{ background: {ACCENT_SOFT}; color: {ACCENT_HOVER};
     border-color: {ACCENT_SOFT}; }}
-QLabel[level="bad"] {{ color: {DANGER}; }}
+QLabel[level="bad"], QLabel#hint[level="bad"] {{ color: {DANGER}; }}
 QLabel[level="accent"] {{ color: {ACCENT}; }}
 /* カメラ */
 QLabel#cameraView {{ background: {CAMERA_BG}; color: #8d93a0; border-radius: 10px; }}
@@ -141,6 +141,15 @@ QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 def set_level(widget, level: str = "") -> None:
     """状態の色を変える（good / warn / bad / accent / 空）。スタイルを当て直す"""
     widget.setProperty("level", level)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+def set_object_name(widget, name: str) -> None:
+    """ボタンの種類（primary など）を変える。スタイルを当て直す"""
+    if widget.objectName() == name:
+        return
+    widget.setObjectName(name)
     widget.style().unpolish(widget)
     widget.style().polish(widget)
 

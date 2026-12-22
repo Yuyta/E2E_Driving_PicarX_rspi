@@ -4,6 +4,7 @@ import threading
 import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import numpy as np
 import pytest
 
@@ -14,9 +15,11 @@ from PySide6.QtCore import QEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QPushButton, QScrollArea  # noqa: E402
 
 from src.config import ModelPreset  # noqa: E402
+from src.gui import messages  # noqa: E402
 from src.gui.app import LOCAL_AGENT_TIMEOUT_SEC, PicarxMainWindow  # noqa: E402
 from src.gui.async_runner import AsyncRunner  # noqa: E402
 from src.memory.store import MemoryStore  # noqa: E402
+from src.models import MIN_MOVING_SPEED, DriveDirection, RobotStatus  # noqa: E402
 from src.voice.listener import SAMPLE_RATE, TOO_QUIET, Transcript  # noqa: E402
 
 
@@ -39,11 +42,31 @@ def test_async_runner_close_cancels_pending_work():
     assert future.cancelled()
 
 
+def robot_status(emergency=False, blocked=None, cm=100.0):
+    return RobotStatus.model_validate(
+        {
+            "mode": "emergency_stop" if emergency else "idle",
+            "emergency_stop": emergency,
+            "steer_angle": 0,
+            "blocked": {"forward": blocked, "backward": blocked},
+            "sensors": {
+                "distance": {"cm": cm, "age_ms": 20},
+                "floor": {"values": [900, 910, 905], "cliff": [False] * 3, "age_ms": 20},
+                "battery": {"voltage": 7.86, "percent": 72, "age_ms": 100},
+            },
+            "cliff": {"guard_enabled": True},
+            "reflex": {"hz": 40, "max_interval_ms": 30},
+            "camera": {"running": True, "fps": 30, "frames": 1},
+            "latest_event_id": 0,
+        }
+    )
+
+
 @pytest.fixture
 def window():
     app = QApplication.instance() or QApplication([])
     client = MagicMock()
-    client.get_ultrasonic = AsyncMock(return_value=100.0)
+    client.get_status = AsyncMock(return_value=robot_status())
     client.get_camera_snapshot = AsyncMock(side_effect=RuntimeError("no camera"))
     client.speak = AsyncMock(return_value=True)
     # VLM の読み込みと先読みは、本物の Ollama と Pi に行かないよう偽物にする
@@ -80,39 +103,34 @@ def wait_until(predicate, app, timeout=2.0):
     return False
 
 
-def test_camera_controls_do_not_overlap_in_scrollable_column(window):
+def test_controls_do_not_overlap_and_fit_the_default_window(window):
     win, _, app = window
     scroll = win.findChild(QScrollArea, "controlColumnScrollArea")
     camera = win.findChild(QGroupBox, "cameraGroup")
     preview = win.findChild(QLabel, "cameraPreview")
-    snapshot = win.findChild(QPushButton, "snapshotButton")
     groups = [
         win.findChild(QGroupBox, name)
         for name in (
-            "modelSelectionGroup",
             "cameraGroup",
-            "sensorGroup",
             "manualControlsGroup",
         )
     ]
     assert scroll is not None and camera is not None
-    assert preview is not None and snapshot is not None
+    assert preview is not None
     assert all(groups)
 
     win.resize(980, 700)
     win.show()
     app.processEvents()
-    assert not preview.geometry().intersects(snapshot.geometry())
-    assert preview.geometry().bottom() < snapshot.geometry().top()
     for index, first in enumerate(groups):
         for second in groups[index + 1 :]:
             assert not first.geometry().intersects(second.geometry())
     assert scroll.verticalScrollBar().maximum() > 0
 
+    # 最初に開く大きさでは、手動操作までスクロールせずに見える
     win.resize(1180, 820)
     app.processEvents()
-    assert not preview.geometry().intersects(snapshot.geometry())
-    assert preview.geometry().bottom() < snapshot.geometry().top()
+    assert scroll.verticalScrollBar().maximum() == 0
 
 
 def test_emergency_stop_reaches_robot_while_agent_is_busy(window):
@@ -187,7 +205,7 @@ def test_memory_failure_does_not_stop_the_chat(window):
     win, _, app = window
     with patch("src.gui.app.get_memory_store", side_effect=OSError("disk full")):
         win._remember_turn("こんにちは", "こんにちは")
-    assert wait_until(lambda: "Memory Error" in win.chat_history.toPlainText(), app)
+    assert wait_until(lambda: "記憶に保存できません" in win.chat_history.toPlainText(), app)
 
 
 def fake_graph(*results):
@@ -415,10 +433,14 @@ def test_emergency_stop_status_survives_telemetry_poll_until_reset(window):
     win._on_emergency_stop()
     assert wait_until(lambda: "緊急停止" in win.lbl_safety.text(), app)
 
-    client.get_ultrasonic.reset_mock()
+    # 停止の前に聞いた古い状態が後から届いても、表示は戻らない
+    win._show_status(robot_status(), win._emergency_changed_at - 1)
+    assert win.lbl_distance.text() == "100 cm"
+    assert "緊急停止" in win.lbl_safety.text()
+
+    client.get_status.return_value = robot_status(emergency=True, cm=50.0)
     win._poll_telemetry()
-    assert wait_until(lambda: client.get_ultrasonic.await_count == 1, app)
-    assert wait_until(lambda: win.lbl_distance.text() == "100.0 cm", app)
+    assert wait_until(lambda: win.lbl_distance.text() == "50 cm", app)
     assert "緊急停止" in win.lbl_safety.text()
 
     win._on_emergency_reset()
@@ -458,7 +480,7 @@ def test_speech_failure_is_shown_not_raised(window):
     win, client, app = window
     client.speak = AsyncMock(side_effect=RuntimeError("TTS生成エラー"))
     win._async_call(win._say("こんにちは。")).result(timeout=2)
-    assert wait_until(lambda: "[TTS Error]" in win.chat_history.toPlainText(), app)
+    assert wait_until(lambda: "読み上げできません" in win.chat_history.toPlainText(), app)
 
 
 class FakeRecorder:
@@ -499,7 +521,7 @@ def test_talking_interrupts_speech_and_sends_the_words_like_typed_text(window):
         win._on_talk_released()
         assert wait_until(lambda: agent.called, app)
     agent.assert_called_once_with("電池どう？")
-    assert "User (🎤): 電池どう？" in win.chat_history.toPlainText()
+    assert "あなた (🎤): 電池どう？" in win.chat_history.toPlainText()
 
 
 def test_spoken_stop_word_uses_the_fast_stop(window):
@@ -575,3 +597,59 @@ def test_look_questions_start_looking_before_the_llm_decides(window):
         vision = gui_app.shared_vision.return_value
         assert wait_until(lambda: vision.prefetch.called, app)
     vision.prefetch.assert_called_once_with("何が見える？")
+
+
+def test_window_does_not_claim_safety_before_the_car_answers(window):
+    win, client, app = window
+    assert "走れます" not in win.lbl_safety.text()
+
+    client.get_status.side_effect = httpx.ConnectError("no route")
+    win._poll_telemetry()
+    assert wait_until(lambda: win.lbl_safety.text() == messages.DISCONNECTED, app)
+    assert win.lbl_distance.text() == win.lbl_battery.text() == "不明"
+
+
+def test_status_shows_sensors_and_why_the_car_cannot_go(window):
+    win, client, app = window
+    client.get_status.return_value = robot_status(blocked="obstacle", cm=9.0)
+    win._poll_telemetry()
+    assert wait_until(lambda: win.lbl_safety.text() == messages.OBSTACLE, app)
+    assert (win.lbl_floor.text(), win.lbl_battery.text()) == ("平ら", "72%・7.9 V")
+
+    win._show_status(robot_status(blocked="cliff_uncalibrated"), time.monotonic())
+    assert win.lbl_safety.text() == "前進できません: 段差の校正が未完了"
+    win._show_status(robot_status(), time.monotonic())
+    assert win.lbl_safety.text() == messages.READY
+
+
+def test_emergency_stop_made_elsewhere_is_shown(window):
+    win, _, _ = window
+    win._show_status(robot_status(emergency=True), time.monotonic())
+    assert win.lbl_safety.text() == messages.EMERGENCY
+    # 通信が切れても、止めたことは消さない
+    win._show_status(None, time.monotonic())
+    assert win.lbl_safety.text() == messages.EMERGENCY
+    # ほかの画面で解除した時は、次の状態で戻る
+    win._show_status(robot_status(), time.monotonic())
+    assert win.lbl_safety.text() == messages.READY
+
+
+def test_manual_drive_uses_a_speed_that_moves_and_reports_refusal(window):
+    win, client, app = window
+    client.move = AsyncMock(return_value=True)
+    forward = next(b for b in win.findChildren(QPushButton) if b.text() == "▲")
+    forward.click()
+    assert wait_until(lambda: win.lbl_manual.text() == "前進を送りました", app)
+    client.move.assert_awaited_once_with(DriveDirection.FORWARD, MIN_MOVING_SPEED, 400)
+
+    request = httpx.Request("POST", "http://car/api/drive/move")
+    refused = httpx.Response(409, json={"reason": "obstacle"}, request=request)
+    client.move.side_effect = httpx.HTTPStatusError("409", request=request, response=refused)
+    forward.click()
+    assert wait_until(lambda: "障害物が近い" in win.lbl_manual.text(), app)
+
+
+def test_chat_text_is_shown_as_written(window):
+    win, _, _ = window
+    win.chat_history.append(messages.chat_html(messages.ROBOT, "1. <b>椅子</b>\n2. 机"))
+    assert win.chat_history.toPlainText().splitlines()[-2:] == ["PiCar-X: 1. <b>椅子</b>", "2. 机"]
