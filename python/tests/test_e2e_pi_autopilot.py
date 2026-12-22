@@ -9,6 +9,8 @@ import numpy as np
 
 from src.e2e.gamepad import PadInput
 from src.e2e.pi_autopilot import Notifier, PiAutopilotSession, format_status, response_message
+from src.e2e.places.floor import check_floor
+from src.e2e.places.graph import PlaceStore
 from src.e2e.training.dataset import DrivingDataset
 from src.models import DriveDirection
 
@@ -248,3 +250,22 @@ def test_response_message_shows_why_the_pi_refused():
     refused = httpx.Response(422, json={"status": "error", "message": "床センサー2の値が低い"})
     assert response_message(refused) == "床センサー2の値が低い"
     assert response_message(httpx.Response(500, text="boom")) == "boom"
+
+
+def test_start_tells_when_the_floor_is_not_the_usual_one_but_still_starts(tmp_path):
+    places = PlaceStore(tmp_path / "graph.json")
+    with places.edit() as graph:
+        graph.add_place("リビング")
+    check_floor(places, "リビング", [1000, 1000, 1000])
+    client = FakeClient()
+    client.get_status_sync = lambda: SimpleNamespace(
+        cliff=SimpleNamespace(
+            guard_enabled=True, calibration=SimpleNamespace(baseline=[240, 250, 230])
+        )
+    )
+    lines = []
+    session = PiAutopilotSession(
+        client, notifier=Notifier(out=lines.append), place="リビング", places=places
+    )
+    assert session.start()["run_id"]
+    assert any("普段の床と違います" in line for line in lines)

@@ -30,6 +30,10 @@ REASON_TEXT = {
     SafetyReason.REFLEX_STALLED.value: "安全監視が停止している",
     SafetyReason.TTL_EXPIRED.value: "指令の期限切れ",
     SafetyReason.CAMERA_TURNED.value: "カメラが横を向いている",
+    SafetyReason.BATTERY_EMPTY.value: "電池切れが近い",
+    SafetyReason.LOW_VOLTAGE.value: "電源の電圧が低い",
+    SafetyReason.OVERHEATED.value: "熱くなりすぎた",
+    SafetyReason.UNKNOWN.value: "車体が止めている（理由は不明）",
 }
 
 UNAVAILABLE_CONTEXT = (

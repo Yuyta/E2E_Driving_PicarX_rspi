@@ -1,7 +1,9 @@
 pub mod api;
 pub mod autopilot;
+pub mod health;
 mod model_cli;
 mod picarx;
+pub mod recorder;
 mod rpi_camera;
 pub mod safety;
 mod sensor_monitor;

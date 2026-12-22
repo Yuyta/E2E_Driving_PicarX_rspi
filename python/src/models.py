@@ -94,6 +94,15 @@ class SafetyReason(str, Enum):
     REFLEX_STALLED = "reflex_stalled"
     TTL_EXPIRED = "ttl_expired"
     CAMERA_TURNED = "camera_turned"
+    BATTERY_EMPTY = "battery_empty"
+    LOW_VOLTAGE = "low_voltage"
+    OVERHEATED = "overheated"
+    # Pi の方が新しく、この PC が知らない理由。状態の全体を読めなくしない
+    UNKNOWN = "unknown"
+
+    @classmethod
+    def _missing_(cls, value):
+        return cls.UNKNOWN
 
 
 class DistanceStatus(BaseModel):
@@ -176,6 +185,17 @@ class RobotStatus(BaseModel):
     # 古い Pi のバイナリは返さない
     audio: AudioStatus = AudioStatus()
     latest_event_id: int
+
+
+class HealthReport(BaseModel):
+    """`/api/health` の応答（Pi の自己診断）。測れない値は None"""
+
+    fault: Optional[SafetyReason] = Field(default=None, description="走行を止めている理由")
+    battery: str = "unknown"
+    warnings: List[str] = []
+    sample: Optional[dict] = None
+    sample_age_ms: Optional[int] = None
+    pc_silent_ms: Optional[int] = None
 
 
 class SafetyEvent(BaseModel):

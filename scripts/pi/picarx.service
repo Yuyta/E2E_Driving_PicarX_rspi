@@ -1,0 +1,35 @@
+# Pi の走行サーバー（picar-x-rust）。install-service.sh が @USER@ と @HOME@ を置き換えて設置する。
+#
+# 走行サーバーは家の中のファイルを読むだけにし、書けるのは走行の記録だけにする。
+# モデル（~/picarx/models）は読み取りだけになり、版の切り替えは ssh で入った人の
+# `picar-x-rust model ...` だけが行える。
+[Unit]
+Description=PiCar-X driving server
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+User=@USER@
+WorkingDirectory=@HOME@
+# 段差の検知を切るかなど、起動のたびに変わる設定（pi_server.py が書く）
+EnvironmentFile=-@HOME@/picarx/server.env
+ExecStart=@HOME@/picar-x-rust
+StandardOutput=append:@HOME@/picarx/server.log
+StandardError=append:@HOME@/picarx/server.log
+# SIGTERM で自律走行とモーターを止めてから終わる
+TimeoutStopSec=10
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=@HOME@/picarx/runs @HOME@/picarx/clips
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

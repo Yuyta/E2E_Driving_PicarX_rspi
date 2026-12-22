@@ -48,6 +48,7 @@ HISTORY_KEEP_MESSAGES = 8
 MEMORY_PREVIOUS_LIMIT = 4
 MEMORY_RELATED_LIMIT = 2
 MEMORY_EVENT_LIMIT = 3
+MEMORY_SUMMARY_LIMIT = 2
 
 ACTIONS = (
     "reply",
@@ -405,6 +406,7 @@ class LocalAgent:
                 previous_limit=MEMORY_PREVIOUS_LIMIT,
                 related_limit=MEMORY_RELATED_LIMIT,
                 event_limit=MEMORY_EVENT_LIMIT if asks_event else 0,
+                summary_limit=MEMORY_SUMMARY_LIMIT,
             )
         except (OSError, sqlite3.Error):
             return ""

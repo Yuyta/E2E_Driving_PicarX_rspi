@@ -52,6 +52,12 @@ pub enum SafetyReason {
     TtlExpired,
     /// カメラが正面を向いていない。走行モデルも人も、進む先が見えない
     CameraTurned,
+    /// 自己診断（`health`）: 電池切れが近い
+    BatteryEmpty,
+    /// 自己診断: Pi の電源の電圧が低い。走ると電源が落ちる恐れがある
+    LowVoltage,
+    /// 自己診断: CPU が熱すぎる
+    Overheated,
 }
 
 impl SafetyReason {
@@ -66,6 +72,9 @@ impl SafetyReason {
             Self::ReflexStalled => "反射ループが動作していないため走行できません",
             Self::TtlExpired => "走行コマンドの期限が切れました",
             Self::CameraTurned => "カメラが正面を向いていないため走行できません",
+            Self::BatteryEmpty => "電池がなくなりそうなので走行できません。充電してください",
+            Self::LowVoltage => "電源の電圧が低いため走行できません。電池と配線を確かめてください",
+            Self::Overheated => "Pi が熱くなりすぎています。冷めるまで走行できません",
         }
     }
 }
@@ -82,6 +91,9 @@ pub enum EventKind {
     StopFailed,
     CliffCalibrated,
     CliffCalibrationFailed,
+    /// 自己診断で走行を止めた、または止める理由がなくなった
+    HealthFault(SafetyReason),
+    HealthRecovered,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -120,6 +132,8 @@ impl From<EventKind> for EventKindField {
             EventKind::StopFailed => ("stop_failed", None),
             EventKind::CliffCalibrated => ("cliff_calibrated", None),
             EventKind::CliffCalibrationFailed => ("cliff_calibration_failed", None),
+            EventKind::HealthFault(reason) => ("health_fault", Some(reason)),
+            EventKind::HealthRecovered => ("health_recovered", None),
         };
         Self { kind, reason }
     }
@@ -201,7 +215,8 @@ impl CliffCalibration {
         for (sensor, &value) in baseline.iter().enumerate() {
             if u32::from(value) * 100 < brightest * MIN_SENSOR_RATIO_PERCENT {
                 return Err(format!(
-                    "床センサー{sensor}の値 ({value}) が他のセンサー ({brightest}) よりずっと低いです。                     コードや暗い物の上にないか確かめて、何もない床の上に置いてください"
+                    "床センサー{sensor}の値 ({value}) が他のセンサー ({brightest}) よりずっと低いです。\
+                     コードや暗い物の上にないか確かめて、何もない床の上に置いてください"
                 ));
             }
         }
@@ -253,6 +268,8 @@ pub struct SafetyController {
     stop_pending: bool,
     steer_angle: i32,
     pan: CameraPan,
+    /// 自己診断で走行を止めている理由。向きによらず走れない
+    body_fault: Option<SafetyReason>,
     reflex: ReflexStats,
     events: VecDeque<SafetyEvent>,
     next_event_id: u64,
@@ -273,6 +290,7 @@ impl SafetyController {
                 moved_at: None,
                 deadline: None,
             },
+            body_fault: None,
             reflex: ReflexStats::default(),
             events: VecDeque::with_capacity(EVENT_CAPACITY),
             next_event_id: 1,
@@ -303,6 +321,9 @@ impl SafetyController {
             })
         };
 
+        if let Some(reason) = self.body_fault {
+            return hazard(reason, now);
+        }
         if self.cliff_guard_enabled && floor.is_none() {
             let since = sensors
                 .grayscale
@@ -487,6 +508,16 @@ impl SafetyController {
         );
     }
 
+    /// 自己診断の結果を受け取る。走行中なら、次の周で反射ループが止める
+    pub fn set_body_fault(&mut self, fault: Option<SafetyReason>) {
+        if fault == self.body_fault {
+            return;
+        }
+        self.body_fault = fault;
+        let kind = fault.map_or(EventKind::HealthRecovered, EventKind::HealthFault);
+        self.push_event(kind, None, None, None, None, None);
+    }
+
     pub fn cliff_guard_enabled(&self) -> bool {
         self.cliff_guard_enabled
     }
@@ -614,6 +645,35 @@ mod tests {
             grayscale: Some(Timed::new(floor, now)),
             battery: None,
         }
+    }
+
+    #[test]
+    fn a_body_fault_stops_both_directions_and_is_recorded_once() {
+        let now = Instant::now();
+        let mut safety = calibrated(now);
+        let clear = sensors(now, 100.0, FLOOR);
+        safety.evaluate(&clear, now);
+        safety.begin_motion(DriveDirection::Backward, 50, Duration::from_secs(1), now);
+        let before = safety.latest_event_id();
+        safety.set_body_fault(Some(SafetyReason::Overheated));
+        safety.set_body_fault(Some(SafetyReason::Overheated));
+        assert_eq!(safety.latest_event_id(), before + 1);
+        let hazard = safety.evaluate(&clear, now).unwrap();
+        assert_eq!(hazard.reason, SafetyReason::Overheated);
+        for direction in [DriveDirection::Forward, DriveDirection::Backward] {
+            assert_eq!(
+                safety.check_start(direction, &clear, now),
+                Err(SafetyReason::Overheated)
+            );
+        }
+        safety.set_body_fault(None);
+        assert_eq!(
+            safety.check_start(DriveDirection::Forward, &clear, now),
+            Ok(())
+        );
+        let events = safety.events_after(before);
+        assert_eq!(events[0].kind.kind, "health_fault");
+        assert_eq!(events[1].kind.kind, "health_recovered");
     }
 
     fn calibrated(now: Instant) -> SafetyController {

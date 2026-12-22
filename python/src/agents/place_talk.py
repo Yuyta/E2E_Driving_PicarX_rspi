@@ -10,7 +10,8 @@
   覚えるだけで、近づいた時に止まるわけではないことを伝える
 - 場所の名前は Gemini へ送らない（ROADMAP の D-10）。返事に LOCAL_ONLY の印を付け、Gemini へ渡す
   履歴と、会話の記憶から外す
-- 「キッチンに行って」は走らない。行き先への移動は M5 で作る（「行って」だけを見て前進しないように）
+- 「キッチンに行って」は走らない。行き先への移動（src/behavior）は、今いる場所を
+  確かめる手段ができてからつなぐ（「行って」だけを見て前進しないように）
 """
 
 import re
@@ -145,6 +146,12 @@ GO_TO = re.compile(
     rf"(?:(?:今から|いまから|ちょっと|一緒に|じゃあ|では)、?)?{_N}(?:まで|に|へ|の(?:方|ほう)(?:に|へ))"
     r"(?:(?:行|い)(?:って|こう|ける|けます|けますか)|向かって|移動して|走って|戻って|もどって)"
     r"(?:きて|来て|みて)?(?:ください|くれる?|くれますか|もらえる|ほしい|よ|ね)*"
+)
+# 「見回して」（カメラを振る）とは別の、走って見て回る頼み
+PATROL = re.compile(
+    r"(?:(?:家|部屋|うち)(?:の中)?(?:を|の))?(?:見回り|パトロール)(?:を|に)?"
+    r"(?:(?:行|い)って|して|お願い|できる|できます)"
+    r"(?:きて|来て|みて)?(?:ください|くれる?|くれますか|もらえる|ほしい|します|か|よ|ね)*"
 )
 
 YES = re.compile(
@@ -297,6 +304,7 @@ class PlaceTalk:
             or self._tell_names(text)
             or self._tell_forget(text)
             or self._tell_go_to(text)
+            or self._tell_patrol(text)
         )
 
     def _tell_here(self, text: str) -> Optional[PlaceReply]:
@@ -435,6 +443,12 @@ class PlaceTalk:
         shown = place.name if place is not None else name
         return PlaceReply(f"「{shown}」まで自分で行くことは、まだできません。", "place:go_to")
 
+    @staticmethod
+    def _tell_patrol(text: str) -> Optional[PlaceReply]:
+        if not PATROL.fullmatch(text):
+            return None
+        return PlaceReply("自分で走って見回ることは、まだできません。", "place:patrol")
+
     # ------------------------------------------------------------------ 聞く
 
     def _answer(self, text: str) -> Optional[PlaceReply]:
@@ -443,7 +457,7 @@ class PlaceTalk:
         if LIST.fullmatch(text):
             return self._list()
         # 「キッチンに行ける？」「キッチンに行ってくれる？」
-        reply = self._tell_go_to(text)
+        reply = self._tell_go_to(text) or self._tell_patrol(text)
         if reply is not None:
             return reply
         match = ASK_KNOWN.fullmatch(text)

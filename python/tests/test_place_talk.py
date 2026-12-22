@@ -281,6 +281,14 @@ def test_going_to_a_place_is_refused_instead_of_driving(talk, text):
     assert "まだできません" in talk.handle(text).text
 
 
+@pytest.mark.parametrize(
+    "text", ["見回りして", "家の中をパトロールしてきて", "見回りに行ってくれる？"]
+)
+def test_patrol_is_refused_but_looking_around_is_left_alone(talk, text):
+    assert "まだできません" in talk.handle(text).text
+    assert talk.handle("周りを見回して") is None
+
+
 # --------------------------------------------------------------------- 壊さない・奪わない
 
 
