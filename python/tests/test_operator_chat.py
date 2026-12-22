@@ -909,3 +909,74 @@ def test_a_query_must_come_from_the_question():
     assert not fits("v006 の調子はどう？", [("版", "v006")], ["学習のサンプル数"])
     assert not fits("学習率はいくつ？", [("版", "v009")], ["学習率"])  # 質問にない版
     assert fits("学習率はいくつ？", [], ["学習率"])
+
+
+# ---------------------------------------------------------------- PC の中の AI の待ち時間
+
+
+def test_questions_that_cannot_be_about_the_records_skip_the_query():
+    """記録の表と語を分け合わない質問は、問い合わせの LLM を待たずに答える"""
+    operator, models, _ = make()
+    assert operator.ask("API キーはどこに保存される？", model=LOCAL)["kind"] == "answer"
+    assert not models["query"].calls and models[LOCAL].calls
+
+
+def test_every_number_question_we_measure_may_use_the_query():
+    """省いて、記録で答えられる質問を落とさない（評価の調整に使う組）"""
+    from src.neuracpu.eval_record_numbers import CASES
+
+    assert [text for text, _ in CASES if not query_module.may_ask_records(text)] == []
+
+
+def test_the_model_reads_the_fixed_instructions_before_the_first_question():
+    operator, models, _ = make()
+    operator.warm_up()
+    query, answer = models["query"].calls, models[LOCAL].calls
+    assert query[0][0].content == query_module.query_prompt()
+    operator.ask("API キーはどこに保存される？", model=LOCAL)
+    # 本番と同じ先頭でないと、読み直しになる
+    assert answer[0][0].content == answer[1][0].content
+    operator.warm_up()  # 使ったばかりなら、もう読まない
+    assert len(query) == 1 and len(answer) == 2
+    assert not models[CLOUD].calls
+
+
+def test_warming_up_gives_way_to_a_question_and_hides_errors():
+    operator, models, _ = make()
+    operator._local_asked = 1
+    operator.warm_up()
+    assert not models["query"].calls and not models[LOCAL].calls
+    operator, models, _ = make(local=FakeLLM(error=ConnectionError("Ollama")))
+    operator.warm_up()
+    operator.warm_up()  # 失敗したら、次に選んだ時にやり直す
+    assert len(models[LOCAL].calls) == 2
+
+
+def test_the_time_to_read_and_write_is_reported_without_the_words():
+    from src.metrics.turn_timing import track_route
+
+    class Timed(FakeLLM):
+        def invoke(self, messages):
+            reply = super().invoke(messages)
+            reply.response_metadata = {
+                "load_duration": 0,
+                "prompt_eval_count": 2000,
+                "prompt_eval_duration": 27_900_000_000,
+                "eval_count": 20,
+                "eval_duration": 1_500_000_000,
+            }
+            return reply
+
+    operator, _, _ = make(local=Timed("PC の答え [1]"))
+    box = track_route()
+    operator.ask("API キーはどこに保存される？", model=LOCAL)
+    assert box.llm == [
+        {
+            "step": "answer",
+            "load_sec": 0.0,
+            "read_tokens": 2000,
+            "read_sec": 27.9,
+            "write_tokens": 20,
+            "write_sec": 1.5,
+        }
+    ]
