@@ -9,7 +9,7 @@ NAMES_SHOWN = 3
 
 
 def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """確認することを、level（error / warn / info）、文、画面へのリンク、そこですること（action）で返す。
+    """確認することを、level（error / warn / info）、文、画面へのリンク、すること（action）で返す。
 
     `local_only` が真のものは、文にファイルの場所が入りうるので、PC の外へ送らない。
     """
