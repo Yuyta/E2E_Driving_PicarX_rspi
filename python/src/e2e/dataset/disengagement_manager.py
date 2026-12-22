@@ -228,9 +228,7 @@ def print_events_table(events: List[Dict[str, Any]]):
     print("\n" + "=" * 80)
     print("       PiCar-X Disengagement Events (Indoor Home Navigation)")
     print("=" * 80)
-    print(
-        f"{'Event ID':<32} | {'Trigger':<20} | {'Frames':<6} | {'Status':<14} | {'Training'}"
-    )
+    print(f"{'Event ID':<32} | {'Trigger':<20} | {'Frames':<6} | {'Status':<14} | {'Training'}")
     print("-" * 80)
     if not events:
         print("  No disengagement events recorded.")
@@ -240,28 +238,20 @@ def print_events_table(events: List[Dict[str, Any]]):
             trigger = ev.get("trigger", "")
             frames = ev.get("frames_count", 0)
             status = ev.get("status", "unknown")
-            training = (
-                "EXCLUDED" if ev.get("exclude_from_training", True) else "ELIGIBLE"
-            )
-            print(
-                f"{ev_id:<32} | {trigger:<20} | {frames:<6} | {status:<14} | {training}"
-            )
+            training = "EXCLUDED" if ev.get("exclude_from_training", True) else "ELIGIBLE"
+            print(f"{ev_id:<32} | {trigger:<20} | {frames:<6} | {status:<14} | {training}")
     print("=" * 80 + "\n")
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="PiCar-X Disengagement Event Manager"
-    )
+    parser = argparse.ArgumentParser(description="PiCar-X Disengagement Event Manager")
     parser.add_argument(
         "--base_dir",
         type=str,
         default="data/disengagements",
         help="Disengagements root directory",
     )
-    parser.add_argument(
-        "--list", action="store_true", help="List all recorded events"
-    )
+    parser.add_argument("--list", action="store_true", help="List all recorded events")
     parser.add_argument(
         "--reject",
         type=str,
@@ -299,9 +289,7 @@ def main():
     elif args.approve:
         ok = manager.approve_event(args.approve)
         if ok:
-            print(
-                f"[SUCCESS] Event '{args.approve}' APPROVED for retraining."
-            )
+            print(f"[SUCCESS] Event '{args.approve}' APPROVED for retraining.")
         else:
             print(f"[ERROR] Event '{args.approve}' not found.")
     else:

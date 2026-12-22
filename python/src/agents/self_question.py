@@ -95,6 +95,25 @@ def grounded_share(answer: str, sources: Iterable[str]) -> float:
     return sum(gram in source for gram in grams) / len(grams)
 
 
+# 名前と数。根拠にも質問にもない名前や数が返事にあれば、確かめるまでもなく作り話とみなす
+_NAMED = re.compile(r"[A-Za-z][A-Za-z0-9+#.-]*|[ァ-ヴー]{2,}")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def new_words(question: str, answer: str, sources: Iterable[str]) -> list[str]:
+    """根拠にも質問にもない、名前（英字とカタカナの語）と数
+
+    PC の中の AI は、「SunFounder です」「4メートル先まで測れます」のような返事を、根拠になくても
+    通すことがあった（2026-12-23）
+    """
+    known = unicodedata.normalize("NFKC", "\n".join([question, *sources])).lower()
+    said = unicodedata.normalize("NFKC", answer)
+    numbers = set(_NUMBER.findall(known))
+    return [word for word in _NAMED.findall(said) if word.lower() not in known] + [
+        number for number in _NUMBER.findall(said) if number not in numbers
+    ]
+
+
 # PC の中の AI に、返事が根拠から言えるかを聞く（docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.10）。
 # 文字の重なりより、根拠から言える返事を多く通し、言えない返事を多く止めた
 CHECK_ENV = "PICARX_MODEL_CHECK"  # "0" で止めて、文字の重なりだけで確かめる
@@ -107,7 +126,9 @@ _reading_ahead = 0  # 先に読ませている途中の数
 CHECK_PROMPT = (
     "根拠の文と、質問への返事がある。返事に書いてある事実（場所、数、できること、状態）が、"
     "すべて根拠の文から言えるなら supported を true にする。根拠にない事実や、根拠と違う事実が"
-    "1つでもあれば false。返事が正しそうでも、根拠に書いていなければ false。JSON だけを書く。"
+    "1つでもあれば false。物の付いている場所や向き（前、後ろ、横）、数が根拠と違う時も false。"
+    "根拠に「できる」と書いていないことを「できる」と答えたら false。"
+    "返事が正しそうでも、根拠に書いていなければ false。JSON だけを書く。"
 )
 CHECK_SCHEMA = {
     "type": "object",
@@ -193,6 +214,8 @@ async def unfounded_about_me(
     if not await about_me_for_turn(question, client):
         return False
     sources = list(sources)
+    if new_words(question, answer, sources):
+        return True
     verdict = await supported(question, answer, sources)
     if verdict is not None:
         return not verdict

@@ -109,9 +109,7 @@ def main():
     parser.add_argument(
         "--data_dir", type=str, default="data/raw", help="Path to raw data directory"
     )
-    parser.add_argument(
-        "--models_dir", type=str, default="models", help="Path to models directory"
-    )
+    parser.add_argument("--models_dir", type=str, default="models", help="Path to models directory")
     parser.add_argument(
         "--target",
         type=str,

@@ -77,15 +77,11 @@ class DatasetCleaner:
                 raise ImportError("onnxruntime is required to run ONNX models.")
             self.ort_session = ort.InferenceSession(str(self.model_path))
             self.input_name = self.ort_session.get_inputs()[0].name
-            self.has_intent_input = any(
-                i.name == "intent" for i in self.ort_session.get_inputs()
-            )
+            self.has_intent_input = any(i.name == "intent" for i in self.ort_session.get_inputs())
         else:
             self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             self.torch_model = SmallDrivingCNN().to(self.device)
-            self.torch_model.load_state_dict(
-                torch.load(self.model_path, map_location=self.device)
-            )
+            self.torch_model.load_state_dict(torch.load(self.model_path, map_location=self.device))
             self.torch_model.eval()
 
     def predict(self, image: Image.Image, intent: Optional[str] = None) -> float:
@@ -112,9 +108,7 @@ class DatasetCleaner:
         dataset = DrivingDataset(data_dir)
         results: List[Dict[str, Any]] = []
 
-        print(
-            f"Analyzing {len(dataset)} samples across {len(dataset.session_dirs)} session(s)..."
-        )
+        print(f"Analyzing {len(dataset)} samples across {len(dataset.session_dirs)} session(s)...")
 
         for i in range(len(dataset)):
             info = dataset.get_sample_info(i)
@@ -200,9 +194,7 @@ class DatasetCleaner:
         clean_count = len(clean_samples)
         bad_count = len(bad_samples)
 
-        mae_before = (
-            float(np.mean([s["abs_error"] for s in analyzed])) if total_count > 0 else 0.0
-        )
+        mae_before = float(np.mean([s["abs_error"] for s in analyzed])) if total_count > 0 else 0.0
         mae_after = (
             float(np.mean([s["abs_error"] for s in clean_samples])) if clean_count > 0 else 0.0
         )
@@ -298,8 +290,7 @@ class DatasetCleaner:
         print(f"Bad Cases Log     : {bad_cases_file}")
         print("\nNext: You can now train a new model using this cleaned dataset:")
         print(
-            "  uv run python -m src.e2e.training.train "
-            f"--data_dir {out_p} --output_dir models/v004"
+            f"  uv run python -m src.e2e.training.train --data_dir {out_p} --output_dir models/v004"
         )
         print()
 

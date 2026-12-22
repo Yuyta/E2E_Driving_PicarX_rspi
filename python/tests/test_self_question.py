@@ -174,9 +174,9 @@ def checker(monkeypatch):
 
 
 async def test_the_model_decides_whether_the_answer_is_supported(checker):
-    """文字の重なりでは通る作り話（根拠の語を使った「▲で2秒進みます」）も、AI が止める"""
+    """文字の重なりでは通る作り話（根拠の語と数を使った「▲で 0.4 秒下がります」）も、AI が止める"""
     question = "きみは▲のボタンでどれくらい進められる？"
-    answer = "▲のボタンを押すと、2秒だけ前に進みます。"
+    answer = "▲のボタンを押すと、0.4 秒だけ後ろに下がります。"
     assert self_question.grounded_share(answer, [SCREEN]) >= self_question.GROUNDED
     fake = checker(FakeChecker('{"supported": false}'))
     assert await self_question.unfounded_about_me(question, answer, [SCREEN])
@@ -250,3 +250,37 @@ async def test_the_reply_does_not_wait_for_the_model_to_load(checker, monkeypatc
     await asyncio.sleep(0.05)
     assert await self_question.supported(question, "15センチです。", [SCREEN]) is True
     await again
+
+
+SOURCES = (
+    "カメラと超音波の距離センサーが付いています。▲ を押すと 0.4 秒だけ進みます。",
+    "前方 120cm",
+)
+
+
+@pytest.mark.parametrize(
+    "answer, words",
+    [
+        ("超音波の距離センサーで測っています。", []),
+        ("０．４秒だけ前に進みます。", []),
+        ("SunFounder です。", ["SunFounder"]),
+        ("はい、アームで持ち上げられます。", ["アーム"]),
+        # 「120」の中の「2」とは一致とみなさない
+        ("2秒間、前に進みます。", ["2"]),
+    ],
+)
+def test_names_and_numbers_that_are_not_in_the_documents(answer, words):
+    assert self_question.new_words("きみは何ができるの？", answer, SOURCES) == words
+
+
+async def test_a_new_name_is_made_up_even_if_the_pc_ai_says_otherwise(monkeypatch):
+    async def yes(*_):
+        return True
+
+    monkeypatch.setattr(self_question, "supported", yes)
+    monkeypatch.setattr("src.agents.intent_judge.about_me_for_turn", yes)
+    question = "きみを作った会社はどこ？"
+    assert await self_question.unfounded_about_me(question, "SunFounder です。", SOURCES)
+    assert not await self_question.unfounded_about_me(
+        "何で測るの？", "超音波の距離センサーです。", SOURCES
+    )

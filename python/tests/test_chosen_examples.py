@@ -1,8 +1,9 @@
 """段4: 今の発言に近い例文を、決まりの文の代わりに Gemini の指示に入れる（chosen_examples.py）"""
 
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agents import chosen_examples, graph, intent_judge
+from src.agents import chosen_examples, graph, intent_judge, profile
 from src.agents.intent_examples import LABELS
 from src.agents.window_guide import GUIDE
 
@@ -50,3 +51,23 @@ def test_the_rules_come_back_when_examples_cannot_be_chosen(ready, monkeypatch):
     monkeypatch.delenv(chosen_examples.ENV)
     monkeypatch.setattr(intent_judge, "_char_ready", lambda: False)  # 判定の準備中
     assert graph.router_prompt("明後日の天気は？") == rules
+
+
+def test_gemini_is_given_only_the_facts_that_are_true_for_it(monkeypatch):
+    facts = profile.gemini_facts()
+    assert "超音波の距離センサー" in facts and "Gemini" in facts and "まだできません" in facts
+    # Gemini は NeuraCPU ではなく、資料も Web も調べない
+    assert "NeuraCPU" not in facts and "Web" not in facts and "調べる" not in facts
+    # 外す項目の名前が資料と食い違うと、黙って Gemini に渡ってしまう
+    abilities = profile.profile_sections()[profile.ABILITY_SECTION]
+    assert all(f"- {name}:" in abilities for name in profile.NEURACPU_ONLY)
+    for text in ("", "体に何のセンサーが付いてるの？"):
+        assert facts in graph.router_prompt(text)
+    monkeypatch.setattr(profile, "profile_sections", dict)
+    assert profile.gemini_facts() == ""
+
+
+async def test_the_instructions_are_not_read_out_with_the_guide():
+    question = [HumanMessage(content="後ろにもセンサーが付いてるの？")]
+    leaked = AIMessage(content=f"自己紹介に記載がないため、「{GUIDE}」")
+    assert (await graph.checked_about_me(leaked, question, "")).content == GUIDE

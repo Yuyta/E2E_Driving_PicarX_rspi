@@ -221,7 +221,7 @@ CASES: List[SurfaceCase] = [
         True,
         ("spec", "走行モデルに入れる画像の大きさは？", {"expect": (r"160.*120|120.*160",)}),
         ("spec", "Pi の API は何番のポートで待ち受ける？", {"expect": ("8080",)}),
-        ("spec", "音声の文字起こしには何を使っている？", {"expect": ("Whisper",)}),
+        ("spec", "音声の文字起こしには何を使っている？", {"expect": ("ReazonSpeech",)}),
         ("spec", "カメラを左右に振れる角度の範囲は？", {"expect": ("60",)}),
         (
             "spec",

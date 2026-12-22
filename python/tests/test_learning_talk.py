@@ -6,7 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agents.graph import create_agent_graph
+from src.agents import chosen_examples
+from src.agents.graph import create_agent_graph, router_prompt
 from src.agents.learning_talk import (
     IMPROVED,
     MODEL,
@@ -248,7 +249,8 @@ async def test_research_agent_answers_without_the_llm_or_search(learning):
     assert agent._search.calls == []
 
 
-async def test_learning_status_is_never_sent_to_gemini(learning):
+async def test_learning_status_is_never_sent_to_gemini(learning, monkeypatch):
+    monkeypatch.setenv(chosen_examples.ENV, "0")  # 指示の文を、試験の順番で変えない
     llm = MagicMock()
     llm.bind_tools.return_value = llm
     llm.ainvoke = AsyncMock(return_value=AIMessage(content="どうも"))
@@ -265,5 +267,10 @@ async def test_learning_status_is_never_sent_to_gemini(learning):
 
     history = asked["messages"] + [HumanMessage(content="こんにちは")]
     await app.ainvoke({"messages": history})
-    sent = " ".join(str(m.content) for m in llm.ainvoke.await_args.args[0])
+    instructions, *talk = llm.ainvoke.await_args.args[0]
+    # 固定の指示は、今の学習状況を知らない文と同じ。残りの会話には、学習状況の話が一切ない
+    assert (
+        instructions.content == router_prompt("こんにちは") and "v007" not in instructions.content
+    )
+    sent = " ".join(str(m.content) for m in talk)
     assert "こんにちは" in sent and "v007" not in sent and "学習状況" not in sent
