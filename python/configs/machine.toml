@@ -1,0 +1,44 @@
+# 機体の構成表（ROADMAP の M10）。この機体に何が付いていて、どこまで動けるか
+#
+# ここから「使える機能」と「必要な安全の設定」を組み立てる（src.e2e.registry.machine）。
+#     uv run python -m src.e2e.registry.machine
+#
+# - 部品を足し引きした時は、ここを直してから使える機能の変化を確かめる
+# - 動きの範囲と止まる距離は、Pi の走行サーバー（rust/src）の値と同じにする。違えば試験が失敗する。
+#   ここを書き換えても、走行サーバーの値は変わらない
+# - 装備と校正の履歴は configs/body.toml に残す（こちらは今の機体だけを書く）
+
+name = "PiCar-X"
+
+[drive]
+kind = "ackermann"       # ackermann: 前輪で舵を切る。その場では回れない / differential: 左右の車輪の差で回る
+min_moving_speed = 40    # これより遅いと車輪が回らない（%）
+cruise_speed = 50
+max_speed = 100
+max_steer_deg = 40
+
+[camera]
+facing = "front"
+pan_deg = 60             # 左右に振れる角度。振れないカメラは 0
+
+# facing: front / rear / down
+# kind: distance（障害物までの距離）/ floor（床までの反射。段差に使う）/ gyro / battery
+[[sensors]]
+kind = "distance"
+facing = "front"
+model = "超音波 HC-SR04"
+stop_cm = 15             # この距離で止まる
+
+[[sensors]]
+kind = "floor"
+facing = "down"
+model = "グレースケール 3ch"
+
+[[sensors]]
+kind = "battery"
+facing = "inside"
+model = "Robot HAT の ADC A4"
+
+[audio]
+speaker = true
+microphone = false       # 車載マイクは所有しているが未装着（M6）
