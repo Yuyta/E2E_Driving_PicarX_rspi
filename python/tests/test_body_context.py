@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -113,6 +114,28 @@ async def test_every_router_turn_sends_the_current_state_to_the_llm():
     # 発言と固定の指示には混ぜない
     assert sent[-1].content == "電池どう？"
     assert sent[0].content == router_prompt()
+
+
+@pytest.mark.asyncio
+async def test_answers_made_on_the_pc_do_not_wait_for_the_robot():
+    """車体の状態は並べて取りに行くが、LLM を呼ばない返事はそれを待たない"""
+    llm = MagicMock()
+    llm.bind_tools.return_value = llm
+    llm.ainvoke = AsyncMock()
+    client = MagicMock()
+
+    async def slow():
+        await asyncio.sleep(30)
+
+    client.get_status = slow
+    with patch("src.llm_factory.LLMFactory.create", return_value=llm):
+        app = create_agent_graph(
+            preset=ModelPreset.GEMINI_FLASH, status_client=client, memory=MemoryStore(":memory:")
+        )
+    question = {"messages": [HumanMessage(content="今日は何日？")]}
+    result = await asyncio.wait_for(app.ainvoke(question), 10)
+    assert "日" in result["messages"][-1].content
+    llm.ainvoke.assert_not_awaited()
 
 
 def test_gemini_is_told_where_things_are_on_the_screen():

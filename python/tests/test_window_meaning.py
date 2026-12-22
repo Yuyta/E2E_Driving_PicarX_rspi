@@ -1,9 +1,11 @@
 """意味の近さによる担当の見分け（window_meaning.py）。埋め込みは偽物で、検索サーバーは動かさない"""
 
+import threading
+
 import numpy as np
 import pytest
 
-from src.agents import window_guide
+from src.agents import window_guide, window_meaning
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
 from src.agents.window_meaning import MeaningJudge, WindowMeaning
 from src.neuracpu.client import Embedding
@@ -107,3 +109,28 @@ def test_a_failed_build_leaves_the_letters_in_charge(meaning):
 
     meaning.build(Broken())
     assert window_guide.guide("モデルを二つ並べて見たい") == window_guide.GUIDE
+
+
+async def test_a_late_embedding_is_used_by_the_next_check_not_made_again(meaning, monkeypatch):
+    """1秒に間に合わなくても計算を捨てず、同じ発言を2度計算させない"""
+    monkeypatch.setattr(window_meaning, "EMBED_TIMEOUT_SEC", 0.05)
+    release = threading.Event()
+
+    class Slow(FakeClient):
+        def embed(self, texts, timeout=1.0):
+            if len(texts) == 1:
+                assert release.wait(5)
+            return super().embed(texts, timeout)
+
+    client = Slow()
+    meaning.build(client)
+    client.calls.clear()
+    text = "遅れて届く発言の例"
+    await meaning.prepare(text, client)
+    assert meaning.score(text) is None  # 間に合わない時は、文字の並びだけで決める
+    await meaning.prepare(text, client)  # 計算の途中に、もう一度聞いても
+    release.set()
+    monkeypatch.setattr(window_meaning, "EMBED_TIMEOUT_SEC", 5)
+    await meaning.prepare(text, client)
+    assert meaning.score(text) > 0
+    assert client.calls == [[text]]  # 計算は1回だけ

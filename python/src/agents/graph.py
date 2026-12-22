@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 from typing import List, Literal, Optional
 
@@ -13,7 +14,7 @@ from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
 from src.agents.profile import SCREEN_SECTION, profile_sections
-from src.agents.self_question import NOT_IN_DOCS, unfounded_about_me
+from src.agents.self_question import NOT_IN_DOCS, read_ahead, unfounded_about_me
 from src.agents.state import AgentState
 from src.agents.window_guide import GUIDE, maybe_other_window, prepare_on_pc
 from src.config import ModelPreset, settings
@@ -146,6 +147,32 @@ def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
     return reply_message(Reply(instead))
 
 
+def check_sources(context: str) -> tuple[str, str]:
+    """この車についての返事を確かめる根拠"""
+    return profile_sections().get(SCREEN_SECTION, ""), context
+
+
+# 先に読ませている途中の処理。参照がないと、終わる前に消されることがある
+_reading: "set[asyncio.Task]" = set()
+
+
+def start_read_ahead(messages: List[BaseMessage], context: str) -> None:
+    """Gemini を待つ間に、返事の確かめに使う PC の中の AI へ根拠を読ませ始める（待たない）"""
+    if not messages or not isinstance(messages[-1], HumanMessage):
+        return
+    try:
+        from src.neuracpu.client import shared_client
+
+        client = shared_client()
+    except Exception:
+        return
+    task = asyncio.create_task(
+        read_ahead(message_text(messages[-1]), check_sources(context), client)
+    )
+    _reading.add(task)
+    task.add_done_callback(_reading.discard)
+
+
 async def checked_about_me(
     response: AIMessage, messages: List[BaseMessage], context: str
 ) -> AIMessage:
@@ -159,7 +186,7 @@ async def checked_about_me(
     question, answer = message_text(messages[-1]), message_text(response)
     if GUIDE in answer:
         return response
-    sources = (profile_sections().get(SCREEN_SECTION, ""), context)
+    sources = check_sources(context)
     try:
         from src.neuracpu.client import shared_client
 
@@ -215,15 +242,21 @@ def create_agent_graph(
     learning_talk = learning or LearningTalk()
 
     async def agent_node(state: AgentState) -> dict:
-        await prepare_guide(state["messages"])
-        answer = answer_on_pc(place_talk, learning_talk, state["messages"])
-        if answer is not None:
-            return {"messages": [answer]}
+        # 車体の状態は、担当の判定と並べて取りに行く。LLM を呼ばずに答える時は捨てる
+        body = asyncio.create_task(fetch_body_context(status_client))
+        try:
+            await prepare_guide(state["messages"])
+            answer = answer_on_pc(place_talk, learning_talk, state["messages"])
+            if answer is not None:
+                return {"messages": [answer]}
+            body_context = await body
+        finally:
+            body.cancel()
         # トークン節約: 会話履歴の圧縮適用
         compressed_msgs = optimizer.compress_history(without_local_only(state["messages"]))
-        body_context = await fetch_body_context(status_client)
         recalled = memory_context(memory or get_memory_store(), state["messages"])
         sections = "\n\n".join(section for section in (body_context, recalled) if section)
+        start_read_ahead(state["messages"], sections)
         system_prompt = SystemMessage(content=router_prompt(last_said(state["messages"])))
         response = await llm.ainvoke([system_prompt] + with_context(compressed_msgs, sections))
         response = checked(response, state["messages"])
