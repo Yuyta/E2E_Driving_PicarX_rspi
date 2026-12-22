@@ -14,6 +14,7 @@ from src.models import (
     DriveDirection,
     EventsResponse,
     GrayscaleResponse,
+    HealthReport,
     MoveCommand,
     PanCommand,
     RobotStatus,
@@ -296,6 +297,12 @@ class PicarxClient:
         resp = self._sync().get(f"{self.base_url}/api/status")
         resp.raise_for_status()
         return RobotStatus.model_validate(resp.json())
+
+    def get_health_sync(self) -> HealthReport:
+        """Pi の自己診断（温度、電源、電池、Wi-Fi、SD カード、CPU、メモリ）"""
+        resp = self._sync().get(f"{self.base_url}/api/health")
+        resp.raise_for_status()
+        return HealthReport.model_validate(resp.json())
 
     def get_events_sync(self, after: int = 0) -> EventsResponse:
         resp = self._sync().get(f"{self.base_url}/api/events", params={"after": after})

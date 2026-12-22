@@ -331,6 +331,22 @@ WORKFLOWS = (
         id="deploy_pull_runs",
     ),
     Workflow(
+        "止まった前後の記録の取り込み",
+        "安全停止や介入の前後の画像とセンサー値を取り込む",
+        "src.e2e.deploy.pi",
+        "operate",
+        arguments="pull-clips",
+        id="deploy_pull_clips",
+    ),
+    Workflow(
+        "Pi の余力の計測",
+        "CPU、メモリ、温度、SD カードの空きと走行ループの速さを測る。車は動かさない",
+        "src.e2e.pi_headroom",
+        "operate",
+        arguments="--seconds 60",
+        id="pi_headroom",
+    ),
+    Workflow(
         "介入率の集計",
         "モデル別の介入の回数を集計",
         "src.e2e.evaluation.interventions",

@@ -5,6 +5,8 @@ use crate::api::models::{
     ReflexStatus, SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
 };
 use crate::autopilot::Autopilot;
+use crate::health::Health;
+use crate::recorder::Recorder;
 use crate::rpi_camera::{CameraHub, FRAME_HEIGHT, FRAME_WIDTH, Frame};
 use crate::safety::SafetyReason;
 use crate::safety::{
@@ -67,6 +69,10 @@ pub struct AppState {
     pub camera: Arc<CameraHub>,
     /// Pi 上の自律走行（走行のループごと Pi で動かす）
     pub autopilot: Autopilot,
+    /// 自己診断の結果と、PC との最後の通信
+    pub health: Health,
+    /// 安全停止や介入の前後を残す記録装置
+    pub recorder: Recorder,
 }
 
 /// 走行の指令が通らなかった理由
@@ -199,6 +205,7 @@ pub async fn require_token(
         .is_some_and(|token| token_matches(&state.api_token, token));
 
     if authorized {
+        state.health.note_pc(Instant::now());
         next.run(request).await
     } else {
         (
@@ -472,6 +479,10 @@ pub async fn status_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
     Json(build_status(&state, Instant::now()))
 }
 
+pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    Json(state.health.report(Instant::now()))
+}
+
 pub async fn events_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<EventsQuery>,
@@ -617,10 +628,15 @@ pub async fn stream_handler(State(state): State<Arc<AppState>>) -> Response {
     // 再接続の間にカメラを止めると、起動待ちと切断を繰り返す恐れがある
     state.camera.note_request();
     let frames = state.camera.subscribe();
-    let stream = futures_util::stream::unfold(frames, |mut frames| async move {
+    let stream = futures_util::stream::unfold((frames, state), |(mut frames, state)| async move {
         frames.changed().await.ok()?;
         let frame = frames.borrow_and_update().clone()?;
-        Some((Ok::<_, Infallible>(multipart_chunk(&frame)), frames))
+        // 受け取られている間は PC とつながっている（切れると、送る側が待たされてここへ来ない）
+        state.health.note_pc(Instant::now());
+        Some((
+            Ok::<_, Infallible>(multipart_chunk(&frame)),
+            (frames, state),
+        ))
     });
 
     (

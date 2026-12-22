@@ -87,6 +87,11 @@ impl CameraHub {
         self.tx.subscribe()
     }
 
+    /// 今ある最新のフレーム。受信者を増やさないので、カメラを動かし続けない
+    pub fn latest(&self) -> Option<Arc<Frame>> {
+        self.tx.borrow().clone()
+    }
+
     /// 要求を記録する。受信者がいなくなっても一定時間はカメラを動かし続ける。
     pub fn note_request(&self) {
         *lock(&self.last_request) = Some(Instant::now());

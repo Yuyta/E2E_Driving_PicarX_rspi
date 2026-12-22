@@ -192,6 +192,9 @@ impl Runner {
         if let Err(error) = self.log.intervention(trigger, unix_now(), note, extra) {
             eprintln!("⚠ 走行の記録に書けません: {error}");
         }
+        self.state
+            .recorder
+            .trigger(trigger, note, Some(&self.log.run_id));
         self.note_event(format!("{trigger}: {note}"));
         let mut status = self.shared.status();
         status.interventions = self.log.counts;
@@ -384,6 +387,10 @@ impl Runner {
             }
             Err(SafetyReason::EmergencyStop) => {
                 return Some(End::safety("manual_intervention", "emergency stop"));
+            }
+            // 待っても自分では直らない。走行を終えて、充電や点検を待つ（過熱は冷めるまで待つ）
+            Err(reason @ (SafetyReason::BatteryEmpty | SafetyReason::LowVoltage)) => {
+                return Some(End::safety("body_fault", reason.message()));
             }
             Err(reason) => {
                 self.forward_since = None;
@@ -857,6 +864,8 @@ mod tests {
                 api_token: "t".to_string(),
                 camera: Arc::new(CameraHub::new()),
                 autopilot: Autopilot::new(tmp.path().join("models"), tmp.path().join("runs")),
+                health: Default::default(),
+                recorder: crate::recorder::Recorder::new(tmp.path().join("clips")),
             });
             let running = Arc::new(AtomicBool::new(true));
             // 反射ループとカメラの代わり
@@ -987,6 +996,19 @@ mod tests {
     }
 
     use super::super::model::Steering;
+
+    #[test]
+    fn an_empty_battery_ends_the_run() {
+        let rig = Rig::new(150.0);
+        rig.start(0.0);
+        rig.wait_until("forward commands", |r| r.forward_commands() >= 2);
+        rig.state
+            .safety()
+            .set_body_fault(Some(crate::safety::SafetyReason::BatteryEmpty));
+        let reason = rig.wait_stopped(Duration::from_secs(5));
+        assert!(reason.contains("電池"), "{reason}");
+        assert_eq!(rig.interventions()[0]["trigger"], "body_fault");
+    }
 
     #[test]
     fn drives_forward_with_the_model_steering_and_writes_a_run_log() {
