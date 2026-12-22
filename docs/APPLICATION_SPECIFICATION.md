@@ -109,10 +109,40 @@ flowchart TD
 - `rust/src/api/handlers.rs`
 - `rust/src/api/hardware.rs`
 - `rust/src/tts.rs`
+- `rust/src/health/`（自己診断と音声での通知、§2.3）
+- `rust/src/recorder.rs`（安全停止と介入の前後の記録、[E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §4.5.2）
 
 Pi の実行ファイルは API サーバーだけを起動する（`./picar-x-rust`）。Python GUI と E2E が接続し、LLM は Python 側で動く。旧 Rust GUI（`--gui`）とその LLM、会話メモリ、Pi での録音は 2026-11-07 に削除した。
 
 ハードウェアの初期化に失敗すると、API サーバーはエラーで終了する。開発用にモックで起動する場合は `PICARX_ALLOW_MOCK=1` を明示する。
+
+### 2.3 Pi の自己診断
+
+Pi の走行サーバーは5秒ごとに自分の状態を測る（`rust/src/health/`）。PC がなくても動く。結果は `GET /api/health`。
+
+走行を止めるもの。向きによらず止まり、走行の指令は 409 と `reason` で断る。止める値と戻す値を離し、続いた時間も見るので、一瞬の値では止まったり動いたりしない。
+
+| 理由 | 止める条件 | 戻る条件 | 値の理由 |
+|---|---|---|---|
+| `overheated` | CPU 82℃ 以上が2回続く | 75℃ 以下が約10秒 | Pi 5 は 80℃ で速さを落とし始め、85℃ で強く落とす |
+| `low_voltage` | `vcgencmd get_throttled` の「今、低電圧」が2回続く | なくなって30秒 | 走り続けると電源が落ち、記録も安全系も止まる |
+| `battery_empty` | 電池 6.8V 未満が約15秒 | 7.1V 以上が約15秒 | 残量の目安が 0% になる電圧。止まると電圧が少し戻るので、0.3V 上がるまで走らない |
+
+- 電池が 5V 未満の時は「電池がない」（USB の給電で机の上で動かしている）とみなし、止めない
+- 値が読めない時は、今の判断を変えない。読めないだけでは止めず、止めた後に読めなくなっても戻さない
+- 自律走行は、電池切れと低電圧で走行を終える（待っても直らない）。過熱では冷めるまで待つ
+- `PICARX_DISABLE_HEALTH_GUARD=1` で、測って知らせるだけにして走行を止めない。センサーの故障で誤って止まる時の逃げ道
+- `warnings` は、止めないが見てほしいこと: `hot`、`cpu_limited`、`undervoltage_occurred`、`disk_low`（空き 1GB 未満）、`memory_low`、`wifi_weak`（-75dBm 未満）
+
+声で知らせること（Pi の TTS。`health/notice.rs`）。同時に起きたら大事な順に1つずつ話す。
+
+| こと | 条件 | 繰り返し |
+|---|---|---|
+| 走行を止めた理由 | 上の表 | 3分ごと |
+| 電池が少ない（走行はできる） | 7.15V 未満が約15秒（Robot HAT の電池の表示灯が消える電圧） | 10分ごと |
+| PC とつながっていない | 認証を通った要求も、カメラの配信の受け取りも30秒ない（起動の直後は60秒） | 切れるたびに1回 |
+
+**実機では未確認**: しきい値、音の大きさ、走行ループが 10Hz 以上を保つか。余力は `src.e2e.pi_headroom` で測る。
 
 ## 3. GUI仕様
 
@@ -437,6 +467,7 @@ GUIから以下の操作を実行できる。
 | POST | `/api/safety/calibrate` | 今いる床で段差の閾値を校正する。走行中は 409、段差と区別できない値なら 422 |
 | GET | `/api/status` | 電池、センサー（古い値は `null`）、走行モード、走れない理由、反射ループ、カメラ、発話中か（`audio.speaking`） |
 | GET | `/api/events?after=<id>` | 安全イベント（直近256件）。反射ループの停止には検知から停止までの時間を含む |
+| GET | `/api/health` | Pi の自己診断: 走行を止めている理由（`fault`）、電池の段階（`battery`: `unknown`、`ok`、`low`、`empty`）、注意（`warnings`）、測った値（`sample`。測れない値は `null`）、PC からの最後の要求からの時間（§2.3） |
 | GET | `/api/sensor/grayscale` | グレースケール取得。不明な時は 503 |
 | POST | `/api/audio/speak` | TTS生成と再生キューへの追加。再生の完了は待たない |
 | POST | `/api/audio/stop` | 再生中とキューの発話を止める。生成中の文も再生しない |
@@ -536,6 +567,9 @@ Raspberry Pi側の環境変数（実行時のカレントディレクトリの `
 | `MOTOR_BALANCE` | 任意 | 左右の後輪の速さの差の補正（%、±30まで、既定0）。正なら右輪を、負なら左輪を遅くする。舵0でも左へ寄る車は正にする（2026-11-11 から） |
 | `PICARX_MODELS_DIR` | 任意 | 自律走行のモデルのフォルダ（`versions/<版>` と `current`）。既定は `~/picarx/models` |
 | `PICARX_RUNS_DIR` | 任意 | 自律走行の記録のフォルダ。既定は `~/picarx/runs` |
+| `PICARX_CLIPS_DIR` | 任意 | 安全停止と介入の前後の記録のフォルダ。既定は `~/picarx/clips` |
+| `PICARX_RECORDER` | 任意 | `0` で、前後の記録を残さない |
+| `PICARX_DISABLE_HEALTH_GUARD` | 任意 | `1` の時のみ、過熱、低電圧、電池切れで走行を止めない（§2.3） |
 
 トークンは次のように生成し、PC の `python/.env` と Pi の `.env` の両方に設定する。
 

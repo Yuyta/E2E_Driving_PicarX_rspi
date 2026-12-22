@@ -76,6 +76,8 @@ def test_rollback_list_and_pull_runs(tmp_path: Path, monkeypatch):
     assert run.calls[-1] == ["ssh", "pi@rspi", "~/picar-x-rust model rollback"]
     assert pi.main(["list"]) == 0
     assert run.calls[-1][-1].endswith("model list")
+    assert pi.main(["pull-clips", "--clips_dir", str(tmp_path / "clips")]) == 0
+    assert (tmp_path / "clips").is_dir()
     assert pi.main(["pull-runs", "--runs_dir", str(tmp_path / "runs")]) == 0
     assert run.calls[-1] == ["scp", "-r", "pi@rspi:~/picarx/runs/*", str(tmp_path / "runs")]
 

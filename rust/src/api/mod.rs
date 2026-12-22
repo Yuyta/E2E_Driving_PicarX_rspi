@@ -5,11 +5,14 @@ pub mod models;
 
 use crate::api::handlers::{
     AppState, RobotHardware, calibrate_floor, calibrate_handler, emergency_stop_handler,
-    emergency_stop_reset_handler, events_handler, grayscale_handler, listen_handler, move_handler,
-    pan_handler, require_token, snapshot_handler, speak_handler, status_handler, steer_handler,
-    stop_handler, stop_speech_handler, stream_handler, ultrasonic_handler,
+    emergency_stop_reset_handler, events_handler, grayscale_handler, health_handler,
+    listen_handler, move_handler, pan_handler, require_token, snapshot_handler, speak_handler,
+    status_handler, steer_handler, stop_handler, stop_speech_handler, stream_handler,
+    ultrasonic_handler,
 };
 use crate::api::models::DriveDirection;
+use crate::health::{Health, spawn_health_loop};
+use crate::recorder::{Recorder, spawn_recorder};
 use crate::rpi_camera::{CameraHub, spawn_camera_supervisor};
 use crate::safety::SafetyController;
 use crate::safety::reflex::spawn_reflex_loop;
@@ -41,6 +44,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/safety/calibrate", post(calibrate_handler))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(events_handler))
+        .route("/api/health", get(health_handler))
         .route("/api/sensor/ultrasonic", get(ultrasonic_handler))
         .route("/api/sensor/grayscale", get(grayscale_handler))
         .route("/api/audio/speak", post(speak_handler))
@@ -144,8 +148,16 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
         api_token,
         camera,
         autopilot: crate::autopilot::Autopilot::from_env(),
+        health: Health::default(),
+        recorder: Recorder::from_env(),
     });
     spawn_reflex_loop(Arc::clone(&state))?;
+    if is_real {
+        // 空きを調べるのは、走行の記録を書く場所と同じ SD カード
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+        spawn_health_loop(Arc::clone(&state), home.into())?;
+        spawn_recorder(Arc::clone(&state))?;
+    }
 
     if cliff_guard_enabled {
         match calibrate_floor(&state).await {
@@ -176,6 +188,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
             if let Err(error) = state.stop_motors() {
                 eprintln!("⚠ 終了時の停止に失敗しました: {error}");
             }
+            state.recorder.finish(&state);
         }
     }
     Ok(())
@@ -304,6 +317,8 @@ mod tests {
                     std::env::temp_dir().join("picarx-test-models-none"),
                     std::env::temp_dir().join("picarx-test-runs"),
                 ),
+                health: Health::default(),
+                recorder: Recorder::new(std::env::temp_dir().join("picarx-test-clips")),
             });
             Self {
                 router: create_router(Arc::clone(&state)),
@@ -933,5 +948,36 @@ mod tests {
         let app = TestApp::new(150.0);
         assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
         assert_eq!(app.drives(), 1);
+    }
+
+    #[tokio::test]
+    async fn health_faults_refuse_driving_and_show_up_in_the_report() {
+        use crate::health::{guard::HealthGuard, notice::Notices, sample::HealthSample, tick};
+        let app = TestApp::new(150.0);
+        let (mut guard, mut notices) = (HealthGuard::default(), Notices::default());
+        let hot = HealthSample {
+            cpu_temp_c: Some(84.0),
+            ..Default::default()
+        };
+        let t0 = Instant::now();
+        let mut notice = None;
+        for s in [0, 5] {
+            let now = t0 + Duration::from_secs(s);
+            notice = tick(&app.state, &mut guard, &mut notices, hot, now, true);
+        }
+        assert!(notice.unwrap().contains("冷めるまで"));
+        let (status, body) = app.send_move_json(FORWARD).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(refusal_reason(&body), Some(SafetyReason::Overheated));
+        let (_, report) = app.request("GET", "/api/health", None).await;
+        assert_eq!(report["fault"], "overheated");
+        assert_eq!(report["sample"]["cpu_temp_c"], 84.0);
+        assert_eq!(report["warnings"][0], "hot");
+        assert!(report["pc_silent_ms"].as_u64().is_some());
+
+        // 止めない設定なら、知らせるだけにする
+        let now = t0 + Duration::from_secs(10);
+        tick(&app.state, &mut guard, &mut notices, hot, now, false);
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
     }
 }

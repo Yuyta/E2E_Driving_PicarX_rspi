@@ -1,5 +1,8 @@
 """Pi の走行サーバーを PC から起動、停止、確認する（ssh で送る sh の中身と、接続先）"""
 
+import shutil
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -45,6 +48,33 @@ def test_stop_uses_sigterm_so_the_server_stops_the_autopilot_first():
     script = pi_server.stop_script("~/picar-x-rust")
     assert 'pkill -TERM -x "$NAME"' in script
     assert "-KILL" not in script
+
+
+def test_an_installed_service_is_used_and_its_floor_setting_is_not_kept():
+    normal = pi_server.start_script("~/picar-x-rust", no_cliff_guard=False)
+    assert "sudo -n systemctl start picarx.service" in normal
+    assert "echo '' > \"$LOG_DIR\"/server.env" in normal
+    floor = pi_server.start_script("~/picar-x-rust", no_cliff_guard=True)
+    assert "echo 'PICARX_DISABLE_CLIFF_GUARD=1' > \"$LOG_DIR\"/server.env" in floor
+    assert "sudo -n systemctl stop picarx.service" in pi_server.stop_script("~/picar-x-rust")
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="sh がない")
+def test_the_scripts_are_valid_shell():
+    scripts = [
+        pi_server.start_script("~/picar-x-rust", no_cliff_guard=flag) for flag in (True, False)
+    ]
+    scripts.append(pi_server.stop_script("~/picar-x-rust"))
+    for script in scripts:
+        checked = subprocess.run(["sh", "-n", "-c", script], capture_output=True, text=True)
+        assert checked.returncode == 0, checked.stderr
+
+
+def test_the_service_can_only_write_the_run_records():
+    unit = (Path(__file__).parents[2] / "scripts/pi/picarx.service").read_text("utf-8")
+    assert "ProtectHome=read-only" in unit and "ProtectSystem=strict" in unit
+    writable = [line for line in unit.splitlines() if line.startswith("ReadWritePaths=")]
+    assert writable == ["ReadWritePaths=@HOME@/picarx/runs @HOME@/picarx/clips"]
 
 
 def test_ssh_never_waits_for_a_password(monkeypatch):

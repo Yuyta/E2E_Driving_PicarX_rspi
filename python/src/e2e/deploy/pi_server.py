@@ -11,6 +11,9 @@ Control Center とランチャーのツールからも使う。
 - `status`: 動いているか、段差の検知が有効か、出力の最後の数行
 - `log`: 出力の最後の行
 
+Pi に systemd のサービスを設置してあれば（`scripts/pi/install-service.sh`）、`start` と `stop` は
+そのサービスを使う。モデルのフォルダが読み取りだけになり、異常終了した時に起動し直す。
+
 ssh はパスワードを聞かない（BatchMode）。Control Center のジョブはパスワードを入力できないので、
 鍵でパスワードなしに入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か、
 Control Center の「設定」で入れた `python/.env`）の順。
@@ -41,6 +44,7 @@ LOG_NAME = "server.log"
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ForwardX11=no"]
 STOP_WAIT_S = 10
 START_WAIT_S = 2
+SERVICE = "picarx.service"
 
 
 def remote_path(path: str) -> str:
@@ -58,6 +62,7 @@ def _common(pi_bin: str) -> str:
     return (
         f"BIN={remote_path(pi_bin)}; NAME={shlex.quote(name)}; "
         f'LOG_DIR={remote_path(LOG_DIR)}; LOG="$LOG_DIR"/{LOG_NAME}; '
+        f"has_service() {{ systemctl cat {SERVICE} > /dev/null 2>&1; }}; "
         # 段差の検知の状態は、動いている走行サーバーの環境変数から読む
         "cliff_state() { if tr '\\0' '\\n' < /proc/$1/environ 2>/dev/null "
         f"| grep -qx '{CLIFF_ENV}=1'; then echo '段差の検知: 無効（床用）'; "
@@ -73,9 +78,13 @@ def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
         'cliff_state "$PID"; echo "設定を変えるには、止めてから起動し直してください"; exit 0; fi; '
         'if [ ! -x "$BIN" ]; then echo "走行サーバーがありません: $BIN" >&2; exit 1; fi; '
         'mkdir -p "$LOG_DIR"; [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"; '
+        # 毎回書き直す。前に床用で起動した設定を、次の起動へ持ち越さない
+        f"if has_service; then echo '{env.strip()}' > \"$LOG_DIR\"/server.env; "
+        f"sudo -n systemctl start {SERVICE}; else "
         # .env（PICARX_API_TOKEN）は実行ファイルと同じフォルダから読むので、そこへ移ってから起動する
         'cd "$(dirname "$BIN")" || exit 1; '
         f'{env}setsid nohup "$BIN" > "$LOG" 2>&1 < /dev/null & '
+        "fi; "
         f"sleep {START_WAIT_S}; "
         'PID=$(pgrep -x "$NAME" | head -n 1); '
         'if [ -n "$PID" ]; then echo "走行サーバーを起動しました (pid $PID)"; cliff_state "$PID"; '
@@ -87,7 +96,8 @@ def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
 def stop_script(pi_bin: str) -> str:
     return _common(pi_bin) + (
         'if ! pgrep -x "$NAME" > /dev/null; then echo "走行サーバーは動いていません"; exit 0; fi; '
-        'pkill -TERM -x "$NAME"; '
+        # サービスでない起動の仕方で動いている時もあるので、残っていれば直接止める
+        f'if has_service; then sudo -n systemctl stop {SERVICE}; fi; pkill -TERM -x "$NAME"; '
         f'i=0; while pgrep -x "$NAME" > /dev/null && [ $i -lt {STOP_WAIT_S * 2} ]; do '
         "sleep 0.5; i=$((i + 1)); done; "
         'if pgrep -x "$NAME" > /dev/null; then echo "走行サーバーが止まりません" >&2; exit 1; fi; '

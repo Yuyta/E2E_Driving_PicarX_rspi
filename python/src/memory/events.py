@@ -17,11 +17,14 @@ KIND_TEXT = {
     "stop_failed": "モーターの停止指令に失敗した（Pi が再送する）",
     "cliff_calibrated": "床を校正した",
     "cliff_calibration_failed": "床の校正に失敗した",
+    "health_recovered": "自己診断の問題がなくなり、また走れるようになった",
 }
 
 
 def summarize_event(event: SafetyEvent) -> Optional[str]:
     """記憶に残す文章にする。通常の走行でも起きる期限切れなどは None を返す。"""
+    if event.kind == "health_fault":
+        return f"自己診断で走行を止めた（{REASON_TEXT.get(event.reason, event.reason)}）"
     if event.kind != "reflex_stop":
         return KIND_TEXT.get(event.kind)
     if event.reason not in REPORTED_STOP_REASONS:

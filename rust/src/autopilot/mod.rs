@@ -81,7 +81,7 @@ pub const MODELS_DIR_ENV: &str = "PICARX_MODELS_DIR";
 /// 走行の記録のフォルダを指定する環境変数
 pub const RUNS_DIR_ENV: &str = "PICARX_RUNS_DIR";
 
-fn home_dir(sub: &str) -> PathBuf {
+pub(crate) fn home_dir(sub: &str) -> PathBuf {
     std::env::var("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("."))

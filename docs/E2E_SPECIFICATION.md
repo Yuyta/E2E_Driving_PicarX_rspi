@@ -337,6 +337,24 @@ CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1
 - **PC 側**: `src/e2e/pi_autopilot.py`（始める、見守る、止める、パッドでの引き継ぎと修正操作の記録）、`src/e2e/deploy/`（バンドルの作成、送信、戻し、走行の記録の取り込み）
 - **制限**: 地図（占有格子）と画面の表示は Pi では作らない。引っかかりの確認は画像の変化だけで、PC の動きの確認（特徴点の流れ、曲がり方の食い違い）は移していない
 
+### 4.5.2 走行の記録装置 (`rust/src/recorder.rs`)
+
+直前の画像とセンサー値をメモリに持ち、何かが起きた時の前後だけを SD カードへ残す。全部を残さないのは、SD カードの容量と書き込みの寿命、室内の写真を必要以上に残さないため。
+
+- **きっかけ**: 反射ループの安全停止（期限切れは除く）、緊急停止、自律走行の介入（人の引き継ぎ、障害物、段差、引っかかり）。直前の20秒に一度も走っていなければ残さない
+- **長さ**: きっかけの前20秒と後5秒。続けて起きたら1つにまとめ、60秒まで
+- **形**: `~/picarx/clips/<日時>/`（`PICARX_CLIPS_DIR`）に `clip.json`（形式の版 `format`、きっかけの一覧 `triggers`。`run_id` で走行の記録とつながる）、`frames.jsonl`（1行ごとに、始まりからの秒 `t`、距離、床、電池、向き、速度、舵角、画像の名前 `image`）、`frames/NNNNNN.jpg`（カメラの JPEG をそのまま）
+- **上限**: 200個、合計 500MB。超えたら古いものから消す。SD カードの空きが 1GB 未満なら書かない。別の名前で書いてから付け替えるので、電源が切れても半端な記録は残らない
+- **カメラ**: 記録装置はカメラを動かさない。ほかの要求で動いている間の画像だけを使う。画像がない間も、0.2秒ごとにセンサー値を残す
+- **取り込み**: `deploy.pi pull-clips` で PC の `data/clips` へ持ってくる（git の対象外）
+- **実機では未確認**: 記録中の走行ループの速さ（`src.e2e.pi_headroom`）
+
+### 4.5.3 systemd のサービス (`scripts/pi/picarx.service`)
+
+走行サーバーを、書けるフォルダを `runs` と `clips` だけに絞って動かす。モデルのフォルダは読み取りだけになるので、走行サーバーに問題があってもモデルを書き換えられない。版の切り替えは、ssh で入った人の `picar-x-rust model ...` だけが行う。異常終了したら3秒後に起動し直す（起動しても車は動かない）。
+
+設置は Pi で1回だけ、利用者が行う: 2つのファイルを Pi へ送り、`sudo sh install-service.sh`。設置しても、自動では起動しない。設置した後は `deploy.pi_server start` / `stop` がこのサービスを使い、段差の検知を切るかは起動のたびに `~/picarx/server.env` へ書き直す（床用の設定を次へ持ち越さない）。設置していなければ今までどおり動く。**実機では未確認**。
+
 ### 4.6 ハードウェア校正自動補正レイヤー (`rust/src/picarx/core.rs`)
 
 PiCar-X実機のサーボモーターギア個体差（数度の傾き）と、左右の後輪の速さの差を吸収する機構。値は今は手で測って設定する。走りながら記録から推定して直す仕組みは ROADMAP の M4「走りながらの自動校正」で計画している。
@@ -520,10 +538,11 @@ PiCarX/
 | **ゲート試験** | `uv run python -m src.e2e.evaluation.gate --model_dir models/<version>`（比べる元は `--baseline models/<版>`、場面の一覧は `--list`。不合格なら終了コード 1、試験を始められなければ 2） |
 | **MLOps レジストリ確認** | `uv run python -m src.e2e.registry.compare` |
 | **Control Center（来歴・採否・比較・配置・ジョブ・構成の画面）** | `uv run python -m src.gui.web`（ブラウザで開く。来歴の要約だけなら `uv run python -m src.e2e.registry.lineage --summary`。「構成」は役割ごとの部品、安全との関わり、Pi の安全機能の今の状態、Pi の走行サーバー・使用中のモデル・車体・PC のコードの版を並べる。部品の一覧は `python/src/gui/components.py`） |
-| **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前にゲート試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
+| **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前にゲート試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`、止まった前後の画像とセンサー値は `pull-clips`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
 | **Pi の走行サーバーの起動と停止** | `uv run python -m src.e2e.deploy.pi_server start`（床で走らせる時は `start --no_cliff_guard`、止めるのは `stop`、確かめるのは `status`。ssh で入り、Pi の上で後ろで動かす。出力は Pi の `~/picarx/server.log`。パスワードを聞かないので、鍵で入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か `python/.env`）） |
 | **Pi 上の自律走行** | `uv run python -m src.e2e.pi_autopilot --speed 50`（`--intent left` / `right`、パッドで引き継いで修正操作を記録するなら `--gamepad`。Ctrl+C で止める） |
 | **実機自律走行** | `uv run python -m src.e2e.autonomous_driver --model models/<version>/model.onnx --speed 50`（行きたい向きは `--intent left` / `right`、既定は `any`。パッドで引き継いで修正操作を記録するなら `--gamepad`、地図を続きから使うなら `--map_file data/maps/home.npz`） |
+| **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
 | **動きの実機計測** | `uv run python -m src.e2e.m3_check run --scenario still`（走る場面は `--i-understand-the-car-will-move`） |
 | **記録の動きの解析** | `uv run python -m src.e2e.motion.analyze --data_dir data/raw/<session_id>` |

@@ -526,6 +526,25 @@
     </tbody></table>
   </div>
 
+  <div class="tool" id="tool-deploy_pull_clips">
+    <h4>止まった前後の記録の取り込み <code>src.e2e.deploy.pi pull-clips</code></h4>
+    <p class="when"><b>使う場面</b>: 「なぜ止まったのか」を画像で確かめたい時。安全停止・介入・緊急停止の前20秒と後5秒の画像とセンサー値を PC へ持ってくる。室内の写真なので、PC の外へは送りません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>pull-clips</code> <span class="req">必須</span></td><td>取り込みの操作</td><td>—</td></tr>
+      <tr><td><code>--pi_clips</code></td><td>Pi 側の記録のフォルダ</td><td><code>~/picarx/clips</code></td></tr>
+      <tr><td><code>--clips_dir</code></td><td>PC 側の置き場所</td><td><code>data/clips</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-pi_headroom">
+    <h4>Pi の余力の計測 <code>src.e2e.pi_headroom</code></h4>
+    <p class="when"><b>使う場面</b>: Pi に機能を足した後や、走りが重く感じる時。CPU、メモリ、温度、電源、Wi-Fi、SD カードの空きを測る。このツールは車を動かしません。走行ループの速さも見る時は、先に<a href="#/manual?s=tool-pi_autopilot">Pi 自律走行</a>を始めてから実行します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--seconds</code></td><td>測る時間（秒）</td><td><code>60</code></td></tr>
+      <tr><td><code>--output</code></td><td>結果を書く JSON</td><td>なし</td></tr>
+    </tbody></table>
+  </div>
+
   <div class="tool" id="tool-interventions">
     <h4>介入率の集計 <code>src.e2e.evaluation.interventions</code></h4>
     <p class="when"><b>使う場面</b>: 走行の記録から、モデル別の人と安全機能の介入の回数を表で出す（走行記録の画面と同じ内容）。</p>

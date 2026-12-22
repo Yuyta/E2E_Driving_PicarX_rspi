@@ -8,6 +8,8 @@
 - `list`: Pi にある版の一覧
 - `pull-runs`: Pi の走行の記録（`~/picarx/runs`）を `data/runs` へ持ってくる。PC の
   `src.e2e.evaluation.interventions` でモデル別の介入率を集計できる
+- `pull-clips`: 安全停止や介入の前後の画像とセンサー値（`~/picarx/clips`）を `data/clips` へ
+  持ってくる。室内の写真なので git に入れない（`python/data/` は除外済み）
 
 ssh の接続先は `--host`（例: pi@raspberrypi.local）か、環境変数 `PICARX_SSH_HOST`。ふだんは
 Control Center の「設定」で決める（`python/.env` に入る）。パスワードを聞かれたら入力する。
@@ -43,6 +45,7 @@ PI_BIN_ENV = "PICARX_PI_BIN"
 # Pi の実行ファイル（rust/build の make deploy の既定の置き場所）
 DEFAULT_PI_BIN = "~/picar-x-rust"
 DEFAULT_PI_RUNS = "~/picarx/runs"
+DEFAULT_PI_CLIPS = "~/picarx/clips"
 REMOTE_TMP = "/tmp/picarx-model-upload"
 
 
@@ -78,11 +81,11 @@ def push(host: str, model_dir, pi_bin: str, activate: bool = True, run=None) -> 
     return code
 
 
-def pull_runs(host: str, pi_runs: str, local: Path, run=None) -> int:
+def pull_folder(host: str, pi_folder: str, local: Path, run=None) -> int:
     run = _runner(run)
     local.mkdir(parents=True, exist_ok=True)
     # 既にある記録も上書きする（走行中に途中まで書かれた run.json を最新にする）
-    step = ["scp", "-r", f"{host}:{pi_runs}/*", str(local)]
+    step = ["scp", "-r", f"{host}:{pi_folder}/*", str(local)]
     print("$ " + " ".join(step))
     return run(step).returncode
 
@@ -180,6 +183,9 @@ def main(argv=None) -> int:
     p_pull = sub.add_parser("pull-runs", help="Copy the Pi run logs to data/runs")
     p_pull.add_argument("--pi_runs", default=DEFAULT_PI_RUNS)
     p_pull.add_argument("--runs_dir", default="data/runs")
+    p_clips = sub.add_parser("pull-clips", help="Copy the clips around safety stops")
+    p_clips.add_argument("--pi_clips", default=DEFAULT_PI_CLIPS)
+    p_clips.add_argument("--clips_dir", default="data/clips")
     args = parser.parse_args(argv)
     args.pi_bin = resolve_pi_bin(args.pi_bin)
 
@@ -207,7 +213,9 @@ def main(argv=None) -> int:
         return code
     if args.command == "list":
         return remote(host, f"{args.pi_bin} model list")
-    return pull_runs(host, args.pi_runs, Path(args.runs_dir))
+    if args.command == "pull-clips":
+        return pull_folder(host, args.pi_clips, Path(args.clips_dir))
+    return pull_folder(host, args.pi_runs, Path(args.runs_dir))
 
 
 if __name__ == "__main__":

@@ -8,7 +8,15 @@ from src.models import RobotStatus, SafetyEvent
 
 RECENT_STOP_LIMIT = 3
 # 期限切れは通常の走行でも起きるので、安全停止としては危険による停止だけを数える
-REPORTED_STOP_REASONS = {"obstacle", "cliff", "distance_unknown", "floor_unknown"}
+REPORTED_STOP_REASONS = {
+    "obstacle",
+    "cliff",
+    "distance_unknown",
+    "floor_unknown",
+    "battery_empty",
+    "low_voltage",
+    "overheated",
+}
 
 
 class BodyFacts(NamedTuple):
