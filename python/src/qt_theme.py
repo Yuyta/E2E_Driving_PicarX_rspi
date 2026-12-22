@@ -4,6 +4,8 @@
 どの画面を開いても同じ見た目になるようにする。
 """
 
+from pathlib import Path
+
 FONT_FAMILY = "Yu Gothic UI"
 
 BG = "#f6f6f3"
@@ -30,6 +32,13 @@ CAMERA_BG = "#101214"
 SIDEBAR = "#15171c"
 USED = "#1baf7a"
 UNUSED = "#d6d5ce"
+
+# スタイルを当てると Qt は選択欄の矢印を描かなくなり、選べる欄だと分からない。絵で足す
+COMBO_ARROW = (
+    "QComboBox::down-arrow { image: url("
+    f'"{(Path(__file__).parent / "assets" / "arrow_down.svg").as_posix()}"'
+    "); width: 12px; height: 12px; }"
+)
 
 APP_STYLE = f"""
 QMainWindow, QMainWindow > QWidget, QDialog {{ background: {BG}; }}
@@ -67,6 +76,7 @@ QPushButton#danger {{ background: {DANGER}; border-color: {DANGER}; color: white
     font-weight: 700; }}
 QPushButton#danger:hover {{ background: {DANGER_HOVER}; color: white; }}
 QComboBox::drop-down {{ border: 0; width: 22px; }}
+{COMBO_ARROW}
 /* プルダウンを開いた時の一覧。OS の色に任せず、画面と同じ明るい色で描く。Fusion は一覧の
    選んでいる行を QComboBox 自身の選択の色で塗るので、そちらも淡い色にして文字を読めるようにする */
 QComboBox {{ selection-background-color: {ACCENT_SOFT}; selection-color: {TEXT}; }}

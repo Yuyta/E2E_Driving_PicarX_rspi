@@ -127,7 +127,7 @@ try:
         histogram,
         summary,
     )
-    from .intent import INTENTS
+    from .intent import INTENT_TEXT, INTENTS
 except ImportError:
     from src import qt_theme as theme
     from src.e2e.dataset.annotations import GATE_TAG_CHOICES, AnnotationStore
@@ -147,7 +147,7 @@ except ImportError:
         histogram,
         summary,
     )
-    from src.e2e.intent import INTENTS
+    from src.e2e.intent import INTENT_TEXT, INTENTS
 
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIRS = ("data/raw", "data/interventions")
@@ -236,6 +236,7 @@ QComboBox, QLineEdit {{ background: {C_SURFACE}; border: 1px solid {C_BORDER};
     border-radius: 6px; padding: 4px 8px; min-height: 20px; }}
 QComboBox:focus, QLineEdit:focus {{ border-color: {C_ACCENT}; }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
+{theme.COMBO_ARROW}
 QTableView, QTableWidget {{ background: {C_SURFACE}; border: 1px solid {C_BORDER};
     border-radius: 6px; gridline-color: transparent;
     selection-background-color: {C_ACCENT_SOFT}; selection-color: {C_TEXT}; }}
@@ -709,6 +710,12 @@ _STATUS_COLOR = {
     "warning": "#e0a020",
     "excluded": C_DANGER,
 }
+
+
+def intent_label(intent: str) -> str:
+    """「おまかせ（any）」。表と絞り込みは記録の値のままなので、両方を並べる"""
+    text = INTENT_TEXT.get(intent)
+    return f"{text}（{intent}）" if text else str(intent)
 
 
 def frame_status(row: Dict[str, Any]) -> str:
@@ -1233,7 +1240,7 @@ class DataViewer(QMainWindow):
         self.intent_box = QComboBox()
         self.intent_box.addItem(AUTO_TEXT, None)
         for intent in INTENTS:
-            self.intent_box.addItem(intent, intent)
+            self.intent_box.addItem(intent_label(intent), intent)
         grid.addWidget(QLabel("意図"), 2, 0)
         grid.addWidget(self.intent_box, 2, 1, 1, 2)
         grid.addWidget(button("設定", "", self.apply_intent), 2, 3)
@@ -1458,7 +1465,7 @@ class DataViewer(QMainWindow):
         self.image.show_frame(self.table.image_path(current), float(row["steering_deg"] or 0.0))
         self.frame_title.setText(f"{row['session']}  #{row['index']}  ・  {row['time_s']} 秒")
         info = (
-            f"{row['motion']} ・ 舵 {row['steering_deg']}° ・ 意図 {row['intent']}"
+            f"{row['motion']} ・ 舵 {row['steering_deg']}° ・ 意図 {intent_label(row['intent'])}"
             f" ・ 距離 {row['distance_cm'] if row['distance_cm'] is not None else '-'} cm"
             f" ・ 前方 {row['blocked']} ・ 学習 {row['training']}"
         )
@@ -1472,7 +1479,7 @@ class DataViewer(QMainWindow):
         record = self.table.record(current)
         self.details.setPlainText(
             "手作業のラベル: "
-            + json.dumps(note, ensure_ascii=False)
+            + (json.dumps(note, ensure_ascii=False) if note else "なし")
             + "\n\n"
             + json.dumps(record, ensure_ascii=False, indent=1)
         )
