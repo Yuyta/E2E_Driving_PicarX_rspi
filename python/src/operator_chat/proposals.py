@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
-from src.gui.workflows import WORKFLOWS, Workflow
+from src.workflows import WORKFLOWS, Workflow
 
 # 頼み、やり方の質問。「比べて」「教えて」だけは、チャットが答える頼みなので入れない
 _REQUEST = re.compile(

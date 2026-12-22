@@ -27,4 +27,4 @@ uv run pytest tests
 | [CHAT_RESPONSIBILITY_PLAN.md](docs/CHAT_RESPONSIBILITY_PLAN.md) | 会話の窓口の分担（M11）の設計 |
 | [REVIEW_FINDINGS.md](docs/REVIEW_FINDINGS.md) | 未修正の課題 |
 
-`python/src/neuracpu/knowledge/` の md は文書ではなく、会話 Agent が検索するデータなので、`docs/` には移さない。
+`python/src/agents/knowledge/` の md は文書ではなく、会話 Agent が検索するデータなので、`docs/` には移さない。

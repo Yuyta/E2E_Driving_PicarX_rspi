@@ -4,7 +4,7 @@ LLM も車体も使わない。規則が今の状態の質問だけを取り、�
 質問は直す前に書いた（2026-12-18）。seen は前の評価で見つけた誤り、dev は練習用、
 test は確かめ用で、規則は seen と dev だけを見て決める。
 
-    uv run python -m src.neuracpu.eval_state_questions
+    uv run python -m src.chat_eval.state_questions
 """
 
 import argparse

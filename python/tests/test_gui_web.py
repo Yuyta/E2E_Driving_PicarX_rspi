@@ -8,7 +8,7 @@ import pytest
 
 from src.gui.web import server
 from src.gui.web.jobs import JobManager, produced_path
-from src.gui.workflows import WORKFLOWS, WORKFLOWS_BY_ID, Workflow
+from src.workflows import WORKFLOWS, WORKFLOWS_BY_ID, Workflow
 
 
 class FakeJobs:
@@ -284,7 +284,7 @@ def test_browse_and_path_args_over_http(running):
 
 
 def test_path_arguments_split_and_join_back():
-    from src.gui.workflows import PATH_ARGS, join_path_args, split_path_args
+    from src.workflows import PATH_ARGS, join_path_args, split_path_args
 
     tokens = ["push", "--model_dir", "models/v006", "--output=dist/models", "--verify"]
     rest, fields = split_path_args(tokens)

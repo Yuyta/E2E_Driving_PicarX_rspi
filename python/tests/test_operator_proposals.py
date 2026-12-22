@@ -2,10 +2,10 @@
 
 import pytest
 
-from src.gui.workflows import WORKFLOWS
 from src.operator_chat import proposal_cases as cases
 from src.operator_chat.chat import GUIDE
 from src.operator_chat.proposals import note_for_llm, propose
+from src.workflows import WORKFLOWS
 from tests.test_operator_chat import make
 
 CATALOG = {

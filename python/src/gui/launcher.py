@@ -28,8 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.gui import theme
-from src.gui.workflows import (
+from src import qt_theme as theme
+from src.workflows import (
     PATH_ARGS,
     PHASES,
     WORKFLOWS,

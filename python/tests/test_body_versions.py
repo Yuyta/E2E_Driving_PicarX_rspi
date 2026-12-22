@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.e2e.registry import body, lineage
-from src.gui.workflows import PHASES, PHASES_BY_ID, WORKFLOWS
+from src.workflows import PHASES, PHASES_BY_ID, WORKFLOWS
 
 BODY = """
 [[versions]]

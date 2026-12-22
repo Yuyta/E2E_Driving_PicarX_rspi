@@ -1,4 +1,4 @@
-"""会話の窓口の分担の評価（neuracpu/eval_surfaces.py）の、質問と判定"""
+"""会話の窓口の分担の評価（chat_eval/surfaces.py）の、質問と判定"""
 
 import json
 import re
@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.agents.stop_intent import parse_stop_intent
-from src.neuracpu.eval_surfaces import (
+from src.chat_eval.surfaces import (
     CASES,
     SCOPE,
     SurfaceCase,

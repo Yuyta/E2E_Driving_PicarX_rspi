@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from src.operator_chat.docs import Passage
+from src.facts.docs import Passage
 
 STAGE_TEXT = {
     "candidate": "候補（まだ判断していない）",

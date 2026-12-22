@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from src.gui.workflows import Workflow
+from src.workflows import Workflow
 
 MAX_LINES = 5000
 STOP_GRACE_SEC = 5.0

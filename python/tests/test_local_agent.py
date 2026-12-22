@@ -392,8 +392,8 @@ def test_local_preset_builds_the_local_agent():
 
 
 def test_the_state_rule_on_its_question_sets():
-    """書いた質問の組の値を下回らない（src/neuracpu/eval_state_questions.py）"""
-    from src.neuracpu.eval_state_questions import run
+    """書いた質問の組の値を下回らない（src/chat_eval/state_questions.py）"""
+    from src.chat_eval.state_questions import run
 
     assert run("seen") == (9, 9) and run("dev") == (24, 24)
     assert run("test")[0] >= 27

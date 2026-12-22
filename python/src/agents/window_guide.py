@@ -19,7 +19,7 @@ from src.agents.body_context import state_topics
 from src.agents.other_things import OTHER_THINGS
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
 from src.agents.window_meaning import shared_meaning
-from src.operator_chat.docs import MANUAL, parse_manual
+from src.facts.docs import MANUAL, parse_manual
 
 GUIDE = "それは、Control Center のチャットで聞いてください。"
 MAX_TEXT = 60

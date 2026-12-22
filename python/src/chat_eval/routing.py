@@ -2,8 +2,8 @@
 
 PiCar-X の仮想環境で実行する。判断には実際の Ollama を使い、走行・カメラ・検索は記録するだけの偽物。
 
-    uv run python -m src.neuracpu.eval_routing
-    uv run python -m src.neuracpu.eval_routing --models qwen3.5:4b-text,neuracpu-qwen2.5-3b
+    uv run python -m src.chat_eval.routing
+    uv run python -m src.chat_eval.routing --models qwen3.5:4b-text,neuracpu-qwen2.5-3b
 
 比べる方式:
 - neuracpu_rules: NeuraCPU の CLI の判断（時事の語なら Web、あいさつなら会話、他は資料の検索）。
@@ -24,13 +24,13 @@ from unittest.mock import AsyncMock
 
 from langchain_core.messages import HumanMessage
 
-from src.agents.neuracpu_agent import NeuraCPUAgent
+from src.agents.research_agent import ResearchAgent
 from src.agents.utterance_rules import correct_route
+from src.chat_eval.data import ROUTE_CASES
 from src.llm_factory import LLMFactory
 from src.memory.store import MemoryStore
 from src.models import RobotStatus
 from src.neuracpu.client import SearchResult
-from src.neuracpu.eval_data import ROUTE_CASES
 from src.vision.local_vlm import Look
 
 RESULT_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu_bench"
@@ -111,7 +111,7 @@ class FakeAnswer:
 
 async def run_model(model: str, directory: str, conversation: bool = False):
     from src.agents.local_agent import MAX_REPLY_TOKENS, action_schema
-    from src.agents.neuracpu_agent import NEURACPU_ACTIONS
+    from src.agents.research_agent import NEURACPU_ACTIONS
     from src.llm_eval import eval_places
 
     llm = LLMFactory.create_local(
@@ -140,7 +140,7 @@ async def run_model(model: str, directory: str, conversation: bool = False):
         )
         # GUI と同じく、会話の形では1つの Agent を使い続ける
         if agent is None or not conversation:
-            agent = NeuraCPUAgent(
+            agent = ResearchAgent(
                 llm=llm,
                 answer_llm=FakeAnswer(),
                 search_client=FakeSearch(),

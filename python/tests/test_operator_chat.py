@@ -6,9 +6,18 @@ import re
 import pytest
 from langchain_core.messages import AIMessage
 
+from src.chat_eval.records import ANSWER, NOT_EXACT
+from src.facts.docs import (
+    DOCUMENTS,
+    MAX_PASSAGE,
+    NOT_SPECIFICATION,
+    Passage,
+    ProjectDocs,
+    Ranker,
+    parse_markdown,
+)
 from src.facts.overview import Overview
 from src.facts.shared_view import shared_view
-from src.neuracpu.eval_records import ANSWER, NOT_EXACT
 from src.operator_chat import chat as chat_module
 from src.operator_chat import query as query_module
 from src.operator_chat.chat import (
@@ -19,15 +28,6 @@ from src.operator_chat.chat import (
     OperatorChat,
     body_question,
     for_the_robot,
-)
-from src.operator_chat.docs import (
-    DOCUMENTS,
-    MAX_PASSAGE,
-    NOT_SPECIFICATION,
-    Passage,
-    ProjectDocs,
-    Ranker,
-    parse_markdown,
 )
 from src.operator_chat.exact import exact_answer
 from src.operator_chat.history import ChatHistory, messages
@@ -710,7 +710,7 @@ def test_a_reply_stuck_repeating_itself_is_not_shown():
 
 
 def test_the_doc_answer_measurement_scores_values_and_unknowns():
-    from src.neuracpu.eval_doc_answers import correct
+    from src.chat_eval.doc_answers import correct
 
     assert correct("Ctrl+Z キーで元に戻せます。", ["Z"])
     assert correct("資料に書いていないので分かりません。", [])

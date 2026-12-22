@@ -1,8 +1,8 @@
 """統合チャットが、記録の数字を LLM に書かせて答える時に、正しい数を書くかを測る。
 
-    uv run python -m src.neuracpu.eval_record_numbers --model neuracpu
-    uv run python -m src.neuracpu.eval_record_numbers --model neuracpu --part heldout
-    uv run python -m src.neuracpu.eval_record_numbers --model gemini --limit 25
+    uv run python -m src.chat_eval.record_numbers --model neuracpu
+    uv run python -m src.chat_eval.record_numbers --model neuracpu --part heldout
+    uv run python -m src.chat_eval.record_numbers --model gemini --limit 25
 
 質問は、数字の差し込み（docs/CHAT_IMPROVEMENT_RESEARCH.md の段3）を作る前に書いて固定した
 （2026-12-20）。外した質問に合わせて直した時は、新しい組を作る。
@@ -291,9 +291,9 @@ def score(answer: str, expected: Sequence[str], evidence: str) -> str:
 
 async def ask(model: str, text: str) -> Dict[str, Any]:
     """統合チャットに1問聞く。記録は本物、車体の状態は固定の値、緊急停止は記録するだけ"""
+    from src.chat_eval.agents import status_client
     from src.facts.overview import Overview
     from src.models import RobotStatus
-    from src.neuracpu.eval_agents import status_client
     from src.operator_chat.chat import OperatorChat
 
     def stop() -> Dict[str, Any]:

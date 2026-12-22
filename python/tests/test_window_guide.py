@@ -18,8 +18,8 @@ from src.agents.window_guide import (
     guide,
     prepare_on_pc,
 )
+from src.chat_eval.surfaces import GUIDES
 from src.neuracpu.client import Source
-from src.neuracpu.eval_surfaces import GUIDES
 
 
 def test_the_evaluation_expects_the_same_sentence():

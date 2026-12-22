@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from src import qt_theme as theme
 from src.e2e.gamepad import Gamepad, PadInput
 from src.e2e.intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, intent_of
 from src.e2e.motion.monitor import (
@@ -37,10 +38,9 @@ from src.e2e.motion.monitor import (
     record_motion_event,
 )
 from src.e2e.registry import body as body_versions
-from src.gui import theme
-from src.gui.theme import APP_STYLE
 from src.models import DRIVE_SPEED, MIN_MOVING_SPEED, DriveDirection, RobotStatus
 from src.picarx_client.client import PicarxClient
+from src.qt_theme import APP_STYLE
 
 # W キーで送る走行指令の期限。キーを押し続けると繰り返し送られる
 MOVE_TTL_MS = 600

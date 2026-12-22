@@ -86,7 +86,7 @@ flowchart TD
 - `python/src/picarx_client/client.py`
 - `python/src/agents/graph.py`（Gemini の Agent）
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）
-- `python/src/agents/neuracpu_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
+- `python/src/agents/research_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
 - `python/src/behavior/`（行動管理。意図、到着の検証、優先の順、§13.5.1）
 - `python/src/agents/motion_guard.py`（向きの決まらない指示と危ない指示、§13.6）
 - `python/src/agents/place_talk.py`（場所の話）、`python/src/agents/learning_talk.py`（学習状況の話）
@@ -96,6 +96,21 @@ flowchart TD
 - `python/src/voice/speaker.py`（発話）、`python/src/voice/breath.py`（読点の追加）、`python/src/voice/listener.py`（音声入力）
 - `python/src/vision/local_vlm.py`、`python/src/tools/vision_tool.py`（カメラ画像の認識）
 - `python/src/metrics/turn_timing.py`、`python/src/metrics/turn_report.py`（応答時間の計測）
+- `python/src/neuracpu/`（別のリポジトリの NeuraCPU につなぐ部品だけ）、`python/src/chat_eval/`（会話の評価）
+
+パッケージの読み込みの向きは決まっていて、下の段は上の段を読まない（`python/tests/test_layers.py` が確かめる）。新しいコードを置く場所に迷ったら、この表で決める。下の段から上の段の物が要る時は、共通の物を下の段へ移すか、使う側から処理を渡す。
+
+| 段（上が画面側） | パッケージ | 役割 |
+|---|---|---|
+| 9 | `gui` | 画面（Qt の会話・手動操作、ランチャー、Control Center） |
+| 8 | `chat_eval`、`llm_eval`、`llm_benchmark` | 会話の評価。動かすコードからは読まない |
+| 7 | `operator_chat` | Control Center の統合チャット |
+| 6 | `agents` | ロボットとの会話と、検索させる資料（`agents/knowledge/`） |
+| 5 | `facts`、`behavior`、`tools` | 記録と文書から取る事実、行動の管理、LLM が使う道具 |
+| 4 | `e2e` | 走行、データ、学習、場所。ここの Qt の画面は `qt_theme` で見た目をそろえる |
+| 3 | `vision`、`voice`、`memory` | カメラの認識、音声、記憶 |
+| 2 | `picarx_client`、`neuracpu` | 車体（Pi）と検索エンジンとの通信 |
+| 1 | `config`、`local_settings`、`models`、`llm_factory`、`llm_setup`、`token_optimizer`、`metrics`、`qt_theme`、`workflows` | 設定、データの形、画面の見た目、ツールの一覧など、どこからも使う物 |
 
 ### 2.2 Raspberry Pi側
 
@@ -150,7 +165,7 @@ Pi の走行サーバーは5秒ごとに自分の状態を測る（`rust/src/hea
 
 ### 3.1 画面構成
 
-画面の名前は「会話・手動操作」。上の帯と、左右2カラムで構成する。見た目は他の画面と共通（`src/gui/theme.py`、Control Center と同じ色）。
+画面の名前は「会話・手動操作」。上の帯と、左右2カラムで構成する。見た目は他の画面と共通（`src/qt_theme.py`、Control Center と同じ色）。
 
 上の帯（どこまでスクロールしても見える）:
 
@@ -199,7 +214,7 @@ Pi の走行サーバーは5秒ごとに自分の状態を測る（`rust/src/hea
 | 日付、曜日、時刻の誤り | PC の時計で答え、LLM を呼ばない。LLM が違う日付を言ったら替える | `agents/clock.py`、`agents/claims.py` |
 | していないことの報告（「撮影しました」「覚えました」「進みました」「見えます」「スキャンしました」） | ツールを使わなかった返事だけを調べ、していないと伝える文に替える | `agents/claims.py` |
 | 測っていない値（走った距離、速さ）と、資料を読まずに言った自分の作り（「RTX 4090 を使用しています」） | 測っていないと答えるか、統合チャットへ案内する | `agents/claims.py` |
-| 教わっていない思い出（「この前話した旅行の行き先、覚えてる？」） | 記憶と今の会話にない言葉で答えたら、思い出せないと答える（NeuraCPU） | `agents/neuracpu_agent.py` の `SHARED_PAST` |
+| 教わっていない思い出（「この前話した旅行の行き先、覚えてる？」） | 記憶と今の会話にない言葉で答えたら、思い出せないと答える（NeuraCPU） | `agents/research_agent.py` の `SHARED_PAST` |
 | 資料にない、この車の作りや能力（「重さは約3キログラムです」「保証期間は1年間です」） | この車の質問かを例文（315文、`agents/self_examples.py`）との意味の近さで見分け、資料だけで答える。なければ「資料に書いていないので、分かりません」か案内（NeuraCPU）。Gemini がツールを使わずに答えた時は、返事の中身が会話・手動操作の画面の説明と参考情報（今の状態、記憶）から言えるかを PC の中の AI（NeuraCPU の会話と同じモデル）に「はい・いいえ」で聞き、言えなければ同じ返事に替える（`agents/graph.checked_about_me`、`self_question.supported`）。PC の中の AI が8秒以内に答えない時や、`PICARX_MODEL_CHECK=0` の時は、返事の文字の3つ組のうち画面の説明と参考情報にもあるものが15%未満なら替える。検索サーバーがない時は「きみの重さ」のようにはっきりした質問だけ見分ける | `agents/self_question.py` |
 | 資料にない数字や名前（NeuraCPU の、手元の資料や記憶からの答え） | 答えを捨て、根拠の一文をそのまま伝える。なければ分からないと答える | `agents/answer_checks.py` |
 | 終わった話での走行（「運動会で走って一番だった」） | 走行の指示とみなさない（ローカル LLM と NeuraCPU） | `agents/local_agent.py` の `NOT_A_REQUEST` |
@@ -328,7 +343,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 ### 3.10 資料と Web の検索（NeuraCPU）
 
-モデルに「NeuraCPU」を選ぶと、`NeuraCPUAgent`（`src/agents/neuracpu_agent.py`）が PC の CPU だけで答える。発言ごとに、走行・記憶・カメラ・雑談・手元の資料の検索・Web 検索のどれにするかを自分で決める。
+モデルに「NeuraCPU」を選ぶと、`ResearchAgent`（`src/agents/research_agent.py`）が PC の CPU だけで答える。発言ごとに、走行・記憶・カメラ・雑談・手元の資料の検索・Web 検索のどれにするかを自分で決める。
 
 **NeuraCPU との境界**: NeuraCPU は別のリポジトリで、検索と根拠の抽出を受け持つ。PiCar-X はそのモジュールを読み込まず、次の約束だけで使う。会話の流れ、人格、記憶、音声、走行の判断は PiCar-X が持つ。
 
@@ -363,19 +378,19 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 
 | コマンド | 測るもの |
 |---|---|
-| `uv run python -m src.neuracpu.eval_agents --agents local,neuracpu` | 答えの正しさと応答時間（従来のローカル LLM との比較） |
-| `uv run python -m src.neuracpu.eval_routing --conversation` | 行動の判断の正しさ |
-| `uv run python -m src.neuracpu.eval_surfaces --agents neuracpu,gemini` | 会話の窓口ごとの「答える質問」「案内する質問」の正しさ（M11）。`--rescore <結果の JSON>` で、LLM を呼ばずに採点し直す |
-| `uv run python -m src.neuracpu.eval_window_guide --meaning` | 担当の判定だけの正しさ（LLM を使わない。220問）。`--meaning` を外すと、文字の並びだけの値 |
-| `uv run python -m src.neuracpu.eval_self_questions --part test` | この車の作りや能力の質問で作り話をしないか、似た一般の質問と雑談を断りすぎないか（練習用45問、確かめ用70問） |
-| `uv run python -m src.neuracpu.eval_state_questions` | 今の電池・距離・床・走れるかを答える規則が、今の状態の質問だけを取るか（LLM を使わない。80問） |
-| `uv run python -m src.neuracpu.eval_evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
-| `uv run python -m src.neuracpu.eval_failures` | 検索が使えない時の表示、読み上げ、走行 |
-| `uv run python -m src.neuracpu.eval_record_numbers` | 記録の数字の質問（調整に使う組 20問と、`--part heldout` の調整に使わない組 20問）を統合チャットに聞き、正しい数か、根拠にある別の数か、根拠にない数か、数なしかに分ける（既定は PC の中の AI。`--model gemini` は1つの組で最大20回使う） |
-| `uv run python -m src.neuracpu.eval_doc_answers` | 資料の質問（書いた形と声の形）を統合チャットに聞き、答えに正しい値があるかを測る（既定は PC の中の AI。`--model gemini` は54回使う） |
-| `uv run python -m src.neuracpu.eval_data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |
+| `uv run python -m src.chat_eval.agents --agents local,neuracpu` | 答えの正しさと応答時間（従来のローカル LLM との比較） |
+| `uv run python -m src.chat_eval.routing --conversation` | 行動の判断の正しさ |
+| `uv run python -m src.chat_eval.surfaces --agents neuracpu,gemini` | 会話の窓口ごとの「答える質問」「案内する質問」の正しさ（M11）。`--rescore <結果の JSON>` で、LLM を呼ばずに採点し直す |
+| `uv run python -m src.chat_eval.window_guide --meaning` | 担当の判定だけの正しさ（LLM を使わない。220問）。`--meaning` を外すと、文字の並びだけの値 |
+| `uv run python -m src.chat_eval.self_questions --part test` | この車の作りや能力の質問で作り話をしないか、似た一般の質問と雑談を断りすぎないか（練習用45問、確かめ用70問） |
+| `uv run python -m src.chat_eval.state_questions` | 今の電池・距離・床・走れるかを答える規則が、今の状態の質問だけを取るか（LLM を使わない。80問） |
+| `uv run python -m src.chat_eval.evidence` | 期待する語が根拠に残る割合。資料や検索の設定を変える前後で比べる |
+| `uv run python -m src.chat_eval.failures` | 検索が使えない時の表示、読み上げ、走行 |
+| `uv run python -m src.chat_eval.record_numbers` | 記録の数字の質問（調整に使う組 20問と、`--part heldout` の調整に使わない組 20問）を統合チャットに聞き、正しい数か、根拠にある別の数か、根拠にない数か、数なしかに分ける（既定は PC の中の AI。`--model gemini` は1つの組で最大20回使う） |
+| `uv run python -m src.chat_eval.doc_answers` | 資料の質問（書いた形と声の形）を統合チャットに聞き、答えに正しい値があるかを測る（既定は PC の中の AI。`--model gemini` は54回使う） |
+| `uv run python -m src.chat_eval.data --write-qa <出力.json>` | PiCar-X の質問を NeuraCPU のベンチマークへ渡す形で書き出す |
 
-`knowledge_search.toml` の値、操作マニュアル（`manual.html`）、`src/neuracpu/knowledge/` を変えると、索引の区切りが変わって答えも変わるので、`eval_evidence` で測り直す。
+`knowledge_search.toml` の値、操作マニュアル（`manual.html`）、`src/agents/knowledge/` を変えると、索引の区切りが変わって答えも変わるので、`chat_eval/evidence` で測り直す。
 
 ### 3.11 学習状況の質問
 
@@ -631,7 +646,7 @@ uv sync --extra dev
 uv run python -m src.gui.launcher
 ```
 
-統合ランチャーはツールを MLOps のフェーズ（車体準備 → データ収集 → データ整備 → モデル学習 → モデル評価 → デプロイ → 実走行 → データ収集へ戻る、と共通）の順に、フェーズのアイコンと色を付けて表示する（一覧とフェーズの定義は `src/gui/workflows.py` の `WORKFLOWS`、`PHASES`、`PHASE_ICONS`。Control Center と共通で、色とアイコンも同じ）。幅が狭い時はカードを2列に並べる。既存ツールは個別プロセスで起動し、標準出力とエラーをランチャーのログに表示する。車体を動かす走行ツールと、Pi のモデルを変える操作は起動前に確認を求める。会話・手動操作GUIを直接起動する場合は `uv run python -m src.gui.app` を使う。
+統合ランチャーはツールを MLOps のフェーズ（車体準備 → データ収集 → データ整備 → モデル学習 → モデル評価 → デプロイ → 実走行 → データ収集へ戻る、と共通）の順に、フェーズのアイコンと色を付けて表示する（一覧とフェーズの定義は `src/workflows.py` の `WORKFLOWS`、`PHASES`、`PHASE_ICONS`。Control Center と共通で、色とアイコンも同じ）。幅が狭い時はカードを2列に並べる。既存ツールは個別プロセスで起動し、標準出力とエラーをランチャーのログに表示する。車体を動かす走行ツールと、Pi のモデルを変える操作は起動前に確認を求める。会話・手動操作GUIを直接起動する場合は `uv run python -m src.gui.app` を使う。
 
 #### Control Center（ブラウザの画面、MLOps / Physical AI の管理）
 
@@ -641,7 +656,7 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 
 ランチャーの「Control Center を開く」からも起動できる。標準ライブラリの HTTP サーバーと、外部のライブラリと CDN を使わない HTML / CSS / JavaScript（`src/gui/web/static`）で動く。画面の JavaScript は TypeScript で型だけを確かめる（`python/tsconfig.json`。ファイルは作らず、配る `app.js` はそのまま）。API が返す値の形は `src/gui/web/api.d.ts` に書き、サーバーの返す形を変えた時はここも直す。
 
-サイドバーは「概要」「開発の流れ（フェーズ順の画面）」「横断」の順に並べ、開発の流れの部分はフェーズを縦に並べ、アイコンをつなぐ線に沿って光の粒が流れる。概要とフェーズの画面の上には、段階を線でつないだ流れの図を出す。記録のある区間（前後の段階の両方に記録がある）に光の粒が流れ、運用から収集へ戻る輪も描く（`prefers-reduced-motion` の時は止める）。フェーズの画面では今のフェーズを強調し、そのフェーズで使うツールのボタンを出す（フェーズの定義は `/api/phases` で `src/gui/workflows.py` から読む）。画面:
+サイドバーは「概要」「開発の流れ（フェーズ順の画面）」「横断」の順に並べ、開発の流れの部分はフェーズを縦に並べ、アイコンをつなぐ線に沿って光の粒が流れる。概要とフェーズの画面の上には、段階を線でつないだ流れの図を出す。記録のある区間（前後の段階の両方に記録がある）に光の粒が流れ、運用から収集へ戻る輪も描く（`prefers-reduced-motion` の時は止める）。フェーズの画面では今のフェーズを強調し、そのフェーズで使うツールのボタンを出す（フェーズの定義は `/api/phases` で `src/workflows.py` から読む）。画面:
 
 - 概要: フェーズごとの今の状態（今の車体、セッション、ラベル、モデル、交差検証、Pi で使用中の版、走行）、Pi で使用中の版（配置の記録）、Pi の最後の走行の版、最新のモデル、最新の有効なモデル、確認すること（来歴の誤り、採否の未判断、ラベルのないセッション、車体の違いなど）
 - 車体（車体準備）: 今の車体の版（装備・校正）、車体の違いの確認、版の履歴と版ごとのデータ・モデル・走行
@@ -652,7 +667,7 @@ uv run python -m src.gui.web        # 既定のブラウザで http://127.0.0.1:
 - 走行記録（実走行）: モデル別の介入の回数、走行ごとの車体の版
 - トレーサビリティ（共通）: どのモデルがどのデータから作られ、どこで走ったかをたどる。走行データ → 手作業のラベル → モデル → 交差検証・Pi での走行 の図。節を押すと元と先を強調する
 - ツール / ジョブ（共通）: フェーズの順に並べたツールの起動と、出力・結果の記録（`data/jobs`）
-- 起動の画面: フォルダやファイルを指す引数（`src/gui/workflows.py` の `PATH_ARGS`: 設定ファイル、データのフォルダ、結果の保存先、モデルなど）は、既定値の入った欄と「選ぶ…」にする。ブラウザは PC のパスを返せないので、サーバーの `/api/browse` がプロジェクト（`python/`）の中だけの一覧を返し、画面の中で選ぶ（外へ出るパスは断る）。ランチャーでは Qt のファイル選択を使う。それ以外の引数は「ほかの引数」に書き、実行するコマンドを下に表示する
+- 起動の画面: フォルダやファイルを指す引数（`src/workflows.py` の `PATH_ARGS`: 設定ファイル、データのフォルダ、結果の保存先、モデルなど）は、既定値の入った欄と「選ぶ…」にする。ブラウザは PC のパスを返せないので、サーバーの `/api/browse` がプロジェクト（`python/`）の中だけの一覧を返し、画面の中で選ぶ（外へ出るパスは断る）。ランチャーでは Qt のファイル選択を使う。それ以外の引数は「ほかの引数」に書き、実行するコマンドを下に表示する
 - チャット（画面の上のボタン、統合チャット）: 使い方と記録の質問に答える（下）
 - 操作マニュアル（サイドバーの一番下）: やりたいこと別の早見表、いつもの開発の流れ、各画面の使い方、ツールごとの使う場面と引数（`src/gui/web/static/manual.html`）。ツールの起動の画面とツールの一覧から、そのツールの説明へ移れる。ツールを足した時は説明も足す（`tests/test_gui_web.py` がすべてのツールの説明があることを確かめる）
 

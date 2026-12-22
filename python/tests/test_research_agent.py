@@ -15,7 +15,7 @@ from src.agents.answer_checks import (
 from src.agents.claims import NOT_DONE
 from src.agents.graph import create_agent_graph
 from src.agents.local_agent import Motion, Reply
-from src.agents.neuracpu_agent import (
+from src.agents.research_agent import (
     ANSWER_PROMPT,
     CHAT_PROMPT,
     NEURACPU_PROMPT,
@@ -25,7 +25,7 @@ from src.agents.neuracpu_agent import (
     SEARCH_FAILED,
     SEARCH_FAILED_SPEECH,
     WILL_ANSWER,
-    NeuraCPUAgent,
+    ResearchAgent,
     profile_section,
     recalled,
     warm_up_models,
@@ -86,7 +86,7 @@ def make_agent(
 ):
     answer_llm = AsyncMock()
     answer_llm.ainvoke = AsyncMock(return_value=AIMessage(content=answer))
-    return NeuraCPUAgent(
+    return ResearchAgent(
         llm=make_llm(*replies),
         answer_llm=answer_llm,
         knowledge_llm=answer_llm,
@@ -272,7 +272,7 @@ def test_graph_returns_neuracpu_agent(monkeypatch):
     agent = create_agent_graph(
         preset=ModelPreset.NEURACPU, status_client=make_status_client(), memory=None
     )
-    assert isinstance(agent, NeuraCPUAgent)
+    assert isinstance(agent, ResearchAgent)
     assert created["kw"]["model"] == "neuracpu-qwen2.5-3b"
 
 

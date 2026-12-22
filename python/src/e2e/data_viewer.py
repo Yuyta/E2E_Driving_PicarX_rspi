@@ -109,7 +109,7 @@ from PySide6.QtWidgets import (
 )
 
 try:
-    from ..gui import theme
+    from .. import qt_theme as theme
     from .dataset.annotations import GATE_TAG_CHOICES, AnnotationStore
     from .dataset.frame_table import (
         COLUMN_BY_KEY,
@@ -129,6 +129,7 @@ try:
     )
     from .intent import INTENTS
 except ImportError:
+    from src import qt_theme as theme
     from src.e2e.dataset.annotations import GATE_TAG_CHOICES, AnnotationStore
     from src.e2e.dataset.frame_table import (
         COLUMN_BY_KEY,
@@ -147,7 +148,6 @@ except ImportError:
         summary,
     )
     from src.e2e.intent import INTENTS
-    from src.gui import theme
 
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIRS = ("data/raw", "data/interventions")
@@ -163,7 +163,7 @@ HISTOGRAM_BINS = 14
 
 # ---- 色 ----
 
-# 色は共通の見た目（src/gui/theme.py、Control Center と同じ値）から取る
+# 色は共通の見た目（src/qt_theme.py、Control Center と同じ値）から取る
 FONT_FAMILY = theme.FONT_FAMILY
 C_BG = theme.BG
 C_SURFACE = theme.SURFACE

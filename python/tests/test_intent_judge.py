@@ -33,8 +33,10 @@ from src.neuracpu.client import Embedding
 
 
 def _evaluation_questions() -> set[str]:
-    from src.neuracpu import eval_intent, eval_self_questions, eval_state_questions
-    from src.neuracpu import eval_window_guide as window
+    from src.chat_eval import intent as eval_intent
+    from src.chat_eval import self_questions as eval_self_questions
+    from src.chat_eval import state_questions as eval_state_questions
+    from src.chat_eval import window_guide as window
 
     questions = set()
     for name in dir(window):
@@ -70,7 +72,7 @@ def test_examples_do_not_copy_the_evaluation_questions():
 
 
 def test_the_sealed_set_covers_every_kind():
-    from src.neuracpu.eval_intent import SEALED
+    from src.chat_eval.intent import SEALED
 
     assert set(SEALED) == set(LABELS)
 

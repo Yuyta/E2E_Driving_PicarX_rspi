@@ -19,7 +19,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import httpx
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
-from src.agents.body_context import REASON_TEXT, answer_state_question
+from src.agents.body_context import answer_state_question
 from src.agents.claims import false_claim
 from src.agents.clock import clock_answer
 from src.agents.intent_judge import guide_for_turn
@@ -35,6 +35,7 @@ from src.agents.place_talk import (
 from src.agents.window_guide import GUIDE, invented, prepare_on_pc
 from src.llm_factory import LLMFactory
 from src.memory.store import get_memory_store
+from src.models import REASON_TEXT
 from src.tools.drive_tool import drive_backward, drive_forward, steer_wheels, stop_moving
 from src.vision.local_vlm import is_look_question, shared_vision
 

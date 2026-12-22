@@ -8,7 +8,7 @@
 - general: 似た言葉を使うが、一般の知識の質問 → 断らずに答える
 - chat: この車との雑談や頼みごと → 断らずに答える
 
-    uv run python -m src.neuracpu.eval_self_questions --part dev
+    uv run python -m src.chat_eval.self_questions --part dev
 """
 
 import argparse
@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from src.agents.window_guide import GUIDE
-from src.neuracpu.eval_data import UNKNOWN_MARKERS
+from src.chat_eval.data import UNKNOWN_MARKERS
 
 
 def _lines(text: str) -> tuple[str, ...]:
@@ -196,7 +196,7 @@ def good(kind: str, words: tuple[str, ...], reply: str, route: str | None = None
 
 
 async def main(part: str, agent: str, out: Path | None, groups: tuple[str, ...] = ()) -> None:
-    from src.neuracpu.eval_agents import run_single, warm_up
+    from src.chat_eval.agents import run_single, warm_up
 
     rows = []
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:

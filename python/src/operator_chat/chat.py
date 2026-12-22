@@ -24,10 +24,10 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from src.agents.answer_checks import ungrounded_numbers, ungrounded_terms
 from src.agents.body_context import format_state_answer, state_topics
 from src.config import ModelPreset, settings
+from src.facts.docs import Passage, ProjectDocs, Ranker
 from src.facts.shared_view import shared_view
 from src.llm_factory import LLMFactory
 from src.models import RobotStatus
-from src.operator_chat.docs import Passage, ProjectDocs, Ranker
 from src.operator_chat.exact import exact_answer, versions
 from src.operator_chat.proposals import (
     Proposal,

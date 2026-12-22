@@ -301,7 +301,8 @@ def warm_up_models() -> None:
 
     判断の固定の指示は約540トークンあり、読んでいないと最初の発言だけ約9秒かかった
     （2026-11-27、Ollama のログで確認）。Ollama は読んだ先頭を覚えておき、答えの LLM を
-    呼んだ後でも使い回す。本番と同じ設定の LLM で呼ぶ（設定が違うと読み込み直すことがある）。
+    呼んだ後でも使い回す。本番と同じ設定の LLM で呼ぶ（読み込みだけの API で呼ぶと設定が食い違い、
+    Ollama が読み込み直すことがあった。2026-11-25 のログで確認）。
     """
     question = HumanMessage(content="こんにちは")
     calls = (
@@ -322,7 +323,7 @@ def warm_up_models() -> None:
             pass
 
 
-class NeuraCPUAgent(LocalAgent):
+class ResearchAgent(LocalAgent):
     """`LocalAgent` に資料と Web の検索を足した Agent。`ainvoke` で呼ぶ"""
 
     PROMPT = NEURACPU_PROMPT
@@ -387,7 +388,7 @@ class NeuraCPUAgent(LocalAgent):
 
     def warm_up(self) -> None:
         if hasattr(self._search, "warm_up"):
-            self._search.warm_up(then=build_examples)
+            self._search.warm_up(then=build_examples, preload=warm_up_models)
 
     def _search_preparing(self) -> bool:
         preparing = getattr(self._search, "preparing", None)

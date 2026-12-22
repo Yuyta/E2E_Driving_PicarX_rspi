@@ -21,7 +21,7 @@ from src.agents.graph import checked
 from src.agents.learning_talk import learning_topic
 from src.agents.local_agent import FORGET_WORDS, plan_motion
 from src.agents.window_guide import GUIDE, guide, invented
-from src.neuracpu.eval_window_guide import HELDOUT_OTHER, HELDOUT_OURS, score
+from src.chat_eval.window_guide import HELDOUT_OTHER, HELDOUT_OURS, score
 
 NOW = datetime(2026, 12, 16, 20, 7)
 

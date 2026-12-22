@@ -342,7 +342,7 @@ def test_neuracpu_is_offered_in_the_model_list_and_warms_up(window):
     with patch("src.neuracpu.client.shared_client") as shared:
         win.model_combo.setCurrentIndex(index)
     shared.return_value.warm_up.assert_called_once()
-    assert shared.return_value.warm_up.call_args.kwargs["models"] is True
+    assert shared.return_value.warm_up.call_args.kwargs["preload"] is not None
     assert win.current_model == ModelPreset.NEURACPU
 
 
@@ -355,7 +355,7 @@ def test_gemini_starts_only_the_search_server_for_the_guide(window):
     with patch("src.neuracpu.client.shared_client") as shared:
         win.model_combo.setCurrentIndex(win.model_combo.findData(ModelPreset.GEMINI_FLASH_LITE))
     shared.return_value.warm_up.assert_called_once()
-    assert shared.return_value.warm_up.call_args.kwargs["models"] is False
+    assert shared.return_value.warm_up.call_args.kwargs["preload"] is None
 
 
 def send_chat(win, text):

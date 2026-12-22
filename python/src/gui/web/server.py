@@ -40,10 +40,10 @@ from src.e2e.training.provenance import git_state
 from src.facts.overview import Overview
 from src.gui import components
 from src.gui.web.jobs import JobManager
-from src.gui.workflows import PATH_ARGS, PHASES, WORKFLOWS, WORKFLOWS_BY_ID
 from src.metrics import turn_timing
 from src.operator_chat import history as chat_history
 from src.operator_chat.stop import stopped_reply, wants_stop
+from src.workflows import PATH_ARGS, PHASES, WORKFLOWS, WORKFLOWS_BY_ID
 
 PYTHON_DIR = Path(__file__).resolve().parents[3]
 STATIC_DIR = Path(__file__).resolve().parent / "static"

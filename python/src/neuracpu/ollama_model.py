@@ -131,14 +131,3 @@ def ensure_ollama_model(
     except (OSError, subprocess.SubprocessError) as error:
         return RegisterResult(False, "failed", f"NeuraCPU の登録コマンドを実行できません: {error}")
     return parse_register_output(result.returncode, result.stdout or "", result.stderr or "")
-
-
-def preload_models() -> None:
-    """判断と知識のモデルを、会話の前にメモリへ読み込んでおく（初回の数秒の待ちを避ける）。
-
-    Agent と同じ設定の LLM で、Agent と同じ固定の指示を付けて呼ぶ。読み込みだけの API で呼ぶと、
-    後の会話の呼び出しと設定が食い違い、Ollama が読み込み直すことがあった（2026-11-25 のログで確認）。
-    """
-    from src.agents.neuracpu_agent import warm_up_models
-
-    warm_up_models()

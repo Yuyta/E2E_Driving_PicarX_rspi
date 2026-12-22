@@ -6,7 +6,7 @@
 # 調べる資料。PiCarX のフォルダからの相対パス（絶対パスも書ける）。
 # 環境変数 NEURACPU_SOURCES（; 区切り）があれば、そちらで置き換える
 sources = [
-    "python/src/neuracpu/knowledge",          # 自己紹介と会話の画面の説明（「あなたは誰？」）
+    "python/src/agents/knowledge",          # 自己紹介と会話の画面の説明（「あなたは誰？」）
     "python/src/gui/web/static/manual.html",  # 操作マニュアル（「緊急停止ボタンはどこ？」）
     "python/data/knowledge",                  # 利用者が資料を置くフォルダ（Git に入らない）
 ]

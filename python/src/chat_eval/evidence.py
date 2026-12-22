@@ -7,8 +7,8 @@ Agent と同じ量（EVIDENCE_CHARS）で手元の資料を検索し、期待す
 資料の書き方・検索の設定（configs/knowledge_search.toml）・NeuraCPU の根拠の選び方を変える時に、
 変える前と後で測り比べる。held-out の組は調整に使わない（ここに合わせて変えない）:
 
-    uv run python -m src.neuracpu.eval_evidence
-    uv run python -m src.neuracpu.eval_evidence --chars 500 --output result.json
+    uv run python -m src.chat_eval.evidence
+    uv run python -m src.chat_eval.evidence --chars 500 --output result.json
 
 検索サーバーが動いていなければ NEURACPU_ROOT の NeuraCPU を起動する（会話の画面と同じ）。
 """
@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import List, Sequence, Tuple
 
-from src.neuracpu.eval_data import QA_SETS
+from src.chat_eval.data import QA_SETS
 
 QA = Sequence[Tuple[str, Sequence[str]]]
 
@@ -86,7 +86,7 @@ async def run(names: Sequence[str], chars: int) -> List[SetResult]:
 
 
 def main():
-    from src.agents.neuracpu_agent import EVIDENCE_CHARS
+    from src.agents.research_agent import EVIDENCE_CHARS
 
     parser = argparse.ArgumentParser(description="資料の質問で、答えが検索の根拠に残る割合を測る")
     parser.add_argument(

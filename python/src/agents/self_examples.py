@@ -1,7 +1,7 @@
 """この車の作りや能力を聞く質問と、似た言葉を使うほかの発言の例文（self_question.py が使う）。
 
 足りない言い方が見つかったら、その話題の例文をここに足す（1行に「|」で区切って書く）。
-測るための質問（src/neuracpu/eval_self_questions.py）は写さない。
+測るための質問（src/chat_eval/self_questions.py）は写さない。
 """
 
 

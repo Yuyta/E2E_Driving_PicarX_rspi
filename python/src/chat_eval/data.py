@@ -10,7 +10,7 @@ NeuraCPU 自身の例の資料の質問は NeuraCPU のリポジトリ（qa_data
 NeuraCPU のベンチマークを PiCar-X の条件で測る時は、質問と PiCar-X の指示を書き出して渡す
 （NeuraCPU の既定の指示は特定のアプリの人格を持たない。説明は docs/APPLICATION_SPECIFICATION.md の §3.10）:
 
-    uv run python -m src.neuracpu.eval_data --write-qa picarx_qa.json
+    uv run python -m src.chat_eval.data --write-qa picarx_qa.json
         --write-system picarx_answer.txt --write-agent-system picarx_agent.txt
 
 - picarx_qa.json: bench_qa.py の --qa-file。形は NeuraCPU との約束で [[質問, [期待する語, ...]], ...]
@@ -121,7 +121,7 @@ PICARX_QA_HELDOUT = [
 # 声で聞いた時の形。PICARX_QA は画面の語（▲、Control Center）を書いた形なので、話した時の
 # 言い方（「上を押すと」「コントロールセンター」、？なし、くだけた言い方）では答えを拾えない
 # ことがあった（2026-12-13 の実機）。資料の書き方や検索の設定を変える時は、書いた形の質問と
-# 合わせて、ここで答えが根拠に残る割合を測る（uv run python -m src.neuracpu.eval_evidence）
+# 合わせて、ここで答えが根拠に残る割合を測る（uv run python -m src.chat_eval.evidence）
 SPOKEN_QA = [
     ("コントロールセンターを開くコマンド教えて", ["src.gui.web"]),
     ("コントロールセンターってブラウザで何番のポートを開くの", ["8765"]),
@@ -203,7 +203,7 @@ def main():
         print(f"[saved] {path}（{len(qa)}問）")
     if args.write_system or args.write_agent_system:
         # Agent が実際に使う指示を書き出す（重い依存を読むので、指定された時だけ読む）
-        from src.agents.neuracpu_agent import ANSWER_PROMPT, NEURACPU_PROMPT
+        from src.agents.research_agent import ANSWER_PROMPT, NEURACPU_PROMPT
 
         for target, text in (
             (args.write_system, ANSWER_PROMPT),

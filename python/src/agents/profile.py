@@ -1,9 +1,9 @@
-"""PiCar-X の自己紹介の資料（neuracpu/knowledge/picarx_profile.md）を節ごとに読む"""
+"""PiCar-X の自己紹介の資料（agents/knowledge/picarx_profile.md）を節ごとに読む"""
 
 from pathlib import Path
 from typing import Dict
 
-PROFILE_FILE = Path(__file__).resolve().parents[1] / "neuracpu" / "knowledge" / "picarx_profile.md"
+PROFILE_FILE = Path(__file__).resolve().parent / "knowledge" / "picarx_profile.md"
 NAME_SECTION = "名前と正体"
 ABILITY_SECTION = "会話でできること"
 SCREEN_SECTION = "会話・手動操作の画面のどこに何があるか"
