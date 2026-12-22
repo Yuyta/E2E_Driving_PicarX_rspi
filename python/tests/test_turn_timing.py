@@ -203,7 +203,7 @@ def test_gui_records_a_chat_turn(window):  # noqa: F811
     assert (record["input"], record["kind"], record["ok"]) == ("text", "llm", True)
     assert record["reply_ready_sec"] <= record["reply_audio_sec"]
     assert "route" not in record  # 道を返さない Agent（Gemini など）
-    assert wait_until(lambda: "[Time]" in win.chat_history.toPlainText(), app)
+    assert wait_until(lambda: "返事の作成 " in win.chat_history.toPlainText(), app)
 
 
 def test_gui_records_the_route_the_agent_took(window):  # noqa: F811

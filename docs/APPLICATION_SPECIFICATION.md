@@ -290,7 +290,7 @@ GUI は会話1回ごとに、入力が終わった時（送信、または「�
 | 返事の作成 | Agent が返事の文章を作り終えた時 |
 | 返事の流れ始め | Pi が返事の最初の文を音声にして再生キューへ入れた時 |
 
-- 各回の値はチャット欄に `[Time]` として出す
+- 各回の値はチャット欄に、薄い字で出す（例: 「返事の作成 1.2秒」）
 - 会話の内容は保存しない。種類（`llm`、`look`、`stop`、`speech_command`）、実際に答えたモデル、入力の種類、時間だけを `python/data/turn_timings/timings.jsonl`（git の追跡外）に追記する
 - ロボットとの会話の回は、1つの判定器（`agents/intent_judge.py`）が決めた発言の種類 `intent` と、1番と2番の点数の差 `intent_margin` も残す。判定器が自信を持たなかった回の種類は返事に使わない。規則が通った道 `route` と比べ、判定器に任せる範囲を決めるため（[CHAT_IMPROVEMENT_RESEARCH.md](CHAT_IMPROVEMENT_RESEARCH.md) の段1・段2）
 - 統合チャット（Control Center）の回も同じファイルに残し、窓口の欄 `surface` を `operator` にする。集計では種類の前に `operator:` が付き、上の目標には数えない
@@ -530,7 +530,7 @@ sudo apt-get install -y \
 
 - TTSファイル生成失敗: HTTP 500
 - PiCar-X音声再生失敗: HTTP 500
-- PC側ではチャット欄に `[TTS Error]` を表示
+- PC側ではチャット欄に `[エラー] 読み上げできません: 理由` を表示
 
 ## 9. 設定
 
