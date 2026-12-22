@@ -47,16 +47,14 @@ import numpy as np
 
 try:
     from ..dataset.annotations import GATE_TAGS, AnnotationStore
+    from ..dataset.labels import MAX_STEERING_DEG, STRAIGHT_LIMIT, resolve_session_dirs
     from ..intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, one_hot
     from ..registry.stages import deployed_version, load_deployments, load_registry
-    from ..training.dataset import resolve_session_dirs
-    from .metrics import MAX_STEERING_DEG, STRAIGHT_LIMIT
 except ImportError:
     from src.e2e.dataset.annotations import GATE_TAGS, AnnotationStore
-    from src.e2e.evaluation.metrics import MAX_STEERING_DEG, STRAIGHT_LIMIT
+    from src.e2e.dataset.labels import MAX_STEERING_DEG, STRAIGHT_LIMIT, resolve_session_dirs
     from src.e2e.intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, one_hot
     from src.e2e.registry.stages import deployed_version, load_deployments, load_registry
-    from src.e2e.training.dataset import resolve_session_dirs
 
 GATE_FILE = "gate.json"
 GATE_FORMAT = 1

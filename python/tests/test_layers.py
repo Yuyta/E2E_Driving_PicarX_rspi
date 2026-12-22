@@ -5,7 +5,12 @@
 """
 
 import ast
+import json
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 
@@ -91,3 +96,28 @@ def test_neuracpu_package_only_connects():
         "search_profile.py",
         "service_command.py",
     }
+
+
+HEAVY = ("torch", "langchain_core", "transformers")
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "src.e2e.data_viewer",
+        "src.e2e.dataset.session_report",
+        "src.e2e.evaluation.gate",
+        "src.e2e.places.carry_gui",
+        "src.gui.launcher",
+        "src.gui.web.server",
+    ],
+)
+def test_screens_and_checks_start_without_heavy_libraries(module):
+    """読むと数秒とメモリがかかる。学習や会話をしない画面では、使う時まで読まない"""
+    code = (
+        f"import json, sys, {module}; print(json.dumps([m for m in {HEAVY} if m in sys.modules]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=SRC.parent, capture_output=True, text=True, check=True
+    )
+    assert json.loads(result.stdout.splitlines()[-1]) == []

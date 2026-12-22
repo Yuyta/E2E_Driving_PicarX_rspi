@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from src.e2e.training.dataset import DrivingDataset, resolve_session_dirs
+from src.e2e.dataset.labels import resolve_session_dirs
+from src.e2e.training.dataset import DrivingDataset
 
 
 @pytest.fixture
@@ -84,7 +85,7 @@ def test_driving_dataset_merged_sessions(mock_dataset_tree):
 
 
 def test_is_stopped_reads_whatever_the_record_has():
-    from src.e2e.training.dataset import is_stopped
+    from src.e2e.dataset.labels import is_stopped
 
     assert is_stopped({"command": {"speed": 0}, "throttle": 0.5})  # 指令を優先する
     assert not is_stopped({"command": {"speed": 50}, "throttle": 0.0})

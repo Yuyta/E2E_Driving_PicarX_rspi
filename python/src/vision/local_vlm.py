@@ -14,7 +14,6 @@ import time
 from typing import NamedTuple, Optional
 
 import httpx
-from langchain_core.messages import HumanMessage
 
 from src.config import settings
 from src.llm_factory import OLLAMA_NUM_CTX, OLLAMA_NUM_THREAD, LLMFactory
@@ -183,6 +182,9 @@ class LocalVision:
                     image = (await self._camera().get_camera_snapshot()).image_base64
             except (httpx.HTTPError, ValueError) as error:
                 return Look(CAMERA_FAILED, False, detail=str(error))
+
+        # 読むと約0.7秒かかる。モデルの名前だけを使う画面では読まない
+        from langchain_core.messages import HumanMessage
 
         message = HumanMessage(
             content=[

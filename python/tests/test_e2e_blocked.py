@@ -9,10 +9,11 @@ import pytest
 import torch
 from PIL import Image
 
+from src.e2e.dataset.labels import blocked_label, blocked_labels, is_stuck
 from src.e2e.evaluation.metrics import blocked_metrics
 from src.e2e.intent import one_hot
 from src.e2e.training.cross_validate import cross_validate
-from src.e2e.training.dataset import DrivingDataset, blocked_label, blocked_labels, is_stuck
+from src.e2e.training.dataset import DrivingDataset
 from src.e2e.training.model import SmallDrivingCNN
 from src.e2e.training.train import export_onnx, train
 
