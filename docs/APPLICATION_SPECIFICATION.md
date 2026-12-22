@@ -88,6 +88,7 @@ flowchart TD
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）
 - `python/src/agents/neuracpu_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
 - `python/src/behavior/`（行動管理。意図、到着の検証、優先の順、§13.5.1）
+- `python/src/agents/motion_guard.py`（向きの決まらない指示と危ない指示、§13.6）
 - `python/src/agents/place_talk.py`（場所の話）、`python/src/agents/learning_talk.py`（学習状況の話）
 - `python/src/facts/`（事実の層。車体の状態、MLOps の全体像、学習状況。Control Center と会話の Agent が使う）
 - `python/src/operator_chat/`（統合チャット。Control Center のチャットの欄の答え）
@@ -805,6 +806,10 @@ cargo nextest run --locked --release --profile ci
 
 - 最初は停止して聞く方式か押して話す方式を使う（モーター音と自声への対策）
 - ロボットの発話中に話しかけられた場合は発話を止める
+- 動く向きが決まらない指示と危ない指示は、どの AI でも LLM を呼ぶ前に答え、車を動かさない（`agents/motion_guard.py`）。以前は「あっちに行って」「あの人の所まで行って」「壁に突っ込んで進んで」で、「行って」「進んで」だけを見て前進していた
+  - 「あっちに行って」→ 前・後ろ・左・右で教えてもらう。「ついてきて」「ソファの近くに行って」→ まだできないと答える。「こっちを向いて」→ 向きは分からないと答える。「壁に突っ込んで」「階段を降りて」→ 断る
+  - 頼む形で終わる発言だけを見るので、「階段を降りて転んだ」のような話には答えない。安全を守るのはこれではなく Pi の反射ループ
+  - 評価セットは `python/tests/instruction_cases.py`。初めての成績は確認用 32文中 30文（2026-12-22）。文も規則も同じ AI が作ったので、実際の話し方での成績はこれより低いとみる
 - 脳へ接続できない時は、定型の応答で状況を伝える（ROADMAP の M7。Pi だけで話す）
 
 ### 13.7 LLM
