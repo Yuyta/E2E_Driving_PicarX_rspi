@@ -211,3 +211,42 @@ async def test_the_model_is_asked_only_about_the_car(checker):
     answer = "アフリカゾウは約3トンから6トンです。"
     assert not await self_question.unfounded_about_me("象の体重はどのくらい？", answer, [SCREEN])
     assert fake.calls == []
+
+
+async def test_the_evidence_is_read_ahead_only_for_questions_about_the_car(checker):
+    """Gemini を待つ間に読ませる文は、確かめの文の先頭と同じ（読み直させない）"""
+    fake = checker(FakeChecker('{"supported": true}'))
+    question = "きみの身長は何センチ？"
+    await self_question.read_ahead(question, [SCREEN])
+    await self_question.supported(question, "全高は約15センチです。", [SCREEN])
+    ahead, check = fake.calls
+    assert check.startswith(ahead) and "約15センチ" not in ahead
+    await self_question.read_ahead("象の体重はどのくらい？", [SCREEN])
+    assert len(fake.calls) == 2
+
+
+async def test_a_failed_read_ahead_changes_nothing(checker, monkeypatch):
+    checker(FakeChecker(error=ConnectionError("Ollama が動いていない")))
+    await self_question.read_ahead("きみの身長は何センチ？", [SCREEN])
+    fake = checker(FakeChecker('{"supported": true}'))
+    monkeypatch.setenv(self_question.CHECK_ENV, "0")
+    await self_question.read_ahead("きみの身長は何センチ？", [SCREEN])
+    assert fake.calls == []
+
+
+async def test_the_reply_does_not_wait_for_the_model_to_load(checker, monkeypatch):
+    """読み込みが間に合わない時は、待たずに文字の重なりで確かめる。読み込んだ後は、待って使う"""
+    import asyncio
+
+    monkeypatch.setattr(self_question, "_checker_used", float("-inf"))
+    fake = checker(FakeChecker('{"supported": true}', wait=0.2))
+    question = "きみの身長は何センチ？"
+    ahead = asyncio.create_task(self_question.read_ahead(question, [SCREEN]))
+    await asyncio.sleep(0.05)
+    assert await self_question.supported(question, "15センチです。", [SCREEN]) is None
+    assert len(fake.calls) == 1  # 確かめは頼まず、先読みだけが続いている
+    await ahead
+    again = asyncio.create_task(self_question.read_ahead(question, [SCREEN]))
+    await asyncio.sleep(0.05)
+    assert await self_question.supported(question, "15センチです。", [SCREEN]) is True
+    await again

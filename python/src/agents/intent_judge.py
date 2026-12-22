@@ -292,7 +292,7 @@ class IntentJudge:
             limit = self._limits.get(intent.label)
         return intent.label if limit is not None and intent.margin >= limit else None
 
-    def _build_quietly(self, client) -> None:
+    def build_quietly(self, client) -> None:
         try:
             self.build(client)
         except Exception:
@@ -303,7 +303,7 @@ class IntentJudge:
             if self._building is not None and self._building.is_alive():
                 return
             self._building = threading.Thread(
-                target=self._build_quietly, args=(client,), daemon=True
+                target=self.build_quietly, args=(client,), daemon=True
             )
             self._building.start()
 

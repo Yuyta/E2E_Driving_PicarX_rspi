@@ -17,6 +17,7 @@ import asyncio
 import json
 import os
 import re
+import time
 import unicodedata
 from functools import lru_cache
 from typing import Iterable, Optional
@@ -99,6 +100,10 @@ def grounded_share(answer: str, sources: Iterable[str]) -> float:
 CHECK_ENV = "PICARX_MODEL_CHECK"  # "0" で止めて、文字の重なりだけで確かめる
 CHECK_SECONDS = 8.0  # これより遅い時（モデルの読み込み中など）は、文字の重なりで確かめる
 CHECK_TOKENS = 20
+# 最後に使ってからこの間は、モデルがメモリにあるとみなす（Ollama が手放すのは10分後）
+CHECKER_LOADED_SEC = 9 * 60
+_checker_used = float("-inf")  # 確かめのモデルが最後に答えた時刻（time.monotonic）
+_reading_ahead = 0  # 先に読ませている途中の数
 CHECK_PROMPT = (
     "根拠の文と、質問への返事がある。返事に書いてある事実（場所、数、できること、状態）が、"
     "すべて根拠の文から言えるなら supported を true にする。根拠にない事実や、根拠と違う事実が"
@@ -124,19 +129,54 @@ def _checker():
     )
 
 
-async def supported(question: str, answer: str, sources: Iterable[str]) -> Optional[bool]:
-    """返事が根拠から言えるか。PC の中の AI が答えられない時は None"""
-    if os.environ.get(CHECK_ENV) == "0":
-        return None
+def _check_messages(question: str, sources: Iterable[str], answer: str = ""):
+    """根拠と質問を先に置く。答えの前までは、read_ahead が読んだ所を使い回せる"""
     from langchain_core.messages import HumanMessage, SystemMessage
 
     evidence = "\n".join(source for source in sources if source)
     text = f"根拠:\n{evidence}\n\n質問: {question}\n返事: {answer}"
+    return [SystemMessage(content=CHECK_PROMPT), HumanMessage(content=text)]
+
+
+async def read_ahead(question: str, sources: Iterable[str], client=None) -> None:
+    """Gemini が答えを書いている間に、確かめ役のモデルと根拠を先に読ませておく。
+
+    この車の作りや能力の質問の時だけ。Gemini を選んでいる時は PC の中の AI が読み込まれて
+    いないので、最初の1回は CHECK_SECONDS だけ待たせた後、文字の重なりに戻っていた
+    （2026-12-22）。読み込みが答えに間に合わなければ、supported は待たずに文字の重なりへ譲り、
+    読み込みは続けて次の質問から使う。失敗しても何も変えない
+    """
+    global _checker_used, _reading_ahead
+    from src.agents.intent_judge import about_me_for_turn
+
+    try:
+        if os.environ.get(CHECK_ENV) == "0" or not await about_me_for_turn(question, client):
+            return
+        _reading_ahead += 1
+        try:
+            await _checker().ainvoke(_check_messages(question, sources))
+            _checker_used = time.monotonic()
+        finally:
+            _reading_ahead -= 1
+    except Exception:
+        pass
+
+
+def _still_loading() -> bool:
+    """先読みの途中で、モデルがまだメモリにないらしいか"""
+    return _reading_ahead > 0 and time.monotonic() - _checker_used > CHECKER_LOADED_SEC
+
+
+async def supported(question: str, answer: str, sources: Iterable[str]) -> Optional[bool]:
+    """返事が根拠から言えるか。PC の中の AI が答えられない時は None"""
+    global _checker_used
+    if os.environ.get(CHECK_ENV) == "0" or _still_loading():
+        return None
     try:
         reply = await asyncio.wait_for(
-            _checker().ainvoke([SystemMessage(content=CHECK_PROMPT), HumanMessage(content=text)]),
-            CHECK_SECONDS,
+            _checker().ainvoke(_check_messages(question, sources, answer)), CHECK_SECONDS
         )
+        _checker_used = time.monotonic()
         value = json.loads(str(reply.content)).get("supported")
     except Exception:  # Ollama が動いていない、遅い、形が違う
         return None

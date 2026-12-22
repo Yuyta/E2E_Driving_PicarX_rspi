@@ -13,12 +13,14 @@ import hashlib
 import os
 import threading
 from collections import OrderedDict
+from concurrent.futures import Future
 from pathlib import Path
 from typing import List, Optional, Sequence
 
 import numpy as np
 
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
+from src.neuracpu.client import EMBED_TIMEOUT_SEC
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu"
 CACHE_FILE = DATA_DIR / "window_examples.npz"
@@ -82,6 +84,48 @@ def recent_vector(text: str, embedding_id: str) -> Optional[np.ndarray]:
     with _recent_lock:
         found = _recent.get(text)
     return found[1] if found is not None and found[0] == embedding_id else None
+
+
+# 検索サーバーが計算している途中の発言。会話が待つのは EMBED_TIMEOUT_SEC までだが、計算は捨てずに
+# 続ける。前は1秒で要求ごと打ち切り、同じターンの後の判定が同じ発言をもう一度計算させていた
+LATE_SEC = 10.0
+_waiting: "dict[tuple[str, str], Future]" = {}
+
+
+def _embed_turn(text: str, embedding_id: str, client) -> "Future":
+    """発言の埋め込みを背景で求める。同じ発言を求めている途中なら、それを返す"""
+    key = (embedding_id, text)
+    with _recent_lock:
+        if key in _waiting:
+            return _waiting[key]
+        future = _waiting[key] = Future()
+
+    def run() -> None:
+        vector = None
+        try:
+            made = client.embed([text], timeout=LATE_SEC)
+            if made is not None and made.embedding_id == embedding_id:
+                vector = np.asarray(made.vectors[0])
+                remember_vector(text, embedding_id, vector)
+        except Exception:
+            pass  # 求められない時は、文字の並びだけで決める
+        finally:
+            with _recent_lock:
+                _waiting.pop(key, None)
+            future.set_result(vector)
+
+    threading.Thread(target=run, daemon=True).start()
+    return future
+
+
+async def turn_vector(text: str, embedding_id: str, client) -> Optional[np.ndarray]:
+    """発言の埋め込み。間に合わなければ None（計算は続き、後の判定が使える）"""
+    vector = recent_vector(text, embedding_id)
+    if vector is not None:
+        return vector
+    waiting = asyncio.wrap_future(_embed_turn(text, embedding_id, client))
+    done, _ = await asyncio.wait({waiting}, timeout=EMBED_TIMEOUT_SEC)
+    return waiting.result() if done else None
 
 
 class WindowMeaning:
@@ -155,13 +199,9 @@ class WindowMeaning:
         if judge is None:
             self._build_in_background(client)
             return
-        vector = recent_vector(text, embedding_id)
+        vector = await turn_vector(text, embedding_id, client)
         if vector is None:
-            made = await asyncio.to_thread(client.embed, [text])
-            if made is None or made.embedding_id != embedding_id:
-                return
-            vector = np.asarray(made.vectors[0])
-            remember_vector(text, embedding_id, vector)
+            return
         with self._lock:
             self._scores[text] = judge.score(vector)
             while len(self._scores) > KEEP:

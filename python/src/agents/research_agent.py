@@ -32,7 +32,7 @@ from src.agents.answer_checks import (
 )
 from src.agents.body_context import answer_state_question
 from src.agents.claims import NOT_RECALLED
-from src.agents.intent_judge import about_me_for_turn, decide_turn, state_allowed
+from src.agents.intent_judge import about_me_for_turn, decide_turn, shared_intent, state_allowed
 from src.agents.local_agent import (
     ACTIONS,
     ASK_TURN_SIDE,
@@ -294,6 +294,7 @@ def build_examples(client) -> None:
     """発言を見分ける例文の埋め込みを用意する（検索サーバーの準備ができた時に、背景で）"""
     shared_meaning.build_quietly(client)
     self_meaning.build_quietly(client)
+    shared_intent.build_quietly(client)  # 最初の発言から意味の近さを使えるように
 
 
 def warm_up_models() -> None:
