@@ -45,6 +45,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
+from src.files import replacing
+
 try:
     from ..dataset.annotations import GATE_TAGS, AnnotationStore
     from ..intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, one_hot
@@ -432,9 +434,8 @@ def run_gate(
 def write_report(model_dir: Union[str, Path], report: Dict[str, Any]) -> Path:
     """`models/<版>/gate.json` に書く（フレームの名前と数値だけで、画像は含まない）"""
     path = Path(model_dir) / GATE_FILE
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    with replacing(path) as f:
+        f.write(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
     return path
 
 

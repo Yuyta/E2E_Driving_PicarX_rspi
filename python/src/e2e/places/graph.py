@@ -24,7 +24,6 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 import threading
 import unicodedata
 from collections import deque
@@ -33,6 +32,8 @@ from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple, Union
+
+from src.files import replacing
 
 try:
     from ..intent import INTENT_ANY, INTENTS
@@ -409,17 +410,9 @@ class PlaceStore:
                 return PlaceGraph.from_dict(json.load(f))
 
     def save(self, graph: PlaceGraph) -> Path:
-        with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".graph.", suffix=".json")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(graph.to_dict(), f, ensure_ascii=False, indent=1)
-                    f.write("\n")
-                os.replace(tmp, self.path)
-            except BaseException:
-                Path(tmp).unlink(missing_ok=True)
-                raise
+        with self._lock, replacing(self.path) as f:
+            json.dump(graph.to_dict(), f, ensure_ascii=False, indent=1)
+            f.write("\n")
         return self.path
 
     @contextmanager

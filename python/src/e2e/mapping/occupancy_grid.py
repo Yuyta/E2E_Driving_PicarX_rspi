@@ -7,12 +7,12 @@ Phase 3.5: Dynamic Occupancy Grid Map
 
 import json
 import math
-import os
-import tempfile
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 import numpy as np
+
+from src.files import replacing
 
 # 保存の形式の版。中身を変えたら上げる
 MAP_FORMAT_VERSION = 1
@@ -218,7 +218,6 @@ class OccupancyGridMap:
         path = Path(path)
         if path.suffix != ".npz":
             path = path.with_suffix(".npz")
-        path.parent.mkdir(parents=True, exist_ok=True)
         meta = {
             "version": MAP_FORMAT_VERSION,
             "cell_size_m": self.cell_size,
@@ -228,21 +227,15 @@ class OccupancyGridMap:
             "events": self.events,
         }
         track = self.track if self.track is not None else np.empty((0, TRACK_COLUMNS))
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}.", suffix=".npz")
-        try:
-            with os.fdopen(fd, "wb") as f:
-                np.savez_compressed(
-                    f,
-                    grid=self.grid,
-                    pose=np.array([self.robot_x, self.robot_y, self.robot_theta], dtype=np.float64),
-                    path=np.array(self.path, dtype=np.int32).reshape(-1, 2),
-                    track=np.asarray(track, dtype=np.float64),
-                    meta=np.array(json.dumps(meta)),
-                )
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        with replacing(path, "wb") as f:
+            np.savez_compressed(
+                f,
+                grid=self.grid,
+                pose=np.array([self.robot_x, self.robot_y, self.robot_theta], dtype=np.float64),
+                path=np.array(self.path, dtype=np.int32).reshape(-1, 2),
+                track=np.asarray(track, dtype=np.float64),
+                meta=np.array(json.dumps(meta)),
+            )
         return path
 
     @classmethod

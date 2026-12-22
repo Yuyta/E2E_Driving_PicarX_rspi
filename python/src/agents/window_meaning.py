@@ -10,7 +10,6 @@
 
 import asyncio
 import hashlib
-import os
 import threading
 from collections import OrderedDict
 from concurrent.futures import Future
@@ -20,6 +19,7 @@ from typing import List, Optional, Sequence
 import numpy as np
 
 from src.agents.window_examples import OTHER_WINDOW, THIS_WINDOW
+from src.files import replacing
 from src.neuracpu.client import EMBED_TIMEOUT_SEC
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu"
@@ -59,11 +59,9 @@ def _load(path: Path, embedding_id: str, examples: Sequence[str]) -> Optional[np
 
 
 def _save(path: Path, embedding_id: str, examples: Sequence[str], vectors: np.ndarray) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    working = path.with_name(f"{path.stem}.{os.getpid()}.tmp.npz")
     examples_id = _examples_id(examples)
-    np.savez(working, embedding_id=embedding_id, examples_id=examples_id, vectors=vectors)
-    os.replace(working, path)
+    with replacing(path, "wb") as f:
+        np.savez(f, embedding_id=embedding_id, examples_id=examples_id, vectors=vectors)
 
 
 # 直近に埋め込んだ発言のベクトル（メモリの中だけ。ファイルに残さない）。1つの判定器

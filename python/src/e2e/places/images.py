@@ -20,7 +20,6 @@ import argparse
 import asyncio
 import base64
 import json
-import os
 import sys
 import time
 from collections import defaultdict
@@ -34,6 +33,7 @@ import httpx
 import numpy as np
 
 from src.e2e.places.graph import PlaceError, PlaceGraph, PlaceStore, default_path
+from src.files import replacing
 from src.picarx_client.client import CameraPanError, PicarxClient
 from src.vision.look_around import look_around
 
@@ -136,11 +136,9 @@ def save_visit(visit: Visit) -> None:
     """作業用のファイルに書いてから置き換える（途中で止まっても、集めた画像の記録を失わない）"""
     data = {"version": SCHEMA_VERSION, **asdict(visit)}
     del data["folder"]
-    working = visit.folder / f"{VISIT_FILE}.tmp"
-    with open(working, "w", encoding="utf-8") as f:
+    with replacing(visit.folder / VISIT_FILE) as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
         f.write("\n")
-    os.replace(working, visit.folder / VISIT_FILE)
 
 
 def load_visits(root: Union[str, Path]) -> List[Visit]:

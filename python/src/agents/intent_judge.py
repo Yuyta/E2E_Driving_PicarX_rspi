@@ -35,6 +35,7 @@ from src.agents.window_meaning import (
     _save,
     recent_vector,
 )
+from src.files import replacing
 
 CACHE_FILE = DATA_DIR / "intent_examples.npz"
 # 文字の判定の正則化と、埋め込みの点数に掛ける重み。例文の交差検証（5つに分ける）で選んだ
@@ -216,10 +217,8 @@ def _load_limits(path, key: dict) -> Optional[Dict[str, Optional[float]]]:
 
 
 def _save_limits(path, key: dict, limits: Dict[str, Optional[float]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    working = path.with_name(f"{path.stem}.tmp.json")
-    working.write_text(json.dumps({"key": key, "limits": limits}), encoding="utf-8")
-    working.replace(path)
+    with replacing(path) as f:
+        json.dump({"key": key, "limits": limits}, f)
 
 
 # ------------------------------------------------------------------ 判定器

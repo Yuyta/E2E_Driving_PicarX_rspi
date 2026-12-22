@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src.files import replacing
+
 REGISTRY_FILE = "registry.json"
 REGISTRY_FORMAT = 1
 DEPLOYMENTS_FILE = Path("data") / "deployments.jsonl"
@@ -49,11 +51,8 @@ def load_registry(models_dir) -> Dict[str, Any]:
 
 
 def save_registry(models_dir, registry: Dict[str, Any]) -> None:
-    path = Path(models_dir) / REGISTRY_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(registry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    with replacing(Path(models_dir) / REGISTRY_FILE) as f:
+        f.write(json.dumps(registry, indent=2, ensure_ascii=False) + "\n")
 
 
 def stage_of(registry: Dict[str, Any], version: str) -> Dict[str, Any]:

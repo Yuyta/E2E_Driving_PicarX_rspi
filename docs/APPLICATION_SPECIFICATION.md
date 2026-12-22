@@ -83,6 +83,7 @@ flowchart TD
 - `python/src/gui/app.py`
 - `python/src/config.py`
 - `python/src/llm_factory.py`
+- `python/src/files.py`（ファイルの置き換え。地図、手作業のラベル、訪問の記録、モデルの採否、ゲート試験の結果、会話、ジョブの記録など、失うと困る物を書く時に使う。書き途中で止まっても前の中身が残り、Windows でほかのプログラムがそのファイルを開いている間は1秒まで待ってやり直す）
 - `python/src/picarx_client/client.py`
 - `python/src/agents/graph.py`（Gemini の Agent）
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）

@@ -1,6 +1,6 @@
 """Pi 上の自律走行を PC から始めて、見守り、パッドで引き継ぎ、止める"""
 
-import time
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -191,11 +191,17 @@ def test_with_a_gamepad_the_pi_waits_for_help_and_the_pc_asks_for_it():
 
 def test_notifier_prints_sounds_and_rumbles():
     lines, sounds = [], []
+    both = threading.Barrier(3, timeout=10)  # 音は別のスレッドで鳴る。2つとも鳴るまで待つ
+
+    def beep(pattern):
+        sounds.append(pattern)
+        both.wait()
+
     pad = SimpleNamespace(rumble=lambda strength, ms: sounds.append(("rumble", ms)))
-    notifier = Notifier(pad, out=lines.append, beep=sounds.append)
+    notifier = Notifier(pad, out=lines.append, beep=beep)
     notifier.help("stuck 3 times")
     notifier.caution("obstacle_stop")
-    time.sleep(0.05)
+    both.wait()
     assert "介入してください" in lines[0] and "stuck 3 times" in lines[0]
     assert "注意" in lines[1]
     assert ("rumble", 600) in sounds and Notifier.HELP_SOUND in sounds

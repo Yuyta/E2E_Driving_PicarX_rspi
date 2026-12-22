@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
+from src.files import replacing
 from src.workflows import Workflow
 
 MAX_LINES = 5000
@@ -105,23 +106,16 @@ class JobManager:
             self._jobs[job.id] = job
 
     def _save(self, job: Job) -> None:
-        self.jobs_dir.mkdir(parents=True, exist_ok=True)
         path = self.jobs_dir / f"{job.id}.json"
         text = json.dumps(job.public(), indent=2, ensure_ascii=False)
         # 書きかけを読まれないよう、別のファイルに書いてから置き換える。出力を読むスレッドと
         # 止める操作が同時に書くことがあるので、順番に書く
         with self._save_lock:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            # Windows では、ほかが読んでいる間は置き換えられない。少し待ってやり直す
-            for _ in range(40):
-                try:
-                    os.replace(tmp, path)
-                    return
-                except PermissionError:
-                    time.sleep(0.025)
-            path.write_text(text, encoding="utf-8")
-            tmp.unlink(missing_ok=True)
+            try:
+                with replacing(path) as f:
+                    f.write(text)
+            except PermissionError:  # 読まれ続けている。状態を失うよりは直接書く
+                path.write_text(text, encoding="utf-8")
 
     # ------------------------------------------------------------------ run
 

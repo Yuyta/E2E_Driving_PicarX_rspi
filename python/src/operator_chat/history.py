@@ -5,12 +5,13 @@
 """
 
 import json
-import os
 import re
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from src.files import replacing
 
 CHAT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 TITLE_CHARS = 40
@@ -98,10 +99,8 @@ class ChatHistory:
             chat = self._read(path) or {"turns": []}
             chat["turns"].append({"at": at, "question": question, "reply": reply})
             chat["turns"].sort(key=lambda turn: turn["at"])
-            self._folder.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(chat, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(temporary, path)
+            with replacing(path) as f:
+                json.dump(chat, f, ensure_ascii=False, indent=1)
 
     def delete(self, chat_id: str) -> None:
         path = self._path(chat_id)
