@@ -16,6 +16,8 @@
 
 import os
 import re
+import threading
+import time
 from datetime import date
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
@@ -27,7 +29,9 @@ from src.config import ModelPreset, settings
 from src.facts.docs import Passage, ProjectDocs, Ranker
 from src.facts.shared_view import shared_view
 from src.llm_factory import LLMFactory
+from src.metrics.turn_timing import report_llm
 from src.models import RobotStatus
+from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
 from src.operator_chat.exact import exact_answer, versions
 from src.operator_chat.proposals import (
     Proposal,
@@ -38,6 +42,7 @@ from src.operator_chat.proposals import (
 )
 from src.operator_chat.query import (
     fits_question,
+    may_ask_records,
     parse_query,
     query_prompt,
     query_schema,
@@ -52,7 +57,8 @@ CLOUD, LOCAL = "gemini", "local"
 CLOUD_TALK, CLOUD_REPLY = 12000, 2000
 LOCAL_TALK, LOCAL_REPLY = 700, 160
 CLOUD_DOCS, CLOUD_TALK_DOCS = 16, 5
-# CPU では読ませる量がそのまま待ち時間になるので、関係のあるものだけを渡す
+# CPU では読ませる量がそのまま待ち時間になるので、関係のあるものだけを渡す。350 文字に縮めると、
+# 答えの語は根拠に残るのに、資料の質問の正解が 43/54 から 39/54 に減った（2026-12-22）
 LOCAL_RECORDS, LOCAL_DOCS, LOCAL_CHARS = 2, 3, 450
 LOCAL_TOKENS = 250
 NEAR_CHARS = 200
@@ -72,6 +78,8 @@ STAGE_CHECK = "答えが根拠に合っているか確かめています"
 STAGE_QUERY = "記録の表を調べています"
 # 問い合わせの JSON の長さ。欄を3つ選んでも足りる
 QUERY_TOKENS = 200
+# 先読み（warm_up）をやり直すまでの間。Ollama がモデルを手放す NEURACPU_KEEP_ALIVE より短くする
+WARM_SEC = 25 * 60
 # 0 にすると、記録の表への問い合わせ（段3）を使わず、根拠を読ませて答える
 QUERY_ENV = "PICARX_RECORD_QUERY"
 # PC の中の AI は CPU で動くので待ち時間が長い（2026-12-18 の記録で中央値 40 秒、最長 67 秒）
@@ -283,12 +291,19 @@ class OperatorChat:
         self._docs = docs or ProjectDocs()
         self._make_llm = make_llm or self._create_llm
         self._make_query_llm = make_query_llm or self._create_query_llm
+        self._warm_lock = threading.Lock()
+        self._count_lock = threading.Lock()
+        self._local_used = float("-inf")  # PC の中の AI を最後に使った時刻（time.monotonic）
+        self._local_asked = 0  # PC の中の AI で答えている質問の数
 
     @staticmethod
     def _create_llm(choice: str):
         if choice == LOCAL:
             return LLMFactory.create_local(
-                model=settings.neuracpu_model, temperature=0.0, num_predict=LOCAL_TOKENS
+                model=settings.neuracpu_model,
+                temperature=0.0,
+                num_predict=LOCAL_TOKENS,
+                keep_alive=NEURACPU_KEEP_ALIVE,
             )
         return LLMFactory.create(preset=ModelPreset.GEMINI_FLASH_LITE)
 
@@ -300,7 +315,41 @@ class OperatorChat:
             temperature=0.0,
             format=query_schema(),
             num_predict=QUERY_TOKENS,
+            keep_alive=NEURACPU_KEEP_ALIVE,
         )
+
+    def _invoke(self, llm, messages: List[BaseMessage], step: str, model: str) -> str:
+        reply = llm.invoke(messages)
+        if model == LOCAL:
+            self._local_used = time.monotonic()
+            report_llm(step, getattr(reply, "response_metadata", None))
+        return message_text(reply)
+
+    def warm_up(self) -> None:
+        """PC の中の AI に、モデルと毎回同じ指示を先に読ませる（同期。背景で呼ぶ）。
+
+        最初の質問だけ、読み込みと指示の読み取りで20秒ほど長くかかっていた（2026-12-22）。
+        Ollama は指示ごとに読んだ先頭を覚えている。質問が来たら、残りは読まずに譲る。
+        失敗しても何もしない（最初の質問の時に、今までどおり読む）
+        """
+        if not self._warm_lock.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self._local_used < WARM_SEC:
+                return
+            hello = HumanMessage(content="こんにちは")
+            for make, prompt in (
+                (self._make_llm, PROMPT),  # 短い方から。途中で質問が来た時に待たせない
+                (self._make_query_llm, query_prompt()),
+            ):
+                if self._local_asked:
+                    return
+                make(LOCAL).invoke([SystemMessage(content=prompt), hello])
+            self._local_used = time.monotonic()
+        except Exception:
+            pass
+        finally:
+            self._warm_lock.release()
 
     def _query(self, text: str, view: Dict[str, Any], progress) -> Optional[Dict[str, Any]]:
         """記録の数字の質問なら、LLM が選んだ問い合わせでコードが答える（段3）。迷う時は None
@@ -311,8 +360,8 @@ class OperatorChat:
         progress(STAGE_QUERY)
         try:
             llm = self._make_query_llm(LOCAL)
-            reply = llm.invoke([SystemMessage(content=query_prompt()), HumanMessage(content=text)])
-            query = parse_query(message_text(reply))
+            messages = [SystemMessage(content=query_prompt()), HumanMessage(content=text)]
+            query = parse_query(self._invoke(llm, messages, "query", LOCAL))
         except Exception:
             return None  # 問い合わせを作れない時は、これまでどおり根拠を読ませて答える
         if query is None or not fits_question(query, text):
@@ -338,6 +387,23 @@ class OperatorChat:
 
         `progress` には、時間のかかる段階に入るたびに、今していること（画面に出す文）を渡す
         """
+        if model != LOCAL:
+            return self._ask(text, history, model, progress)
+        with self._count_lock:
+            self._local_asked += 1
+        try:
+            return self._ask(text, history, model, progress)
+        finally:
+            with self._count_lock:
+                self._local_asked -= 1
+
+    def _ask(
+        self,
+        text: str,
+        history: Sequence[Dict[str, Any]],
+        model: str,
+        progress: Callable[[str], None],
+    ) -> Dict[str, Any]:
         text = text.strip()
         if wants_stop(text):
             return stopped_reply(self._stop())
@@ -381,7 +447,8 @@ class OperatorChat:
             }
             return _with_proposals(reply, proposals)
         # 前のやり取りに続く質問（「じゃあ v005 は？」）は、問い合わせにすると何を指すかを落とす
-        if model == LOCAL and not history and os.environ.get(QUERY_ENV) != "0":
+        ask_records = model == LOCAL and not history and os.environ.get(QUERY_ENV) != "0"
+        if ask_records and may_ask_records(text):
             found = self._query(text, view, progress)
             if found is not None:
                 return _with_proposals(found, proposals)
@@ -465,7 +532,7 @@ class OperatorChat:
             )
         )
         progress(lead + _writing(model))
-        reply = message_text(self._make_llm(model).invoke(messages)).strip()
+        reply = self._invoke(self._make_llm(model), messages, "answer", model).strip()
         if _GUIDED.search(reply) and belongs_here(text):
             # 資料の質問を会話の画面へ送り返した。ロボットとの会話はこちらへ案内するので、
             # 利用者が2つの窓口の間を行き来することになる（2026-12-19、声の形の質問で 9/54）。
@@ -473,7 +540,7 @@ class OperatorChat:
             messages.append(AIMessage(content=reply))
             messages.append(HumanMessage(content=ANSWER_HERE))
             progress(_writing(model, retry=True))
-            reply = message_text(self._make_llm(model).invoke(messages)).strip()
+            reply = self._invoke(self._make_llm(model), messages, "retry", model).strip()
         if not reply:
             raise ValueError("返事が空でした")
         progress(STAGE_CHECK)

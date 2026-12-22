@@ -282,6 +282,13 @@ class App:
         has_key = bool(os.environ.get("GEMINI_API_KEY"))
         return {"models": CHAT_MODELS, "default": "gemini" if has_key else "local"}
 
+    def warm_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """PC の中の AI を選んでいる時に画面が呼ぶ。裏でモデルと指示を先に読む（待たせない）"""
+        if body.get("model") != "local":
+            return {"warming": False}
+        threading.Thread(target=lambda: self.operator_chat().warm_up(), daemon=True).start()
+        return {"warming": True}
+
     def chat_progress(self, turn: str) -> Dict[str, Any]:
         """答えを待っている質問の、今していること。終わった質問と知らない id は stage が None"""
         with self._progress_lock:
@@ -308,6 +315,7 @@ class App:
         if turn is not None and not (isinstance(turn, str) and SESSION_ID.match(turn)):
             raise ValueError("質問の id が正しくありません")
         timing = turn_timing.TurnTiming("text", surface="operator")
+        box = turn_timing.track_route()
         try:
             reply = self._chat_reply(text, model, chat_id, turn)
         finally:
@@ -315,6 +323,7 @@ class App:
                 self._progress.pop(turn, None)
         timing.kind, timing.model = reply["kind"], reply.get("model")
         timing.ok = reply["kind"] != "error"
+        timing.llm = box.llm
         timing.mark(turn_timing.REPLY_READY)
         try:
             turn_timing.save(timing)  # 質問の内容は残さない
@@ -644,6 +653,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(201, app.start_job(body))
             if parts == ["chat"]:
                 return self._json(200, app.chat(body))
+            if parts == ["chat", "warm"]:
+                return self._json(200, app.warm_chat(body))
             if len(parts) == 3 and parts[0] == "chats" and parts[2] == "delete":
                 app.chats.delete(parts[1])
                 return self._json(200, {"ok": True})

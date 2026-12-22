@@ -600,6 +600,18 @@ def test_chat_progress_keeps_only_a_few_questions(tmp_path):
     assert app.chat_progress(f"turn-{server.CHAT_PROGRESS_LIMIT + 4}")["stage"] == "考えています"
 
 
+def test_only_the_model_on_this_computer_is_warmed_up(running):
+    app, port, _ = running
+    warmed = threading.Event()
+    app._chat = FakeChat()
+    app._chat.warm_up = warmed.set
+    status, data = request(port, "POST", "/api/chat/warm", {"model": "gemini"})
+    assert status == 200 and json.loads(data) == {"warming": False} and not warmed.is_set()
+    status, data = request(port, "POST", "/api/chat/warm", {"model": "local"})
+    assert status == 200 and json.loads(data) == {"warming": True} and warmed.wait(10)
+    assert request(port, "POST", "/api/chat/warm", {"model": "local"}, token=None)[0] == 401
+
+
 def test_chat_model_choices_match_the_agent():
     from src.operator_chat.chat import CLOUD, LOCAL
 
