@@ -5,8 +5,9 @@ from pathlib import Path
 
 from PIL import Image
 
+from src.e2e.dataset.labels import turn_intents
 from src.e2e.training.cross_validate import cross_validate
-from src.e2e.training.dataset import DrivingDataset, turn_intents
+from src.e2e.training.dataset import DrivingDataset
 from src.e2e.training.train import load_params, train
 
 

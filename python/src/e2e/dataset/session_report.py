@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 try:
-    from ..training.dataset import is_stopped, resolve_session_dirs
+    from .labels import is_stopped, resolve_session_dirs
 except ImportError:
-    from src.e2e.training.dataset import is_stopped, resolve_session_dirs
+    from src.e2e.dataset.labels import is_stopped, resolve_session_dirs
 
 MAX_STEERING_DEG = 35.0
 # 録画を一時停止したとみなす間隔。これより長い間は fps の計算に入れない

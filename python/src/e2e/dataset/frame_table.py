@@ -12,29 +12,31 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
-    from ..evaluation.metrics import MAX_STEERING_DEG, STRAIGHT_LIMIT
     from ..intent import INTENT_ANY
-    from ..training.dataset import (
+    from .annotations import AnnotationStore
+    from .labels import (
         BLOCKED_CLEAR_CM,
         BLOCKED_NEAR_CM,
+        MAX_STEERING_DEG,
+        STRAIGHT_LIMIT,
         blocked_labels,
         is_stopped,
         resolve_session_dirs,
         turn_intents,
     )
-    from .annotations import AnnotationStore
 except ImportError:
     from src.e2e.dataset.annotations import AnnotationStore
-    from src.e2e.evaluation.metrics import MAX_STEERING_DEG, STRAIGHT_LIMIT
-    from src.e2e.intent import INTENT_ANY
-    from src.e2e.training.dataset import (
+    from src.e2e.dataset.labels import (
         BLOCKED_CLEAR_CM,
         BLOCKED_NEAR_CM,
+        MAX_STEERING_DEG,
+        STRAIGHT_LIMIT,
         blocked_labels,
         is_stopped,
         resolve_session_dirs,
         turn_intents,
     )
+    from src.e2e.intent import INTENT_ANY
 
 
 @dataclass(frozen=True)

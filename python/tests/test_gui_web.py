@@ -58,7 +58,8 @@ def running(tmp_path):
     app = server.App(base=tmp_path, token="secret", jobs=FakeJobs(), robot=lambda: robot)
     httpd = server.make_server(app, 0)
     port = httpd.server_address[1]
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    # 既定の間隔（0.5秒）では、試験ごとに片付けで0.5秒待つ
+    thread = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     yield app, port, robot
     httpd.shutdown()
