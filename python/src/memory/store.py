@@ -64,6 +64,13 @@ CREATE TABLE IF NOT EXISTS events (
     summary TEXT NOT NULL,
     occurred_at TEXT NOT NULL
 );
+-- 終わった会話の要約（summarize.py）。要点がない会話は空文字で残す
+CREATE TABLE IF NOT EXISTS summaries (
+    session_id TEXT PRIMARY KEY,
+    summary TEXT NOT NULL,
+    last_message_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -80,6 +87,11 @@ class StoredMessage(NamedTuple):
     role: str
     content: str
     created_at: str
+
+
+class StoredSummary(NamedTuple):
+    day: str  # 会話を始めた日
+    text: str
 
 
 def extract_keywords(text: str) -> List[str]:
@@ -217,20 +229,77 @@ class MemoryStore:
         messages.sort(key=lambda m: (hits[m.id], m.id), reverse=True)
         return messages[:limit]
 
+    def session_messages(self, session_id: str) -> List[StoredMessage]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT id, session_id, role, content, created_at FROM messages "
+                "WHERE session_id = ? ORDER BY id",
+                (session_id,),
+            ).fetchall()
+        return [StoredMessage(*row) for row in rows]
+
+    def sessions_to_summarize(self, before: datetime, min_messages: int, limit: int) -> List[str]:
+        """`before` より前に終わり、まだ要約していないか、要約の後に続いた会話を新しい順に返す"""
+        cutoff = before.astimezone(timezone.utc).isoformat(timespec="seconds")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT m.session_id FROM messages m "
+                "LEFT JOIN summaries s ON s.session_id = m.session_id "
+                "WHERE m.session_id != ? GROUP BY m.session_id "
+                "HAVING COUNT(*) >= ? AND MAX(m.created_at) < ? "
+                "AND MAX(m.id) > COALESCE(MAX(s.last_message_id), 0) "
+                "ORDER BY MAX(m.id) DESC LIMIT ?",
+                (self.session_id, min_messages, cutoff, limit),
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def save_summary(self, session_id: str, summary: str, last_message_id: int) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO summaries VALUES (?, ?, ?, ?)",
+                (session_id, summary, last_message_id, _now()),
+            )
+
+    def summaries(self, query: str = "", limit: int = -1) -> List[StoredSummary]:
+        """要約を新しい会話の順に返す。query があれば、その語を含むものだけ"""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT MIN(m.created_at), s.summary FROM summaries s "
+                "JOIN messages m ON m.session_id = s.session_id "
+                "WHERE s.summary != '' AND s.session_id != ? "
+                "GROUP BY s.session_id ORDER BY MAX(m.id) DESC",
+                (self.session_id,),
+            ).fetchall()
+        words = extract_keywords(query)
+        found = [
+            StoredSummary(day[:10], text)
+            for day, text in rows
+            if not query or any(word in text for word in words)
+        ]
+        return found if limit < 0 else found[:limit]
+
     def build_context(
         self,
         query: str,
         previous_limit: int = PREVIOUS_SESSION_MESSAGES,
         related_limit: int = RELATED_MESSAGES,
         event_limit: int = RECENT_EVENTS,
+        summary_limit: int = 0,
     ) -> str:
-        """Agent のシステムプロンプトへ入れる文章を作る。記憶がなければ空文字を返す。"""
+        """Agent のシステムプロンプトへ入れる文章を作る。記憶がなければ空文字を返す。
+
+        要約は、PC の中だけで動く Agent が summary_limit を指定した時だけ入れる（Gemini へ送らない）
+        """
         facts = self.facts()
         previous = self.previous_session_messages(previous_limit)
         shown = {message.id for message in previous}
         related = [m for m in self.search(query, related_limit) if m.id not in shown]
         events = self.recent_events(event_limit) if event_limit else []
-        if not (facts or previous or related or events):
+        summaries: List[StoredSummary] = []
+        if summary_limit:
+            # 「先週何を話した？」のように語が当たらない時は、最近の会話の要約を日付と一緒に渡す
+            summaries = self.summaries(query, summary_limit) or self.summaries(limit=summary_limit)
+        if not (facts or previous or related or events or summaries):
             return ""
 
         lines = ["【記憶】"]
@@ -243,6 +312,9 @@ class MemoryStore:
         if related:
             lines.append("関連する過去の会話:")
             lines.extend(_format_line(message) for message in related)
+        if summaries:
+            lines.append("過去の会話の要約:")
+            lines.extend(f"- {s.day} {s.text}" for s in summaries)
         if events:
             lines.append("最近の車体の出来事:")
             lines.extend(f"- {_local_time(e.occurred_at)} {e.summary}" for e in events)
