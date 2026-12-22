@@ -18,11 +18,11 @@
 
 import hashlib
 import json
-import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Union
+
+from src.files import replacing
 
 try:
     from ..intent import INTENTS
@@ -193,19 +193,9 @@ class SessionAnnotations:
         if not self.frames and not self.path.exists():
             self.dirty = False
             return
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(self.to_json(), f, ensure_ascii=False, indent=1)
-                f.write("\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.path)
-        except BaseException:
-            if os.path.exists(tmp):
-                os.remove(tmp)
-            raise
+        with replacing(self.path) as f:
+            json.dump(self.to_json(), f, ensure_ascii=False, indent=1)
+            f.write("\n")
         self.dirty = False
 
     def content_hash(self) -> Optional[str]:

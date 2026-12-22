@@ -16,8 +16,9 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 
 # 下から上の順。同じ段の中では互いに読まない（評価の2つを除く）
 LAYERS = (
-    # 設定、データの形、画面の見た目、ツールの一覧、LLM の作り方、応答時間の記録
-    "config local_settings models llm_factory llm_setup token_optimizer metrics qt_theme workflows",
+    # 設定、データの形、ファイルの置き換え、画面の見た目、ツールの一覧、LLM の作り方、応答時間の記録
+    "config local_settings models files llm_factory llm_setup token_optimizer metrics qt_theme "
+    "workflows",
     # 外との通信: 車体（Pi）と、別のリポジトリの検索エンジン
     "picarx_client neuracpu",
     # 感覚と記憶
