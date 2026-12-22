@@ -710,7 +710,7 @@ async function viewOverview(root) {
       facts,
       h("div", { class: "grid cols-2" },
         card("確認すること", `${alerts.length} 件`, alerts.length
-          ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.slice(0, 12).map((a) => h("a", { class: `alert ${a.level === "info" ? "info" : a.level}`, href: a.href, style: { color: "var(--ink)", textDecoration: "none" } }, healthBadge(a.level === "info" ? "unknown" : a.level, a.level === "info" ? "情報" : null), h("span", {}, a.text))))
+          ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.slice(0, 12).map((a) => h("a", { class: `alert ${a.level === "info" ? "info" : a.level}`, href: a.href, style: { color: "var(--ink)", textDecoration: "none" } }, healthBadge(a.level === "info" ? "unknown" : a.level, a.level === "info" ? "情報" : null), h("span", {}, a.text), h("span", { class: "do" }, `${a.action} →`))))
           : h("div", { class: "empty" }, "確認することはありません")),
         card("最近のジョブ", "", table([
           { key: "status", label: "状態", render: (j) => statusDot(j.status) },
@@ -1383,18 +1383,32 @@ async function viewTools(root, _p, query) {
   const phases = state.phases.length ? state.phases : [{ id: null, number: null, title: "ツール", summary: "", color: "var(--muted)", page: "tools", icon: "" }];
   const inPhase = (p) => workflows.filter((w) => (p.id ? w.phase === p.id : true));
   const used = phases.filter((p) => inPhase(p).length);
+  const none = h("div", { class: "empty", hidden: true }, "見つかりません。別の言葉で探すか、欄を空にすると全部出ます");
+  const search = h("input", { type: "search", class: "tool-search", placeholder: "ツールを探す（例: 学習、電池、地図）", "aria-label": "ツールを探す" });
+  // 名前、説明、モジュール名に、空白で区切った語が全部あるツールだけを残す（ランチャーと同じ探し方）
+  search.addEventListener("input", () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    root.querySelectorAll(".tool-group").forEach((group) => {
+      const cards = [...group.querySelectorAll(".tool")];
+      cards.forEach((c) => c.toggleAttribute("hidden", !words.every((w) => c.getAttribute("data-words")?.includes(w))));
+      group.toggleAttribute("hidden", cards.every((c) => c.hasAttribute("hidden")));
+    });
+    none.toggleAttribute("hidden", !!root.querySelector(".tool-group:not([hidden])"));
+  });
   root.append(
     h("p", { class: "lead" }, "ツールを作業の順に並べています。出力は「ジョブ」に残ります。"),
+    search,
     // フェーズへ飛ぶ目次。並びの順が作業の順
     h("nav", { class: "phase-jump", "aria-label": "フェーズへ移動" }, used.map((p) => h("a", {
       href: `#/tools?phase=${p.id}`, style: { "--ph": p.color },
       onclick: (e) => { e.preventDefault(); document.getElementById(`phase-${p.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); },
-    }, phaseIcon(p), p.title, h("small", {}, inPhase(p).length)))));
+    }, phaseIcon(p), p.title, h("small", {}, inPhase(p).length)))),
+    none);
   for (const p of used) {
     root.append(h("section", { class: "tool-group", id: `phase-${p.id}`, style: { "--ph": p.color } },
       h("header", {}, phaseIcon(p, "solid"), h("h2", {}, p.title), h("span", { class: "sub" }, p.summary),
         p.number !== null ? h("a", { class: "small open-page", href: `#/${p.page}` }, `${ROUTES[p.page]?.[0] || ""}の画面へ →`) : null),
-      h("div", { class: "tools" }, inPhase(p).map((w) => h("div", { class: "card tool" },
+      h("div", { class: "tools" }, inPhase(p).map((w) => h("div", { class: "card tool", "data-words": `${w.title} ${w.description} ${w.module}`.toLowerCase() },
         h("div", { class: "title" }, w.title,
           w.moves_car ? h("span", { class: "badge moves" }, "車体が動く") : null,
           w.confirm ? h("span", { class: "badge confirm-badge", title: w.confirm }, "変更の確認") : null,

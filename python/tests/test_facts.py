@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
 from src.e2e.registry import lineage
+from src.facts.attention import attention
 from src.facts.body import read_body, recent_stop_reasons
 from src.facts.learning import SIDES, learning_facts
 from src.facts.overview import Overview
@@ -59,3 +60,26 @@ def test_recent_stops_are_dangers_only():
     events = [event(1, "cliff"), event(2, "ttl_expired"), event(3, "obstacle")]
     events += [event(4, "obstacle", kind="emergency_stop"), event(5, "cliff"), event(6, "obstacle")]
     assert recent_stop_reasons(events) == ["obstacle", "cliff", "obstacle"]
+
+
+def test_attention_starts_with_errors_and_says_what_to_do():
+    sessions = [{"session_id": f"s{i}"} for i in range(5)]
+    field = {"body_mismatch": 0, "fingerprint_mismatch": 0}
+    checks = [
+        {"level": "warn", "message": "注意の文"},
+        {"level": "error", "message": "誤りの文"},
+        {"level": "ok", "message": "よい"},
+    ]
+    model = {"version": "v1", "checks": checks, "field": field, "stage": "candidate"}
+    summary = {
+        "incomplete_sessions": sessions,
+        "unused_sessions": [],
+        "body_error": None,
+        "deployed": {"version": None},
+        "last_pi_run": None,
+    }
+    alerts = attention({"models": [model], "summary": summary, "bodies": [{"id": "b1"}]})
+
+    assert [a["level"] for a in alerts] == ["error", "warn", "warn", "info"]
+    assert all(a["action"] and a["href"].startswith("#/") for a in alerts)
+    assert any(a["text"].endswith("5 件: s0, s1, s2 ほか 2 件") for a in alerts)

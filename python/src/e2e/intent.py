@@ -12,6 +12,8 @@ INTENT_LEFT = "left"
 INTENT_RIGHT = "right"
 # モデルの入力と出力の頭（ヘッド）の並び。変えると学習済みのモデルと合わなくなる
 INTENTS = (INTENT_ANY, INTENT_LEFT, INTENT_RIGHT)
+# 画面に出す言葉
+INTENT_TEXT = {INTENT_ANY: "おまかせ", INTENT_LEFT: "左", INTENT_RIGHT: "右"}
 
 
 def intent_of(left: bool, right: bool) -> str:

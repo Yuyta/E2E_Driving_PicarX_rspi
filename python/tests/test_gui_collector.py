@@ -286,7 +286,7 @@ def save_one(window):
 def test_pad_l_and_r_are_recorded_as_the_intent_while_held(window):
     window.gamepad.state = PadInput(drive=1, intent="left")
     QTest.qWait(80)
-    assert window.lbl_intent.text() == "left"
+    assert window.lbl_intent.text() == "左"
     save_one(window)
     window.gamepad.state = PadInput(drive=1)
     QTest.qWait(80)

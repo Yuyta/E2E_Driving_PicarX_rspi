@@ -310,6 +310,8 @@ ul.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px
 .alert.error { background: var(--bad-wash); }
 .alert.info { background: var(--accent-wash); }
 .alert .health { flex-shrink: 0; }
+/* 確認することの右端に、押した先ですること */
+.alert .do { margin-left: auto; flex-shrink: 0; color: var(--accent); font-weight: 600; white-space: nowrap; }
 
 /* ---------- tabs */
 .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--hair); margin-bottom: 16px; overflow-x: auto; }
@@ -467,6 +469,8 @@ ul.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px
 .manual-toc ol ol a { color: var(--ink-2); }
 .manual-toc li.tool-item a { font-size: 12.5px; }
 .manual-search { width: 100%; margin-bottom: 6px; }
+.tool-search { width: min(420px, 100%); margin-bottom: 12px; }
+.tool-group[hidden], .tool[hidden] { display: none; }
 .manual-body { padding: 8px 28px 28px; max-width: 980px; }
 .manual section { padding-top: 8px; scroll-margin-top: 70px; }
 .manual section + section { border-top: 1px solid var(--hair); margin-top: 20px; }
