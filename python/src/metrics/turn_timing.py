@@ -13,7 +13,7 @@ import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 TIMINGS_ENV = "PICARX_TIMINGS_FILE"
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "data" / "turn_timings" / "timings.jsonl"
@@ -36,6 +36,8 @@ class RouteBox:
         # 返事には使わず、規則の道（value）と比べるためだけに残す。発言の文は残さない
         self.intent: Optional[str] = None
         self.intent_margin: Optional[float] = None
+        # PC の中の LLM を呼ぶたびの、読む時間と書く時間（report_llm）
+        self.llm: List[Dict[str, Any]] = []
 
 
 # 会話の画面はターンを並行して進める（答えを待つ間に次の質問ができる）。道を Agent の
@@ -65,6 +67,31 @@ def report_route(route: Optional[str]) -> None:
         box.value = route
 
 
+def report_llm(step: str, metadata: Optional[Dict[str, Any]]) -> None:
+    """Ollama の返事に付く時間を、今のターンの箱へ足す（箱か時間がなければ何もしない）。
+
+    待ち時間のうち、モデルの読み込み、指示と根拠を読む時間、答えを書く時間のどれが長いかを
+    見るため。中身の文は残さない。read_tokens は、前の回と同じ先頭（読み直さない分）も数える
+    """
+    box = _turn_route.get()
+    if box is None or not metadata or metadata.get("prompt_eval_duration") is None:
+        return
+
+    def seconds(name: str) -> float:
+        return round((metadata.get(name) or 0) / 1e9, 2)
+
+    box.llm.append(
+        {
+            "step": step,
+            "load_sec": seconds("load_duration"),
+            "read_tokens": metadata.get("prompt_eval_count"),
+            "read_sec": seconds("prompt_eval_duration"),
+            "write_tokens": metadata.get("eval_count"),
+            "write_sec": seconds("eval_duration"),
+        }
+    )
+
+
 class TurnTiming:
     def __init__(
         self,
@@ -87,6 +114,7 @@ class TurnTiming:
         self.route: Optional[str] = None
         self.intent: Optional[str] = None
         self.intent_margin: Optional[float] = None
+        self.llm: List[Dict[str, Any]] = []
         self.ok = True
         self.marks: Dict[str, float] = {}
 
@@ -108,6 +136,7 @@ class TurnTiming:
             "ok": self.ok,
             **({"route": self.route} if self.route else {}),
             **({"intent": self.intent, "intent_margin": self.intent_margin} if self.intent else {}),
+            **({"llm": self.llm} if self.llm else {}),
             "stt_sec": self.stt_sec,
             "first_audio_sec": self.first_audio(),
             **{f"{name}_sec": value for name, value in self.marks.items()},
