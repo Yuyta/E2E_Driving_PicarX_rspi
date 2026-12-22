@@ -51,7 +51,16 @@ from src.picarx_client.client import PicarxClient
 from src.qt_theme import APP_STYLE
 from src.vision.local_vlm import ACKNOWLEDGEMENT, is_look_question, shared_vision
 from src.voice.breath import preload as preload_breath
-from src.voice.listener import VOICE_EXTRA_HINT, Recorder, Transcriber
+from src.voice.listener import (
+    CLICK_SECONDS,
+    MAX_SECONDS,
+    NO_SPEECH,
+    NO_SPEECH_SECONDS,
+    VOICE_EXTRA_HINT,
+    Recorder,
+    SpeechEnd,
+    Transcriber,
+)
 from src.voice.speaker import Speaker
 
 AGENT_TIMEOUT_SEC = 60.0
@@ -66,6 +75,9 @@ DEFERRED_GAP_SEC = 3.0
 DEFERRED_POLL_SEC = 0.5
 # 手動操作の1回分。車が動く最低の速度で、短い時間だけ走る
 MANUAL_DRIVE_MS = 400
+TALK_LABEL = "🎤 押して話す"
+# 1回押して話している間に、話し終わったかを見る間隔。1回の計算は約5ミリ秒
+LISTEN_CHECK_MS = 100
 
 
 def preset_name(preset: ModelPreset) -> str:
@@ -102,6 +114,12 @@ class PicarxMainWindow(QMainWindow):
         self._ui_call.connect(self._run_on_ui, Qt.QueuedConnection)
 
         self._recorder = None
+        self._speech_end = SpeechEnd()
+        self._talk_started = 0.0
+        # 1回押して話している間だけ、話し終わったかを見る
+        self._listen_timer = QTimer(self)
+        self._listen_timer.setInterval(LISTEN_CHECK_MS)
+        self._listen_timer.timeout.connect(self._check_speech_end)
         self._transcriber = None
         # 次に始まる会話の応答時間。入力を受けた時に作り、Agent の処理へ渡す
         self._turn_timing = None
@@ -282,7 +300,7 @@ class PicarxMainWindow(QMainWindow):
             f"b {{ color: {theme.ACCENT_HOVER}; }} i {{ color: {theme.MUTED}; }}"
         )
         self.chat_history.setPlaceholderText(
-            "下の欄に入力するか、「🎤 押して話す」を押しながら話しかけてください"
+            "下の欄に入力するか、「🎤 押して話す」を押して話しかけてください"
         )
         chat_vbox.addWidget(self.chat_history)
 
@@ -300,8 +318,12 @@ class PicarxMainWindow(QMainWindow):
         input_layout.addWidget(btn_send)
 
         # 車体にはマイクがないので、PC のマイクで話す
-        self.btn_talk = QPushButton("🎤 押して話す")
-        self.btn_talk.setToolTip("押している間だけ PC のマイクで録音します")
+        self.btn_talk = QPushButton(TALK_LABEL)
+        self.btn_talk.setObjectName("talk")
+        self.btn_talk.setToolTip(
+            "1回押して話すと、話し終わった時に自動で送ります。\n"
+            "押し続けて話し、離した時に送ることもできます。"
+        )
         self.btn_talk.pressed.connect(self._on_talk_pressed)
         self.btn_talk.released.connect(self._on_talk_released)
         input_layout.addWidget(self.btn_talk)
@@ -522,10 +544,24 @@ class PicarxMainWindow(QMainWindow):
         except Exception as error:
             message = str(error)
             self._append_chat(messages.error_html(f"音声認識を準備できません: {message}"))
+            return
+        try:
+            self._speech_end.load()
+        except Exception as error:
+            # 押し続ければ話せるので、使い方だけを伝える
+            note = (
+                f"話し終わりを自動で見つけられないので、ボタンを押し続けて話してください: {error}"
+            )
+            self._append_chat(messages.note_html(note))
 
     def _on_talk_pressed(self):
         if self._recorder is None:
             self._append_chat(messages.error_html(VOICE_EXTRA_HINT))
+            return
+        if self._listen_timer.isActive():
+            # 話している途中にもう一度押したら、そこまでをすぐ送る。ダブルクリックでは送らない
+            if time.monotonic() - self._talk_started > 2 * CLICK_SECONDS:
+                self._finish_talk()
             return
         # 話し始めたら、読み上げ中の返事を止める
         self._speaker.interrupt()
@@ -535,14 +571,44 @@ class PicarxMainWindow(QMainWindow):
         except Exception as error:
             self._append_chat(messages.error_html(f"マイクを使えません: {error}"))
             return
-        self.btn_talk.setText("● 録音中（離すと送信）")
+        self._talk_started = time.monotonic()
+        self._show_talk("● 録音中（離すと送信）")
 
     def _on_talk_released(self):
-        if self._recorder is None or not self._recorder.recording:
+        if self._recorder is None or not self._recorder.recording or self._listen_timer.isActive():
             return
-        self.btn_talk.setText("🎤 押して話す")
-        released = time.monotonic()
-        audio = self._recorder.stop()
+        if time.monotonic() - self._talk_started < CLICK_SECONDS and self._speech_end.ready:
+            self._speech_end.start()
+            self._listen_timer.start()
+            self._show_talk("● 聞いています（話し終わると送信）")
+            return
+        self._finish_talk()
+
+    def _check_speech_end(self):
+        """1回押して話している間、話し終わったら送る。声がなければやめる"""
+        elapsed = time.monotonic() - self._talk_started
+        if self._speech_end.ended(self._recorder.recent(SpeechEnd.WINDOW_SECONDS)):
+            self._finish_talk(quiet=SpeechEnd.QUIET_SECONDS)
+        elif elapsed >= MAX_SECONDS:
+            self._finish_talk()
+        elif elapsed >= NO_SPEECH_SECONDS and not self._speech_end.heard:
+            self._stop_recording()
+            self._append_chat(messages.note_html(NO_SPEECH))
+
+    def _show_talk(self, label):
+        """ボタンの文字。録音している間は色も変えて、聞いていることが分かるようにする"""
+        self.btn_talk.setText(label)
+        theme.set_property(self.btn_talk, "recording", "false" if label == TALK_LABEL else "true")
+
+    def _stop_recording(self):
+        self._listen_timer.stop()
+        self._show_talk(TALK_LABEL)
+        return self._recorder.stop()
+
+    def _finish_talk(self, quiet=0.0):
+        """録音を止めて文字にし、送る。`quiet` は話し終わってからの秒数（応答時間に含める）"""
+        audio = self._stop_recording()
+        released = time.monotonic() - quiet
         transcriber = self._transcriber
 
         async def task():
@@ -948,7 +1014,7 @@ class PicarxMainWindow(QMainWindow):
 
     def closeEvent(self, event):
         if self._recorder is not None and self._recorder.recording:
-            self._recorder.stop()
+            self._stop_recording()
         self.poll_timer.stop()
         self.camera_timer.stop()
         self._runner.close()

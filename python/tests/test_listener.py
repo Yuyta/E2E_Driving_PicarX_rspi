@@ -14,6 +14,7 @@ from src.voice.listener import (
     TOO_QUIET,
     TOO_SHORT,
     Recorder,
+    SpeechEnd,
     Transcriber,
     normalize,
 )
@@ -195,3 +196,65 @@ def test_default_model_is_reazonspeech(monkeypatch):
     transcriber = Transcriber(model_factory=lambda name: loaded.append(name) or FakeWhisper())
     transcriber.load()
     assert loaded == ["reazonspeech"]
+
+
+def test_recent_audio_can_be_read_while_recording():
+    streams = []
+    recorder = Recorder(stream_factory=lambda cb: streams.append(FakeStream(cb)) or streams[-1])
+    assert len(recorder.recent(1.0)) == 0
+    recorder.start()
+    for value in (0.1, 0.2, 0.3):
+        streams[0].feed(np.full(SAMPLE_RATE, value, dtype=np.float32))
+    recent = recorder.recent(1.5)
+    assert len(recent) == int(1.5 * SAMPLE_RATE)
+    assert recent[0] == pytest.approx(0.2) and recent[-1] == pytest.approx(0.3)
+    assert len(recorder.stop()) == 3 * SAMPLE_RATE
+
+
+def loud_is_voice(audio):
+    """音のある区切りを声とみなす、偽の VAD"""
+    return (np.abs(audio.reshape(-1, SpeechEnd.FRAME)).max(axis=1) > 0.01).astype(np.float32)
+
+
+def listen(detector, audio):
+    """0.1秒ごとに見て、話し終わったと言った時刻（秒）。言わなければ None"""
+    detector.start()
+    step, window = SAMPLE_RATE // 10, int(SpeechEnd.WINDOW_SECONDS * SAMPLE_RATE)
+    for end in range(step, len(audio) + 1, step):
+        if detector.ended(audio[max(0, end - window) : end]):
+            return end / SAMPLE_RATE
+    return None
+
+
+def silence(seconds):
+    return np.zeros(int(seconds * SAMPLE_RATE), dtype=np.float32)
+
+
+def test_talking_ends_after_a_silence_but_not_in_a_short_pause():
+    detector = SpeechEnd(vad_factory=lambda: loud_is_voice)
+    assert not detector.ready and not detector.ended(speech(1.0))
+    detector.load()
+    assert detector.ready
+    words = np.concatenate([silence(2), speech(1), silence(0.6), speech(1), silence(2)])
+    assert listen(detector, words) == pytest.approx(4.6 + SpeechEnd.QUIET_SECONDS, abs=0.15)
+
+
+def test_silence_and_a_short_knock_are_not_talking():
+    detector = SpeechEnd(vad_factory=lambda: loud_is_voice)
+    detector.load()
+    assert listen(detector, silence(5)) is None
+    assert listen(detector, np.concatenate([silence(1), speech(0.1), silence(4)])) is None
+    assert not detector.heard
+
+
+def test_the_end_of_a_real_voice_model_is_found():
+    """合成した声と、faster-whisper に入っている本物の VAD で確かめる（音声の部品がある時だけ）"""
+    pytest.importorskip("faster_whisper")
+    from src.voice.eval_asr import synthesize
+
+    detector = SpeechEnd()
+    detector.load()
+    voice = synthesize("緊急停止ボタンはどこにありますか", 0.05, 20.0, 1.0, 0)
+    audio = np.concatenate([silence(0.5), voice, silence(2)])
+    end = listen(detector, audio)
+    assert end is not None and len(voice) / SAMPLE_RATE < end < len(voice) / SAMPLE_RATE + 1.7
