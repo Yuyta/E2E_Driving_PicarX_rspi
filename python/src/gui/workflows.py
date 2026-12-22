@@ -368,6 +368,14 @@ WORKFLOWS = (
         id="interventions",
     ),
     Workflow(
+        "苦手な状況を探す",
+        "走行の記録から、介入や自動停止が集中する状況（距離、舵、向き）を見つける",
+        "src.e2e.evaluation.weakness",
+        "operate",
+        arguments="--runs_dir data/runs",
+        id="weakness",
+    ),
+    Workflow(
         "地図の描き直し",
         "走行記録から地図を描き直す。保存した地図も開ける",
         "src.e2e.mapping.replay",
