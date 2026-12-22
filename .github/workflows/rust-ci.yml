@@ -33,7 +33,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -81,7 +81,7 @@ jobs:
         uses: dtolnay/rust-toolchain@1.95.0
 
       - name: Cache Cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -143,7 +143,7 @@ jobs:
 
       # 依存の部品を毎回作り直さない。自分のコードは checkout で新しくなるので作り直す
       - name: Cache compiled dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: rust/target
           key: ${{ runner.os }}-rust-pi5-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml', 'rust/build/Dockerfile', 'rust/build/Makefile') }}
