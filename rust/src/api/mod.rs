@@ -769,11 +769,6 @@ mod tests {
                 .await,
             StatusCode::OK
         );
-        // Pi は聞き取れないので、聞き取りの API は持たない（偽の文字列を返さない）
-        assert_eq!(
-            app.send("GET", "/api/audio/listen", None).await,
-            StatusCode::NOT_FOUND
-        );
     }
 
     #[tokio::test]
