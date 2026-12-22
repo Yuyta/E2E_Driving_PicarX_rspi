@@ -15,8 +15,10 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
+from src.facts.docs import tokens
 from src.operator_chat.records import ACTION_TEXT, SIDE_TEXT, STAGE_TEXT, rate_text, when_text
 
 View = Dict[str, Any]
@@ -391,6 +393,32 @@ def _words(text: str) -> set:
     for run in re.findall(r"[ァ-ヴー]+", text):
         words |= {run[i : i + 2] for i in range(len(run) - 1)}
     return words - _ANY_NUMBER
+
+
+# 版（v006、b2）、日付、セッションの名前。記録の行を名指ししている
+_ROW_NAME = re.compile(r"(?<![A-Za-z0-9])[vb]\d+|\d+月\d+日|\d{8}", re.I)
+
+
+@lru_cache(maxsize=1)
+def _record_words() -> tuple:
+    """表と欄の名前の語と、決まった値（「右へ避ける」「失敗」）。表の作りから取り、手で足さない"""
+    names = [*TABLES, *(t.label for t in TABLES.values()), *COLUMN_LABELS]
+    words = {word for name in names for word in _terms(name)}
+    fixed = [*STAGE_TEXT.values(), *SIDE_TEXT.values(), *ACTION_TEXT.values(), "成功", "失敗"]
+    return words, tuple(value.split("（")[0] for value in fixed)
+
+
+def _terms(text: str) -> set:
+    """2文字以上の語。ひらがなを含む切れ端（「する」「のデ」）は、どの質問にも当たるので外す"""
+    return {t for t in tokens(text) if len(t) > 1 and not re.search(r"[ぁ-ん]", t)}
+
+
+def may_ask_records(question: str) -> bool:
+    """記録の表の質問かもしれないか。違えば、LLM に問い合わせを作らせない（1回3〜4秒）"""
+    words, values = _record_words()
+    if _ROW_NAME.search(question) or any(value in question for value in values):
+        return True
+    return bool(_terms(question) & words)
 
 
 def fits_question(query: "Query", question: str) -> bool:

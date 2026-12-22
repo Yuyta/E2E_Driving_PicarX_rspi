@@ -6,7 +6,7 @@
 - 統合チャットの担当とこの車の作りは、今の例文（window_examples.py、self_examples.py）をそのまま使う
 - ほかの種類は、今の例文（THIS_WINDOW、NOT_ABOUT_CAR）を種類ごとに分け直した。どちらとも取れる
   発言は入れない
-- 外した言い方は、正しい種類にここへ足す。評価の質問（src/neuracpu/eval_*.py）は写さない。
+- 外した言い方は、正しい種類にここへ足す。評価の質問（src/chat_eval/）は写さない。
   写していないことは tests/test_intent_judge.py が確かめる
 """
 

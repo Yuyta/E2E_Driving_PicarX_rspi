@@ -1944,7 +1944,7 @@ async function openChat(open) {
   chat.toggle.setAttribute("aria-expanded", String(open));
   stored(sessionStorage, "picarx-chat-open", open ? "1" : "");
   if (!open) return;
-  if (chat.ready) return;
+  if (chat.ready) return warmChat();
   try {
     /** @type {ChatModels} */
     const r = await api("/chat");
@@ -1955,7 +1955,11 @@ async function openChat(open) {
     syncChatModel();
   } catch (err) { toast(err.message, "error"); }
 }
-function syncChatModel() { chat.model.title = CHAT_MODEL_HELP[chat.model.value] || ""; }
+function syncChatModel() { chat.model.title = CHAT_MODEL_HELP[chat.model.value] || ""; warmChat(); }
+/** PC の中の AI を選んでいる時だけ、質問の前にモデルを読み込んでおく。失敗しても質問はできる */
+function warmChat() {
+  if (chat.model.value === "local") api("/chat/warm", { method: "POST", body: { model: "local" } }).catch(() => {});
+}
 chat.toggle.addEventListener("click", async () => { const open = chat.panel.hidden; await openChat(open); if (open) chat.text.focus(); });
 document.getElementById("chat-close").addEventListener("click", () => { openChat(false); chat.toggle.focus(); });
 document.getElementById("chat-new").addEventListener("click", () => { showChat(); chat.text.focus(); });
