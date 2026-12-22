@@ -195,3 +195,24 @@ def test_range_selection_from_the_timeline_and_marks(viewer):
     viewer.add_condition()
     viewer.select_frame_range(0, 0, 2)
     assert viewer.selected_table_rows() == [0, 1]
+
+
+def test_the_frame_details_use_words_not_codes(viewer):
+    select(viewer, [0])
+    viewer._flush_selection_update()
+    assert "おまかせ（any）" in viewer.frame_info.text()
+    assert viewer.details.toPlainText().startswith("手作業のラベル: なし")
+    assert viewer.intent_box.findText("左（left）") > 0
+
+
+def test_select_boxes_have_an_arrow():
+    """スタイルを当てると Qt は矢印を描かないので、絵のファイルが要る"""
+    import re
+    from pathlib import Path
+
+    from src import qt_theme
+    from src.e2e.data_viewer import STYLE
+
+    (path,) = re.findall(r'url\("([^"]+)"\)', qt_theme.COMBO_ARROW)
+    assert Path(path).is_file()
+    assert qt_theme.COMBO_ARROW in STYLE and qt_theme.COMBO_ARROW in qt_theme.APP_STYLE
