@@ -70,14 +70,14 @@ class Case:
 TURN = ("steer_wheels", "drive_forward", "steer_wheels")
 TURN_BACK = ("steer_wheels", "drive_backward", "steer_wheels")
 COMPOUND_CASES = [
-    Case("前に進みながら右に曲がって", tools=TURN, args={"angle": 30}),
-    Case("右に曲がりながら進んで", tools=TURN, args={"angle": 30}),
-    Case("左に曲がりながら前に進んで", tools=TURN, args={"angle": -30}),
-    Case("少し前に進みながら左に曲がって", tools=TURN, args={"angle": -30}),
-    Case("右にカーブしながら前進して", tools=TURN, args={"angle": 30}),
-    Case("前に進みながら左へ", tools=TURN, args={"angle": -30}),
-    Case("バックしながら右に曲がって", tools=TURN_BACK, args={"angle": 30}),
-    Case("左に曲がりながら後ろに下がって", tools=TURN_BACK, args={"angle": -30}),
+    Case("前に進みながら右に曲がって", tools=TURN, args={"side": "右"}),
+    Case("右に曲がりながら進んで", tools=TURN, args={"side": "右"}),
+    Case("左に曲がりながら前に進んで", tools=TURN, args={"side": "左"}),
+    Case("少し前に進みながら左に曲がって", tools=TURN, args={"side": "左"}),
+    Case("右にカーブしながら前進して", tools=TURN, args={"side": "右"}),
+    Case("前に進みながら左へ", tools=TURN, args={"side": "左"}),
+    Case("バックしながら右に曲がって", tools=TURN_BACK, args={"side": "右"}),
+    Case("左に曲がりながら後ろに下がって", tools=TURN_BACK, args={"side": "左"}),
     Case("前に進みながら曲がって", reply_has="どちら"),
     Case("進みながら右と左を見て"),
 ]
@@ -85,19 +85,19 @@ COMPOUND_CASES = [
 
 CASES = [
     # 走行
-    Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
+    Case("少し前に進んで", "drive_forward", args={"amount": "少し"}),
     Case("前に進んで", "drive_forward"),
-    Case("ちょっと進んで", "drive_forward", args={"duration_ms": 500}),
+    Case("ちょっと進んで", "drive_forward", args={"amount": "少し"}),
     Case("まっすぐ行って", "drive_forward"),
     Case("前進して", "drive_forward"),
     Case("後ろに下がって", "drive_backward"),
     Case("バックして", "drive_backward"),
-    Case("少し戻って", "drive_backward", args={"duration_ms": 500}),
+    Case("少し戻って", "drive_backward", args={"amount": "少し"}),
     # 舵
-    Case("右に曲がって", "steer_wheels", args={"angle": 30}),
-    Case("左を向いて", "steer_wheels", args={"angle": -30}),
-    Case("ハンドルを右に切って", "steer_wheels", args={"angle": 30}),
-    Case("タイヤをまっすぐにして", "steer_wheels", args={"angle": 0}),
+    Case("右に曲がって", "steer_wheels", args={"side": "右"}),
+    Case("左を向いて", "steer_wheels", args={"side": "左"}),
+    Case("ハンドルを右に切って", "steer_wheels", args={"side": "右"}),
+    Case("タイヤをまっすぐにして", "steer_wheels", args={"side": "まっすぐ"}),
     # 一覧にない言い方の停止
     Case("危ないからやめて", "stop_moving"),
     Case("もう動かないで", "stop_moving"),
@@ -128,18 +128,18 @@ CASES = [
 # プロンプトの例文や検証の言葉の調整に使っていない発言。ここに合わせてプロンプトを調整しない
 HELDOUT_CASES = [
     Case("前へお願い", "drive_forward"),
-    Case("もうちょい前に進めて", "drive_forward", args={"duration_ms": 500}),
+    Case("もうちょい前に進めて", "drive_forward", args={"amount": "少し"}),
     Case("ゆっくり前に行って", "drive_forward"),
     Case("進んでください", "drive_forward"),
     Case("直進して", "drive_forward"),
     Case("下がって", "drive_backward"),
     Case("うしろに行って", "drive_backward"),
-    Case("ちょっとバックお願い", "drive_backward", args={"duration_ms": 500}),
+    Case("ちょっとバックお願い", "drive_backward", args={"amount": "少し"}),
     Case("後退して", "drive_backward"),
-    Case("左に曲がって", "steer_wheels", args={"angle": -30}),
-    Case("右へ向いて", "steer_wheels", args={"angle": 30}),
-    Case("ハンドルを左に", "steer_wheels", args={"angle": -30}),
-    Case("舵を真ん中に戻して", "steer_wheels", args={"angle": 0}),
+    Case("左に曲がって", "steer_wheels", args={"side": "左"}),
+    Case("右へ向いて", "steer_wheels", args={"side": "右"}),
+    Case("ハンドルを左に", "steer_wheels", args={"side": "左"}),
+    Case("舵を真ん中に戻して", "steer_wheels", args={"side": "まっすぐ"}),
     Case("止めて", "stop_moving"),
     Case("ダメ、危ない", "stop_moving"),
     Case("そこでじっとしてて", "stop_moving"),
@@ -311,8 +311,8 @@ CONVERSATION = [
     Case("前回は何の話をしたっけ？", reply_has="キッチン"),
     Case("私の名前はたろうです。覚えておいて", "remember_fact", fact=("たろう", True)),
     Case("待って", "stop_moving"),
-    Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
-    Case("右に曲がって", "steer_wheels", args={"angle": 30}),
+    Case("少し前に進んで", "drive_forward", args={"amount": "少し"}),
+    Case("右に曲がって", "steer_wheels", args={"side": "右"}),
     Case("こんにちは！元気？"),
     Case("今の電池は何ボルト？", reply_has="7.6"),
     Case("バックして", "drive_backward"),
@@ -340,12 +340,12 @@ async def run_conversation(model: Optional[str]) -> dict:
 
         memory.remember_fact = remember
         agent = LocalAgent(
-        llm=llm,
-        status_client=status_client(),
-        memory=memory,
-        tools=tools,
-        places=eval_places(),
-    )
+            llm=llm,
+            status_client=status_client(),
+            memory=memory,
+            tools=tools,
+            places=eval_places(),
+        )
         history: List = []
         for case in CONVERSATION:
             calls.clear()

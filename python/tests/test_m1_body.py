@@ -145,54 +145,6 @@ def test_calibration_failure_raises():
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_drive_for_short_duration_sends_a_single_command():
-    route = respx.post(f"{BASE_URL}/api/drive/move").mock(
-        return_value=httpx.Response(200, json={"status": "ok"})
-    )
-    client = PicarxClient(base_url=BASE_URL, api_token="secret")
-    assert await client.drive_for(DriveDirection.FORWARD, 30, 500) is True
-    assert route.call_count == 1
-    assert json.loads(route.calls.last.request.read())["ttl_ms"] == 500
-
-
-@pytest.mark.asyncio
-@respx.mock
-async def test_drive_for_long_duration_renews_the_ttl():
-    route = respx.post(f"{BASE_URL}/api/drive/move").mock(
-        return_value=httpx.Response(200, json={"status": "ok"})
-    )
-    client = PicarxClient(base_url=BASE_URL, api_token="secret")
-    assert await client.drive_for(DriveDirection.FORWARD, 30, 1100) is True
-    assert route.call_count >= 3
-    ttls = [json.loads(call.request.read())["ttl_ms"] for call in route.calls]
-    assert all(50 <= ttl <= 500 for ttl in ttls)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("duration_ms", [0, -1, 5001])
-async def test_drive_for_rejects_durations_out_of_range(duration_ms):
-    client = PicarxClient(base_url=BASE_URL, api_token="secret")
-    with pytest.raises(ValueError):
-        await client.drive_for(DriveDirection.FORWARD, 30, duration_ms)
-
-
-@pytest.mark.asyncio
-@respx.mock
-async def test_drive_for_stops_renewing_when_refused():
-    route = respx.post(f"{BASE_URL}/api/drive/move").mock(
-        side_effect=[
-            httpx.Response(200, json={"status": "ok"}),
-            httpx.Response(409, json={"status": "refused", "reason": "obstacle"}),
-        ]
-    )
-    client = PicarxClient(base_url=BASE_URL, api_token="secret")
-    with pytest.raises(httpx.HTTPStatusError):
-        await client.drive_for(DriveDirection.FORWARD, 30, 3000)
-    assert route.call_count == 2
-
-
-@pytest.mark.asyncio
-@respx.mock
 async def test_snapshot_no_longer_sends_ignored_parameters():
     route = respx.get(f"{BASE_URL}/api/camera/snapshot").mock(
         return_value=httpx.Response(

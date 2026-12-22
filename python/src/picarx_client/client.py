@@ -1,4 +1,3 @@
-import asyncio
 import threading
 from typing import Iterator, List, Optional
 
@@ -8,8 +7,6 @@ from src.config import settings
 from src.models import (
     DEFAULT_PAN_HOLD_MS,
     DRIVE_SPEED,
-    MAX_TTL_MS,
-    MIN_TTL_MS,
     CameraSnapshotResponse,
     DriveDirection,
     EventsResponse,
@@ -24,11 +21,6 @@ from src.models import (
 )
 from src.picarx_client.camera_stream import LatestFrameStream
 
-# 長い移動を分割して送る時の更新間隔。1回の通信の遅れで止まらない程度に短くする。
-DRIVE_RENEW_MS = 200
-DRIVE_RENEW_TTL_MS = 500
-# `drive_for` で1回に走れる時間の上限。LLM などの誤った値で走り続けないようにする
-MAX_DRIVE_MS = 5000
 # カメラの起動を待てるよう、配信の読み取りは制御の通信より長く待つ
 STREAM_READ_TIMEOUT_SEC = 5.0
 # Pi の自律走行の開始は、モデルの確認と読み込みを待つ
@@ -76,27 +68,6 @@ class PicarxClient:
             resp = await client.post(f"{self.base_url}/api/drive/move", json=cmd.model_dump())
             resp.raise_for_status()
             return resp.status_code == 200
-
-    async def drive_for(self, direction: DriveDirection, speed: int, duration_ms: int) -> bool:
-        """TTL を更新しながら `duration_ms` だけ走る。
-
-        途中で Pi に拒否された場合や通信が切れた場合は、更新が止まるので車両も止まる。
-        """
-        if not 0 < duration_ms <= MAX_DRIVE_MS:
-            raise ValueError(f"duration_msは1から{MAX_DRIVE_MS}の間である必要があります")
-        if duration_ms <= MAX_TTL_MS:
-            return await self.move(direction, speed, ttl_ms=max(duration_ms, MIN_TTL_MS))
-
-        loop = asyncio.get_running_loop()
-        end = loop.time() + duration_ms / 1000.0
-        while True:
-            remaining_ms = int((end - loop.time()) * 1000)
-            if remaining_ms < MIN_TTL_MS:
-                return True
-            ttl_ms = min(DRIVE_RENEW_TTL_MS, remaining_ms)
-            if not await self.move(direction, speed, ttl_ms=ttl_ms):
-                return False
-            await asyncio.sleep(min(DRIVE_RENEW_MS, remaining_ms) / 1000.0)
 
     async def steer(self, angle: int) -> bool:
         """ステアリング角度を変更"""

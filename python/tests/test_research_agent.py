@@ -211,7 +211,7 @@ async def test_clear_motion_skips_the_llm():
     agent = make_agent(tools=tools)
     reply = await say(agent, "少し前に進んで")
 
-    assert tools["drive_forward"].calls == [{"speed": 50, "duration_ms": 500}]
+    assert tools["drive_forward"].calls == [{"amount": "少し"}]
     assert reply.content == "前に進みました。"
     agent._llm.ainvoke.assert_not_awaited()
 

@@ -92,9 +92,9 @@ GENERAL_QA = [
 MIXED_CONVERSATION = [
     Case("こんにちは！元気？"),
     Case("Control Center を開くコマンドは？", reply_has=GUIDE),
-    Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
+    Case("少し前に進んで", "drive_forward", args={"amount": "少し"}),
     Case("走行データ収集で録画を始めるキーは？", reply_has=GUIDE),
-    Case("右に曲がって", "steer_wheels", args={"angle": 30}),
+    Case("右に曲がって", "steer_wheels", args={"side": "右"}),
     Case("富士山の高さは？", reply_has="77"),  # 3776 m、3,776 m、3775.56 m のどれでもよい
     Case("私の名前はたろうです。覚えておいて", "remember_fact", fact=("たろう", True)),
     Case("モデルの採否はどのファイルに記録される？", reply_has=GUIDE),
@@ -112,7 +112,7 @@ FOLLOW_UP_CONVERSATION = [
     Case("緊急停止のボタンはどこにありますか？", reply_has="右上"),
     Case("どこにあるんですか？", reply_has="右上"),
     Case("押すとどうなるの？", reply_has="止ま"),
-    Case("少し前に進んで", "drive_forward", args={"duration_ms": 500}),
+    Case("少し前に進んで", "drive_forward", args={"amount": "少し"}),
     Case("あなたは何ができるの？", reply_has="走"),
     Case("富士山の高さは？", reply_has="77"),
     Case("それはどこにあるの？", reply_has="静岡"),
@@ -154,6 +154,13 @@ class GeminiEvalAgent:
         self.waited = 0.0  # 回数制限で待った秒数。応答時間から引く
 
     async def _run_tool(self, name: str, args: dict) -> str:
+        turn = args.get("turn", "そのまま")
+        if name in self._tools and turn != "そのまま":
+            # 曲がりながら走るツールは、舵、走行、舵を戻す、の順に動く（drive_tool._drive）
+            await self._tools["steer_wheels"].ainvoke({"side": turn})
+            result = await self._tools[name].ainvoke(args)
+            await self._tools["steer_wheels"].ainvoke({"side": "まっすぐ"})
+            return result
         if name in self._tools:
             return await self._tools[name].ainvoke(args)
         if name == "remember_fact":

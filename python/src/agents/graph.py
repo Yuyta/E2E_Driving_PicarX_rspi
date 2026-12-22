@@ -154,7 +154,29 @@ def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
     return reply_message(Reply(instead))
 
 
-# 動かすツールの結果は「前進成功 (速度:50, …)」のような記録なので、話す文に替える
+# 1回の発言で走れる回数。AI がツールを呼び続けても、合わせて数秒しか走らない
+MAX_DRIVES = 3
+DRIVE_TOOLS = ("drive_forward", "drive_backward")
+TOO_MANY_DRIVES = f"1回の頼みで走れるのは{MAX_DRIVES}回までなので、これ以上は走りません。"
+
+
+async def limit_drives(request, execute):
+    """今の発言での走行が決めた回数を超えたら、ツールを動かさずに断る"""
+    call = request.tool_call
+    if call["name"] in DRIVE_TOOLS:
+        drives = []
+        for message in reversed(request.state["messages"]):
+            if isinstance(message, HumanMessage):
+                break
+            if isinstance(message, AIMessage):
+                ids = [c["id"] for c in message.tool_calls if c["name"] in DRIVE_TOOLS]
+                drives = ids + drives
+        if call["id"] not in drives[:MAX_DRIVES]:
+            return ToolMessage(TOO_MANY_DRIVES, name=call["name"], tool_call_id=call["id"])
+    return await execute(request)
+
+
+# 動かすツールの結果は「前進成功 (少し)」のような記録なので、話す文に替える
 _MOVED = {
     "drive_forward": "前に進みました。",
     "drive_backward": "後ろに下がりました。",
@@ -183,7 +205,10 @@ def filled(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
         return response
     if any(_TOOL_FAILED.search(message_text(result)) for result in results):
         return reply_message(Reply(TOOL_FAILED))
-    said = [_MOVED.get(result.name or "") or message_text(result) for result in results]
+    said = []
+    for result in results:
+        text = message_text(result)
+        said.append(text if text == TOO_MANY_DRIVES else _MOVED.get(result.name or "") or text)
     # 曲がりながら進んだ後に舵を戻した時など、同じ文は1回だけ言う
     return reply_message(Reply("".join(dict.fromkeys(said))))
 
@@ -315,7 +340,7 @@ def create_agent_graph(
 
     workflow = StateGraph(AgentState)
     workflow.add_node("agent", agent_node)
-    workflow.add_node("tools", ToolNode(ALL_TOOLS))
+    workflow.add_node("tools", ToolNode(ALL_TOOLS, awrap_tool_call=limit_drives))
     workflow.set_entry_point("agent")
     workflow.add_conditional_edges("agent", route_after_agent, {"tools": "tools", END: END})
     # ツール実行後は Agent に戻って結果を確認する

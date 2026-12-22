@@ -3,7 +3,7 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from src.agents.graph import TOOL_FAILED, filled
+from src.agents.graph import TOO_MANY_DRIVES, TOOL_FAILED, filled
 from src.gui.app import PicarxMainWindow
 
 EMPTY = AIMessage(content="")
@@ -29,16 +29,20 @@ def turn(*results):
     [
         (
             [
-                tool("steer_wheels", "ステアリング設定完了: 30度"),
-                tool("drive_forward", "前進成功 (速度:50, 時間:1000ms)"),
-                tool("steer_wheels", "ステアリング設定完了: 0度"),
+                tool("steer_wheels", "ステアリング設定完了: 右"),
+                tool("drive_forward", "前進成功 (普通)"),
+                tool("steer_wheels", "ステアリング設定完了: まっすぐ"),
             ],
             "舵を切りました。前に進みました。",
         ),
         ([tool("read_distance", "前方の距離: 40 cm")], "前方の距離: 40 cm"),
         (
+            [tool("drive_forward", "前進成功 (普通)"), tool("drive_forward", TOO_MANY_DRIVES)],
+            f"前に進みました。{TOO_MANY_DRIVES}",
+        ),
+        (
             [
-                tool("steer_wheels", "ステアリング設定完了: 30度"),
+                tool("steer_wheels", "ステアリング設定完了: 右"),
                 tool("drive_forward", "前進エラー: ConnectTimeout"),
             ],
             TOOL_FAILED,

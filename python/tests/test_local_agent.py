@@ -176,7 +176,7 @@ async def test_drive_uses_code_chosen_speed_and_one_llm_call():
     tools = make_tools("前進成功")
     agent = make_agent({"action": "forward"}, tools=tools)
     messages = await say(agent, "少し前に進んで")
-    assert tools["drive_forward"].calls == [{"speed": 50, "duration_ms": 500}]
+    assert tools["drive_forward"].calls == [{"amount": "少し"}]
     assert messages[-1].content == "前に進みました。"
     assert agent._llm.ainvoke.await_count == 1
 
@@ -252,8 +252,8 @@ async def test_turning_while_driving_steers_drives_and_recenters(action):
         sleep=record_wait,
     )
     messages = await say(agent, "少し前に進みながら右に曲がって")
-    assert tools["steer_wheels"].calls == [{"angle": 30}, {"angle": 0}]
-    assert tools["drive_forward"].calls == [{"speed": 50, "duration_ms": 500}]
+    assert tools["steer_wheels"].calls == [{"side": "右"}, {"side": "まっすぐ"}]
+    assert tools["drive_forward"].calls == [{"amount": "少し"}]
     assert waits == [0.5]
     assert messages[-1].content == "右に曲がりながら前に進みました。"
 
@@ -277,7 +277,7 @@ async def test_refused_turn_recenters_the_steering():
     tools["drive_forward"] = RefusingDrive(REFUSAL)
     agent = make_agent({"action": "forward"}, tools=tools)
     await say(agent, "前に進みながら右に曲がって")
-    assert tools["steer_wheels"].calls == [{"angle": 30}, {"angle": 0}]
+    assert tools["steer_wheels"].calls == [{"side": "右"}, {"side": "まっすぐ"}]
 
 
 @pytest.mark.asyncio

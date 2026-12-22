@@ -6,7 +6,7 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agents import profile
+from src.agents import chosen_examples, profile
 from src.agents.body_context import (
     UNAVAILABLE_CONTEXT,
     BodyReader,
@@ -157,7 +157,9 @@ async def test_event_failure_still_reports_status():
 
 
 @pytest.mark.asyncio
-async def test_every_router_turn_sends_the_current_state_to_the_llm():
+async def test_every_router_turn_sends_the_current_state_to_the_llm(monkeypatch):
+    # 近い例文を選ぶ判定器の準備は、ほかのテストの後だと済んでいる。どちらでも同じ指示にする
+    monkeypatch.setenv(chosen_examples.ENV, "0")
     llm = MagicMock()
     llm.bind_tools.return_value = llm
     llm.ainvoke = AsyncMock(return_value=AIMessage(content="電池は7.60Vです"))
