@@ -18,7 +18,7 @@ from src.agents.chosen_examples import examples_block
 from src.agents.claims import false_claim
 from src.agents.intent_judge import decide_turn_on_pc
 from src.agents.learning_talk import LearningTalk
-from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
+from src.agents.local_agent import Reply, message_text, reply_message, reply_without_llm
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
 from src.agents.profile import SCREEN_SECTION, gemini_facts, profile_sections
 from src.agents.self_question import NOT_IN_DOCS, read_ahead, unfounded_about_me
@@ -129,7 +129,7 @@ async def prepare_guide(messages: List[BaseMessage]) -> None:
             report_intent(intent.label, intent.margin)
 
 
-def answer_on_pc(
+async def answer_on_pc(
     places: PlaceTalk, learning: LearningTalk, messages: List[BaseMessage]
 ) -> Optional[AIMessage]:
     """場所と自分の学習状況の話（Gemini へ送らない話題）、担当外の案内、日付は LLM を呼ばない。
@@ -140,7 +140,7 @@ def answer_on_pc(
     if not isinstance(latest, HumanMessage):
         return None
     text = message_text(latest)
-    fixed = fixed_reply(places, learning, text)
+    fixed = await reply_without_llm(places, learning, text)
     if fixed is None:
         return None
     report_route(fixed[0])
@@ -320,7 +320,7 @@ def create_agent_graph(
         body = asyncio.create_task(body_reader.context(said))
         try:
             await prepare_guide(state["messages"])
-            answer = answer_on_pc(place_talk, learning_talk, state["messages"])
+            answer = await answer_on_pc(place_talk, learning_talk, state["messages"])
             if answer is not None:
                 return {"messages": [answer]}
             body_context = await body

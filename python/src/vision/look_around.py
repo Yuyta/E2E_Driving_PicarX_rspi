@@ -11,14 +11,17 @@
 import asyncio
 import base64
 import io
+import math
 import time
 from typing import List, NamedTuple, Optional, Sequence
 
 import httpx
 from PIL import Image
 
+from src.models import MAX_PAN_DEG
 from src.picarx_client.client import CameraPanError
 
+HFOV_DEG = 53.5  # カメラの水平画角
 # 水平画角が約53.5°なので、50°ずつ振ると隣の画像と少し重なり、合わせて約150°が写る
 AROUND_ANGLES = (-50, 0, 50)
 # 1方向ごとに使う時間より長くする。途中で通信が切れたら、この時間で Pi が正面へ戻す
@@ -70,6 +73,18 @@ async def look_around(
         except (httpx.HTTPError, CameraPanError):
             pass  # Pi が期限切れで戻す
     return shots
+
+
+def angle_at(x: float, angles: Sequence[int] = AROUND_ANGLES) -> int:
+    """`side_by_side` の画像の横の位置（左端 0〜右端 1）が、どの向きか（度、正が右）
+
+    カメラを振れる範囲に収める
+    """
+    place = min(max(x, 0.0), 1.0) * len(angles)
+    index = min(int(place), len(angles) - 1)
+    half = math.tan(math.radians(HFOV_DEG / 2))
+    offset = math.degrees(math.atan((place - index - 0.5) * 2 * half))
+    return round(min(max(sorted(angles)[index] + offset, -MAX_PAN_DEG), MAX_PAN_DEG))
 
 
 def side_by_side(shots: Sequence[Shot], scale: float = 1.0) -> Optional[str]:

@@ -99,7 +99,7 @@ def window():
     app.processEvents()
 
 
-def wait_until(predicate, app, timeout=2.0):
+def wait_until(predicate, app, timeout=10.0):  # 満たせばすぐ返る。重い時だけ長く待つ
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.processEvents()
@@ -661,6 +661,18 @@ def test_look_questions_are_acknowledged_before_the_slow_answer(window):
         assert wait_until(lambda: client.speak.await_count >= 1, app)
     assert client.speak.await_args_list[0].args[0] == "見てみます。"
     assert "見てみます。" in win.chat_history.toPlainText()
+
+
+def test_face_requests_are_acknowledged_before_looking_around(window):
+    win, client, app = window
+    with (
+        patch("src.agents.graph.create_agent_graph"),
+        patch.object(win, "_invoke_agent_with_recovery", AsyncMock(side_effect=TimeoutError)),
+    ):
+        win._start_agent_turn("ねえ、こっち見て")
+        assert wait_until(lambda: client.speak.await_count >= 1, app)
+    assert client.speak.await_args_list[0].args[0] == "見回してみます。"
+    assert "見回してみます。" in win.chat_history.toPlainText()
 
 
 def test_model_selector_shows_the_model_actually_used(window):

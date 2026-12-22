@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from src.agents.body_context import answer_state_question
 from src.agents.claims import false_claim
 from src.agents.clock import clock_answer
+from src.agents.face_user import asks_to_face, face_user
 from src.agents.intent_judge import guide_for_turn
 from src.agents.learning_talk import LearningTalk
 from src.agents.motion_guard import motion_guard
@@ -211,6 +212,15 @@ def fixed_reply(
     return None
 
 
+async def reply_without_llm(
+    places: PlaceTalk, learning: LearningTalk, text: str, vision=None
+) -> Optional[Tuple[str, Reply]]:
+    """`fixed_reply` に、カメラを振ってから答える「こっちを見て」を足したもの"""
+    if asks_to_face(text):
+        return "face", Reply(await face_user(vision))
+    return fixed_reply(places, learning, text)
+
+
 def checked_free_answer(question: str, answer: str) -> str:
     """資料も記録も使わずに書いた返事を調べる。作り話なら、案内か正しい返事に替える"""
     if invented(question, answer):
@@ -358,7 +368,7 @@ class LocalAgent:
     async def _respond(self, messages: List[BaseMessage], latest: HumanMessage) -> Reply | str:
         text = message_text(latest)
         await prepare_on_pc(text)
-        fixed = fixed_reply(self._places, self._learning, text)
+        fixed = await reply_without_llm(self._places, self._learning, text, self._vision)
         if fixed is not None:
             return fixed[1]
         # 「周りの様子どう？」は車体の状態ではなく、見える物を聞いている

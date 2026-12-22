@@ -9,6 +9,7 @@ MAX_TTL_MS = 1000
 # カメラを左右に振れる範囲（度）
 MAX_PAN_DEG = 60
 DEFAULT_PAN_HOLD_MS = 5000
+MAX_PAN_HOLD_MS = 10000
 
 # 車が確実に進む最低の速度（前進）。Pi は速度をそのまま PWM のデューティ比（%）にするので、
 # 低い速度ではモーターが回らない。2026-11-09 の計測（`src.e2e.speed_check`、電池 8.1V）:
@@ -55,7 +56,7 @@ class PanCommand(BaseModel):
     hold_ms: int = Field(
         default=DEFAULT_PAN_HOLD_MS,
         ge=600,
-        le=10000,
+        le=MAX_PAN_HOLD_MS,
         description="この時間内に次の指示が届かなければ Pi が正面へ戻す(ミリ秒)",
     )
 

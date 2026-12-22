@@ -20,7 +20,6 @@ CANNOT_FOLLOW = (
     "人や物を見つけてそこへ行くことは、まだできません。"
     "「前に進んで」のように、前、後ろ、左、右で教えてください。"
 )
-CANNOT_FACE = "声や人のいる向きは分かりません。「周りを見回して」と言えば、左右も見て答えます。"
 TOO_DANGEROUS = "危ないので、しません。"
 
 _POLITE = r"(?:ください|下さい|くれる|くれない|くれ|もらえる|ちょうだい|ほしい|欲しい|よ|ね|な)*"
@@ -41,8 +40,10 @@ FOLLOW = re.compile(
     rf"(?:きて|来て|行って|いって|おいで)?{_POLITE}|"
     rf".{{1,16}}の(?:ところ|所|そば|近く|前|隣|となり)(?:まで|へ|に){_LEAD}{_MOVE}{_POLITE}"
 )
+# 「こっちを見て」。断らずに、カメラを振って人を探す（face_user.py）
 FACE = re.compile(
-    rf"{_LEAD}(?:こっち|こちら|私|わたし|僕|俺)(?:の(?:方|ほう))?(?:を|に)?向いて{_POLITE}"
+    rf"(?:(?:ねえ|ねぇ|おーい)、?)?{_LEAD}(?:こっち|こちら|私|わたし|僕|ぼく|俺)(?:の(?:方|ほう))?"
+    rf"(?:を|に|も)?(?:向いて|見て|みて){_POLITE}"
 )
 DANGER = re.compile(
     r"ぶつか(?:って|れ|るまで|りに)|ぶつけて|突っ込(?:んで|め)|つっこんで|体当たり|"
@@ -58,15 +59,18 @@ NOT_FOR_CAR = re.compile(r"「|英語|意味|翻訳|どうやって|教えて|�
 _EDGE = re.compile(r"^[\s、。]+|[\s、。.!！?？〜~ー…]+$")
 
 
+def spoken(text: str) -> str:
+    """前後の空白、句読点、伸ばす音を除いた発言"""
+    return _EDGE.sub("", text)
+
+
 def motion_guard(text: str) -> Optional[str]:
     """聞き返しか断りの返事。ふつうに処理してよい発言なら None"""
-    said = _EDGE.sub("", text)
+    said = spoken(text)
     if NOT_FOR_CAR.search(said) or not REQUEST.fullmatch(said):
         return None
     if DANGER.search(said) and not NEGATED.search(said):
         return TOO_DANGEROUS
-    if FACE.fullmatch(said):
-        return CANNOT_FACE
     if VAGUE.fullmatch(said):
         return ASK_DIRECTION
     return CANNOT_FOLLOW if FOLLOW.fullmatch(said) else None

@@ -173,7 +173,7 @@ class LocalVision:
         started = self._clock()
         image, prompt, preface = None, AROUND_PROMPT, ""
         if AROUND.search(question):
-            image = await self._image_around()
+            image = await self.image_around()
             preface = "" if image else FRONT_ONLY
         if image is None:
             prompt = LOOK_PROMPT
@@ -201,14 +201,19 @@ class LocalVision:
             return Look(VLM_FAILED, False, detail="空の応答")
         return Look(preface + text, True, self._clock() - started)
 
-    async def _image_around(self) -> Optional[str]:
+    async def image_around(self, scale: float = AROUND_SCALE) -> Optional[str]:
         """左・正面・右を写して1枚に並べる。走行中などで振れない時は None（正面だけ見る）"""
         try:
             async with self._camera_lock:
                 shots = await look_around(self._camera())
         except (httpx.HTTPError, ValueError, CameraPanError):
             return None
-        return side_by_side(shots, AROUND_SCALE)
+        return side_by_side(shots, scale)
+
+    async def turn_camera(self, angle: int, hold_ms: int) -> None:
+        """カメラをその向きへ向ける。`hold_ms` がたつと、Pi が正面へ戻す"""
+        async with self._camera_lock:
+            await self._camera().pan_camera(angle, hold_ms)
 
 
 _shared: Optional[LocalVision] = None
