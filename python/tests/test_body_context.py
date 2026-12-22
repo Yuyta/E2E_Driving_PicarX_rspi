@@ -1,4 +1,5 @@
 import asyncio
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -6,7 +7,13 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from src.agents import profile
-from src.agents.body_context import UNAVAILABLE_CONTEXT, fetch_body_context, format_body_context
+from src.agents.body_context import (
+    UNAVAILABLE_CONTEXT,
+    BodyReader,
+    about_body,
+    fetch_body_context,
+    format_body_context,
+)
 from src.agents.graph import ROUTER_PROMPT, create_agent_graph, router_prompt
 from src.config import ModelPreset
 from src.memory.store import MemoryStore
@@ -73,6 +80,70 @@ async def test_unreachable_robot_does_not_stop_the_conversation():
     client = MagicMock()
     client.get_status = AsyncMock(side_effect=httpx.ConnectTimeout("timed out"))
     assert await fetch_body_context(client) == UNAVAILABLE_CONTEXT
+
+
+class SwitchedRobot:
+    """電源を入れたり切ったりできる Pi の代わり。`delay` 秒で返事をする"""
+
+    def __init__(self, on: bool, delay: float = 0.0):
+        self.on, self.delay = on, delay
+
+    async def get_status(self):
+        await asyncio.sleep(self.delay if self.on else 0.6)
+        if not self.on:
+            raise httpx.ConnectTimeout("timed out")
+        return make_status()
+
+    async def get_events(self):
+        return EventsResponse(events=[], latest_event_id=0)
+
+
+async def timed(reader, text):
+    started = time.perf_counter()
+    context = await reader.context(text)
+    return context, time.perf_counter() - started
+
+
+@pytest.mark.asyncio
+async def test_small_talk_waits_less_while_the_robot_is_away():
+    """電源が切れている間、雑談では短くしか待たない。車体に関わる発言では、今までどおり待つ"""
+    robot = SwitchedRobot(on=False)
+    reader = BodyReader(robot)
+    _, first = await timed(reader, "カレーの作り方は？")
+    context, second = await timed(reader, "カレーの作り方は？")
+    _, about = await timed(reader, "電池はどう？")
+    _, after_tool = await timed(reader, "")
+    assert first >= 0.5 and second < 0.5
+    assert context == UNAVAILABLE_CONTEXT
+    assert about >= 0.5 and after_tool >= 0.5
+
+
+@pytest.mark.asyncio
+async def test_a_robot_that_comes_back_is_seen_at_once():
+    robot = SwitchedRobot(on=False)
+    reader = BodyReader(robot)
+    await reader.context("こんにちは")
+    robot.on = True
+    assert "7.60V" in await reader.context("こんにちは")
+    # 一度つながれば、返事が遅い時も今までどおり待つ
+    robot.delay = 0.5
+    assert "7.60V" in await reader.context("こんにちは")
+
+
+@pytest.mark.asyncio
+async def test_a_slow_robot_is_still_read_when_its_state_matters():
+    robot = SwitchedRobot(on=False)
+    reader = BodyReader(robot)
+    await reader.context("こんにちは")
+    robot.on, robot.delay = True, 0.5
+    assert "7.60V" in await reader.context("前に進んで")
+
+
+@pytest.mark.parametrize(
+    "text", ["電池どう？", "前に進んで", "止まって", "壁まで何センチ？", "元気？", "こっち来て"]
+)
+def test_words_about_the_body_are_noticed(text):
+    assert about_body(text)
 
 
 @pytest.mark.asyncio

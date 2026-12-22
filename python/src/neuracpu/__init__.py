@@ -4,7 +4,7 @@ NeuraCPU 本体は別のリポジトリ（既定は PiCarX の隣の NeuraCPU �
 PiCar-X は NeuraCPU のモジュールを読まず、次の約束だけで使う:
 - HTTP の GET /health と POST /search（127.0.0.1 のみ）
 - 起動: NeuraCPU の起動コマンド `uv run --project <NeuraCPU> --no-sync python -m neuracpu serve`
-  （--port、--instance、--profile、--owner-pid、--source）。NEURACPU_URL を設定した時は起動せず、
+  （--port、--instance、--profile、--owner-pid、--batch-threads、--source）。NEURACPU_URL を設定した時は起動せず、
   動いている検索サーバーへ接続だけする
 - 会話のモデルは、NeuraCPU の登録コマンド（python -m neuracpu ollama-register）で Ollama へ登録して使う。
   PiCar-X はモデルキー（NEURACPU_MODEL_KEY）と Ollama での名前だけを持つ

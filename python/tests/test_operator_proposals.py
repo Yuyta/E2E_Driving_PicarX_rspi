@@ -3,8 +3,8 @@
 import pytest
 
 from src.operator_chat import proposal_cases as cases
-from src.operator_chat.chat import GUIDE
-from src.operator_chat.proposals import note_for_llm, propose
+from src.operator_chat.chat import CLOUD, GUIDE, LOCAL
+from src.operator_chat.proposals import missing_version_answer, note_for_llm, propose
 from src.workflows import WORKFLOWS
 from tests.test_operator_chat import make
 
@@ -142,3 +142,28 @@ def test_a_request_gets_the_button_before_a_record_value():
     operator, _, _ = make()
     reply = operator.ask("v006 を使うことにする")
     assert reply["kind"] == "proposal" and reply["proposals"][0]["stage"] == "approved"
+
+
+@pytest.mark.parametrize(
+    "text", ["v099 を廃止にしたい", "v099 を却下して", "v098 を候補に戻したい"]
+)
+def test_a_missing_version_is_named_instead_of_asking_the_llm(text):
+    operator, models, _ = make()
+    reply = operator.ask(text)
+    assert "記録にない" in reply["answer"] and "v006" in reply["answer"]
+    assert "proposals" not in reply
+    assert models[CLOUD].calls == [] and models[LOCAL].calls == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "v006 を廃止にしたい",
+        "v099 はなぜ却下された？",
+        "v099 をゲート試験にかけて",
+        "v099 の結果は？",
+    ]
+    + list(cases.QUESTIONS),
+)
+def test_only_a_request_to_change_a_missing_version_is_answered(text):
+    assert missing_version_answer(text, CATALOG) is None

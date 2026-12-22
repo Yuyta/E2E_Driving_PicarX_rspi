@@ -792,10 +792,14 @@ class PicarxMainWindow(QMainWindow):
     @classmethod
     def _reply_from_messages(cls, messages):
         """画面に出す文章と、読み上げて記憶する文章を返す"""
-        message = next(
-            (m for m in reversed(messages) if isinstance(m, AIMessage) and m.content),
-            None,
-        )
+        # 今の発言への返事だけを探す。前の返事まで戻ると、同じ話をもう一度してしまう
+        message = None
+        for candidate in reversed(messages):
+            if isinstance(candidate, HumanMessage):
+                break
+            if isinstance(candidate, AIMessage) and candidate.content:
+                message = candidate
+                break
         if message is None:
             fallback = "応答を取得できませんでした。"
             return fallback, fallback

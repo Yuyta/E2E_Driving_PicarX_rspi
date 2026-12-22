@@ -16,7 +16,7 @@ def _moving_speed(speed: int) -> int:
 
 @tool
 async def drive_forward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> str:
-    """PiCar-Xを前進させます。speedは40-100(40未満では車輪が回らないので40にします。普段は50)、duration_msは走行時間(ミリ秒)です。"""
+    """PiCar-Xを前進させます。speedは40-100(40未満では車輪が回らないので40にします。普段は50)、duration_msは走行時間(ミリ秒)で、普段は1000、「少し」「ちょっと」と頼まれたら500です。"""
     speed = _moving_speed(speed)
     try:
         ok = await _client.drive_for(DriveDirection.FORWARD, speed, duration_ms)
@@ -27,7 +27,7 @@ async def drive_forward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> str
 
 @tool
 async def drive_backward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> str:
-    """PiCar-Xを後退させます。speedは40-100(40未満では車輪が回らないので40にします。普段は50)、duration_msは走行時間(ミリ秒)です。"""
+    """PiCar-Xを後退させます。speedは40-100(40未満では車輪が回らないので40にします。普段は50)、duration_msは走行時間(ミリ秒)で、普段は1000、「少し」「ちょっと」と頼まれたら500です。"""
     speed = _moving_speed(speed)
     try:
         ok = await _client.drive_for(DriveDirection.BACKWARD, speed, duration_ms)
@@ -38,7 +38,7 @@ async def drive_backward(speed: int = DRIVE_SPEED, duration_ms: int = 500) -> st
 
 @tool
 async def steer_wheels(angle: int) -> str:
-    """ステアリング角度を変更します。angleは-40(左折)〜+40(右折)です。0で直進方向に戻ります。"""
+    """ステアリング角度を変更します。angleは-40(左折)〜+40(右折)で、普段は-30か+30です。0で直進方向に戻ります。"""
     try:
         ok = await _client.steer(angle=angle)
         return f"ステアリング設定完了: {angle}度" if ok else "ステアリング設定失敗"

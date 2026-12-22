@@ -3,7 +3,8 @@
 起動の約束は NeuraCPU が定める起動コマンド（NeuraCPU の SPEC.md「4.3」）:
 
     uv run --project <NeuraCPU> --no-sync python -X utf8 -m neuracpu serve --port <port>
-        --instance picarx --profile <書き出した設定> --owner-pid <PiCar-X の PID> --source <資料> ...
+        --instance picarx --profile <書き出した設定> --owner-pid <PiCar-X の PID>
+        --batch-threads auto --source <資料> ...
 
 --profile には PiCar-X の検索プロファイル（configs/knowledge_search.toml）の [search] を書き出して
 渡す。索引は NeuraCPU が自分の実行データの場所（<NeuraCPU>/data/search/picarx/）に置き、
@@ -87,6 +88,10 @@ class LocalLauncher:
             str(SERVER_PROFILE),
             "--owner-pid",
             str(os.getpid()),
+            # 全部の CPU を使うより、索引作りも、PC の中の AI と重なった時の埋め込みも速い
+            # （2026-12-23 計測。docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.16）
+            "--batch-threads",
+            "auto",
             uv=uv,
         )
         if command is None:

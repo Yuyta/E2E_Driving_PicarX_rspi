@@ -20,6 +20,7 @@ from typing import Dict, List, Optional
 TOO_OLD = "No module named neuracpu.__main__"  # serve / ollama-register がない古い NeuraCPU
 NOT_SYNCED = "NeuraCPU の依存が入っていません"  # NeuraCPU のフォルダで uv sync をしていない
 UNKNOWN_COMMAND = "不明なコマンド"
+UNKNOWN_OPTION = "argument --batch-threads"  # --batch-threads auto を知らない古い NeuraCPU
 
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
@@ -56,8 +57,8 @@ def child_env() -> Dict[str, str]:
 
 
 def is_too_old(output: str) -> bool:
-    """頼んだコマンドがない、古い NeuraCPU の出力か"""
-    return TOO_OLD in output or UNKNOWN_COMMAND in output
+    """頼んだコマンドや設定がない、古い NeuraCPU の出力か"""
+    return any(mark in output for mark in (TOO_OLD, UNKNOWN_COMMAND, UNKNOWN_OPTION))
 
 
 def setup_problem(output: str, command: str) -> str:

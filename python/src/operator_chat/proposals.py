@@ -192,6 +192,26 @@ def propose(text: str, catalog: Dict[str, Any]) -> List[Proposal]:
     ]
 
 
+def missing_version_answer(text: str, catalog: Dict[str, Any]) -> Optional[str]:
+    """記録にない版の採否を変える頼みなら、その版がないことを伝える文。そうでなければ None。
+
+    LLM に任せると、Gemini は「v005 を廃止にしたい」を開発の予定の質問とみて断った（2026-12-23）
+    """
+    text = _plain(text)
+    if not _REQUEST.search(text) or _ADVICE.search(text):
+        return None
+    if not any(re.search(words, text) for _, words in _STAGE_WORDS):
+        return None
+    versions = [str(m["version"]) for m in catalog.get("models") or []]
+    named = list(dict.fromkeys(_VERSION.findall(text)))
+    if not named or any(version in versions for version in named):
+        return None
+    known = "モデルの記録はまだありません。"
+    if versions:
+        known = f"今ある版は {'、'.join(versions)} です。"
+    return f"{'、'.join(named)} は記録にないので、採否を変えられません。{known}"
+
+
 def asks_how(text: str) -> bool:
     """やり方を聞く質問か（「Pi へ送るには？」）。頼み（「送って」）なら False"""
     return bool(_HOW.search(_plain(text)))

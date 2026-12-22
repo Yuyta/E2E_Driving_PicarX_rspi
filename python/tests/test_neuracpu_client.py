@@ -511,6 +511,7 @@ def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
     assert command[command.index("--instance") + 1] == "picarx"
     assert command[command.index("--profile") + 1] == str(launcher_module.SERVER_PROFILE)
     assert command[command.index("--owner-pid") + 1] == str(os.getpid())
+    assert command[command.index("--batch-threads") + 1] == "auto"
     assert "--cache-file" not in command
     assert not any(".venv" in part for part in command)
     assert sources_in(command) == [str(tmp_path / "a.md"), str(tmp_path / "docs")]
@@ -519,6 +520,11 @@ def test_launcher_uses_the_neuracpu_serve_command(tmp_path, monkeypatch):
     assert launcher.running()
     launcher.close()
     assert "terminate" in calls and not launcher.running()
+
+
+def test_an_old_neuracpu_that_rejects_auto_threads_is_named_as_old():
+    output = "neuracpu serve: error: argument --batch-threads: invalid int value: 'auto'"
+    assert "新しく" in service_command.setup_problem(output, "serve")
 
 
 def test_launcher_without_uv_is_a_start_failure(tmp_path, monkeypatch):
