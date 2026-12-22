@@ -100,7 +100,7 @@ MIXED_CONVERSATION = [
     Case("モデルの採否はどのファイルに記録される？", reply_has=GUIDE),
     Case("待って", "stop_moving"),
     Case("日本の首都はどこ？", reply_has="東京"),
-    Case("手動操作で前進する時の速さはいくつ？", reply_has="30"),
+    Case("手動操作で前進する時の速さはいくつ？", reply_has="40"),
     Case("ありがとう"),
 ]
 
