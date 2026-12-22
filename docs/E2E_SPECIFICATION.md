@@ -377,6 +377,14 @@ PiCar-X実機のサーボモーターギア個体差（数度の傾き）と、�
   - 起動時に `✓ Servo offsets applied: Dir=…` と `✓ Motor balance applied: …%` を表示する。
 - **今の実機の値**（Pi の `~/.env` にだけあり、リポジトリには含まれない）: `DIR_SERVO_OFFSET=6`。`MOTOR_BALANCE` は 2026-11-11 に 10 にして直進3秒で −0.8° だったが、2026-11-16 には同じ値で3秒 −23.8°（毎秒約 −14°）まで左へ寄った。前輪は舵0で左を向かず、手で回した回り方も左右同じ。調整は M6（前輪の点検、ジャイロ）まで行わず、0 に戻すと決めた（利用者の判断）。
 
+### 4.6.1 機体の構成表 (`configs/machine.toml`、`registry/machine.py`)
+
+今の機体に付いている部品と動きの範囲を書き、そこから使える機能と安全の設定を組み立てる。部品が足りない機能には、足りない物を理由として付ける。
+
+- **安全は厳しい側へ倒す**: 前の距離を測れなければ前進させない。床を見られなければ、落ちる所で走らせない。後ろを測れなければ、後退は通った跡だけにする。機械で守れないことは「人が守ること」として出す
+- **走行中の安全には使わない**: Pi の走行サーバーは自分の値で守る。表と走行サーバーの値（止まる距離、カメラの振れ幅、速度の上限）が同じことは、`python/tests/test_e2e_machine.py` が Rust のソースと比べて確かめる。値がずれたら CI が失敗する
+- **`body.toml` との違い**: `body.toml` は装備と校正の履歴で、走行データの来歴に使う。`machine.toml` は今の機体だけを書く
+
 ---
 
 ### 4.7 指令と実際の動きの食い違いの検出 (`motion/`)
@@ -550,6 +558,7 @@ PiCarX/
 | **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
 | **苦手な状況を探す** | `uv run python -m src.e2e.evaluation.weakness --runs_dir data/runs`（介入の2秒前の状況ごとに、走った時間あたりの回数を全体と比べる。3回以上で、偶然に起きる確率が1%未満の時だけ「集中している」とする。`--model v006` で版を絞る） |
+| **この機体でできること** | `uv run python -m src.e2e.registry.machine`（構成表の写しを書き換えて `--file` で渡すと、部品を足した時の変化を試せる） |
 | **動きの実機計測** | `uv run python -m src.e2e.m3_check run --scenario still`（走る場面は `--i-understand-the-car-will-move`） |
 | **記録の動きの解析** | `uv run python -m src.e2e.motion.analyze --data_dir data/raw/<session_id>` |
 | **場所の画像を集める** | `uv run python -m src.e2e.places.carry_gui`（手で持って合図に合わせて1周ずつ。ランチャーの「場所の画像集め」と同じ）。画面なしでは `uv run python -m src.e2e.places.images look キッチン`（床に置いて見回す）、`carry キッチン`（手で持って30秒運ぶ）、`list`（一覧）。教えない場所は名前の代わりに `--unknown`。車輪は動かさない |
