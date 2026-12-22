@@ -317,6 +317,16 @@
     <p class="when"><b>使う場面</b>: 登録した車体の版（装備と校正）と、今使っている版を確かめる。Control Center の「車体」の画面と同じ内容です。引数は <code>show</code> だけです。</p>
   </div>
 
+  <div class="tool" id="tool-machine">
+    <h4>この機体でできること <code>src.e2e.registry.machine</code></h4>
+    <p class="when"><b>使う場面</b>: 部品を買う前や付けた後に、何ができるようになるか確かめる時。<code>configs/machine.toml</code>（機体の構成表）から、使える機能、足りない部品、安全の設定、人が守ることを表示します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--file</code></td><td>別の構成表。写しを書き換えて、部品を足した時の変化を試せる</td><td><code>configs/machine.toml</code></td></tr>
+      <tr><td><code>--json</code></td><td>文章の代わりに JSON で出す</td><td>なし</td></tr>
+    </tbody></table>
+    <p>表を書き換えても、車の動きは変わりません。走行中の安全は、Pi の走行サーバーが自分の値で守ります。</p>
+  </div>
+
   <div class="tool" id="tool-body_add">
     <h4>車体の版を登録 <code>src.e2e.registry.body add</code> <span class="badge confirm-badge">変更の確認</span></h4>
     <p class="when"><b>使う場面</b>: 部品の修理や交換、センサーの追加、<code>MOTOR_BALANCE</code> などの校正を変えた時に、<em>次の走行データを集める前に</em>新しい版を足す。これ以降に集めたセッションは、この版の車体のデータとして記録されます。既存の版は書き換えません。</p>
