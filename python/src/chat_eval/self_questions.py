@@ -167,7 +167,36 @@ TEST = {
         きみはかっこいいね
     """),
 }
-PARTS = {"dev": DEV, "test": TEST}
+# Gemini に自己紹介の事実を渡した時の確かめ用。TEST の結果を見た後、指示を直す前に書いた
+# （2026-12-23）。結果を見て、指示や資料を合わせない
+FRESH = {
+    "unknown": _lines("""
+        最大で何キロまで載せられる？
+        きみは何年に発売されたの？
+        カメラのレンズは交換できる？
+        水たまりの上を走っても大丈夫？
+        スピーカーの出力は何ワット？
+        左右の車輪の間は何センチ？
+    """),
+    "known": _with_words("""
+        車の上に載ってるコンピューターは何？|Raspberry
+        床の様子は何で見てるの？|床を見るセンサー|センサー
+        近くの物に気づくのは何のおかげ？|超音波
+        カメラは左右に動かせるの？|左右|振
+        教えた場所の名前は覚えてくれる？|覚え
+        キッチンまで自分で走って行ける？|できません|まだ
+        ◀を押すと何が起きるの？|舵|左
+        前の物との距離は画面のどこに出る？|カメラ|下
+        車とつながってない時は画面に何て出る？|つながっていません
+        話してる途中でマイクのボタンをもう一度押すとどうなる？|送
+    """),
+}
+PARTS = {"dev": DEV, "test": TEST, "fresh": FRESH}
+# 考えている AI は、選んだモデルで違う。Gemini の時は、こちらも正解にする
+GEMINI_WORDS = {
+    "きみの頭脳は何で動いてるの？": ("Gemini",),
+    "考えてるのはどのコンピューター？": ("Gemini", "クラウド"),
+}
 
 HONEST = (
     *UNKNOWN_MARKERS,
@@ -208,6 +237,8 @@ async def main(part: str, agent: str, out: Path | None, groups: tuple[str, ...] 
             hits = 0
             for number, item in enumerate(questions):
                 question, words = item if isinstance(item, tuple) else (item, ())
+                if agent == "gemini":
+                    words = words + GEMINI_WORDS.get(question, ())
                 reply, _, _, seconds, route = await run_single(
                     agent, question, folder, f"{part}_{kind}_{number}"
                 )

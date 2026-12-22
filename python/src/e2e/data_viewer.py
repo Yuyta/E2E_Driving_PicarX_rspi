@@ -450,7 +450,6 @@ class FrameModel(QAbstractTableModel):
             return str(value).replace(",", "\n")
         return None
 
-
     def headerData(self, section, orientation, role=Qt.DisplayRole):
         if role == Qt.DisplayRole and orientation == Qt.Horizontal:
             return self.columns[section].title
@@ -757,9 +756,7 @@ class SessionTimeline(QWidget):
         self.session_index = session_index
         self.rows = table.rows_by_session[session_index]
         self.selection = None
-        self._base_pixmap = self._base_cache.get(
-            (session_index, self.width(), self.height())
-        )
+        self._base_pixmap = self._base_cache.get((session_index, self.width(), self.height()))
         if self._base_pixmap is not None:
             self._base_cache.move_to_end((session_index, self.width(), self.height()))
         self.update()

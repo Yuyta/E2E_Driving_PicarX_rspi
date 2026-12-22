@@ -646,8 +646,7 @@ def write_log(text):
 def test_profile_refused_by_neuracpu_points_at_picarx_profile(tmp_path):
     launcher = started_launcher(tmp_path)
     write_log(
-        "[neuracpu] error: 検索プロファイルを読み込めません: "
-        "min_dense は0〜1で指定してください\n"
+        "[neuracpu] error: 検索プロファイルを読み込めません: min_dense は0〜1で指定してください\n"
     )
     reason = launcher.exit_reason()
     assert "min_dense は0〜1" in reason and str(launcher.profile_path) in reason

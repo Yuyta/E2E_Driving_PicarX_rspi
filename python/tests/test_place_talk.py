@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from src.agents.graph import create_agent_graph, without_local_only
+from src.agents import chosen_examples
+from src.agents.graph import create_agent_graph, router_prompt, without_local_only
 from src.agents.local_agent import LocalAgent
 from src.agents.place_talk import CONFIRM_SEC, LOCAL_ONLY, UNREADABLE, PlaceTalk, when_text
 from src.chat_eval.data import ROUTE_CASES
@@ -404,23 +405,28 @@ def gemini(store, *responses):
     return app, llm
 
 
-async def test_place_names_are_never_sent_to_gemini(store):
+async def test_place_names_are_never_sent_to_gemini(store, monkeypatch):
+    monkeypatch.setenv(chosen_examples.ENV, "0")  # 指示の文を、試験の順番で変えない
     app, llm = gemini(store, "こんにちは。")
     messages = []
-    for text in ("やあ、元気？", "ここはキッチンだよ", "浴室には入らないで", "知ってる場所は？"):
+    for text in ("やあ、元気？", "ここは書斎だよ", "納戸には入らないで", "知ってる場所は？"):
         if text == "やあ、元気？":
             messages += [HumanMessage(content=text), AIMessage(content="元気です。")]
             continue
         state = {"messages": messages + [HumanMessage(content=text)]}
         messages = (await app.ainvoke(state))["messages"]
     llm.ainvoke.assert_not_awaited()
-    assert names(store) == ["キッチン", "浴室"]
+    assert names(store) == ["書斎", "納戸"]
 
     await app.ainvoke({"messages": messages + [HumanMessage(content="調子はどう")]})
-    sent = " ".join(str(m.content) for m in llm.ainvoke.await_args.args[0])
+    instructions, *talk = llm.ainvoke.await_args.args[0]
+    # 固定の指示は、利用者の場所を知らない文と同じ。残りの会話には、場所の話が一切ない
+    assert instructions.content == router_prompt("調子はどう")
+    sent = " ".join(str(m.content) for m in talk)
     assert "元気です" in sent and "調子はどう" in sent
-    for private in ("キッチン", "浴室", "場所"):
+    for private in ("書斎", "納戸", "場所"):
         assert private not in sent
+    assert "書斎" not in instructions.content and "納戸" not in instructions.content
 
 
 def test_only_the_place_turns_are_removed():

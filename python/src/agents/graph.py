@@ -20,7 +20,7 @@ from src.agents.intent_judge import decide_turn_on_pc
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, fixed_reply, message_text, reply_message
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
-from src.agents.profile import SCREEN_SECTION, profile_sections
+from src.agents.profile import SCREEN_SECTION, gemini_facts, profile_sections
 from src.agents.self_question import NOT_IN_DOCS, read_ahead, unfounded_about_me
 from src.agents.state import AgentState
 from src.agents.window_guide import GUIDE, maybe_other_window, prepare_on_pc
@@ -33,6 +33,7 @@ from src.token_optimizer import TokenOptimizer
 from src.tools import ALL_TOOLS
 
 optimizer = TokenOptimizer()
+ABOUT_ME = "自己紹介"
 CONTEXT_HEADER = "参考情報。発言への回答に必要な時だけ使う。そのまま読み上げない。"
 ROUTER_PROMPT = (
     "あなたはPiCar-Xのメインコントローラです。ユーザーの指示を達成するために適切なツールを呼び出すか、"
@@ -47,34 +48,37 @@ def router_prompt(text: str = "") -> str:
     """Gemini への指示。会話・手動操作の画面の説明を付ける。
 
     説明がないと「緊急停止のボタンはどこ？」に「ボタンはありません」と答えた（2026-12-16）。
-    自己紹介の資料の他の節は、NeuraCPU だけに当てはまる文（Web で調べる、など）があるので渡さない。
+    自己紹介の資料の他の節は、Gemini でも正しい事実だけを渡す（profile.gemini_facts）。
     `text` は今の発言。近い例文を選べた時は、案内や一般の知識の決まりの文の代わりに、その例と
     対応の仕方を入れる（段4、chosen_examples.py）
     """
     screen = profile_sections().get(SCREEN_SECTION)
     if not screen:
         return ROUTER_PROMPT
+    documents = f"# {ABOUT_ME}\n{gemini_facts()}\n\n# {SCREEN_SECTION}\n{screen}"
     examples = examples_block(text) if text else None
     if examples is not None:
         return (
             f"{ROUTER_PROMPT}\n\n"
             "下の画面の説明は、利用者が見ている会話・手動操作の画面のものです。"
             "この画面の使い方を聞かれた時だけ使い、短く答えてください。"
+            f"「{ABOUT_ME}」は、あなた自身のことを聞かれた時に使います。"
             "開発の予定を聞かれたら、返事は「それは分かりません」だけにします。\n"
             f"{examples}\n"
-            f"# {SCREEN_SECTION}\n{screen}"
+            f"{documents}"
         )
     return (
         f"{ROUTER_PROMPT}\n\n"
         "下は、利用者が見ている会話・手動操作の画面の説明です。この画面の使い方を聞かれた時だけ使い、"
         "短く答えてください。\n"
-        "この説明にない画面やツールの使い方、走行のモデルとデータの管理や記録、この車の仕様を"
+        f"「{ABOUT_ME}」は、あなた自身のことを聞かれた時に使います。\n"
+        "下の2つの説明にない画面やツールの使い方、走行のモデルとデータの管理や記録、この車の仕様を"
         f"聞かれたり頼まれたりしたら、返事は「{GUIDE}」だけにします。"
         "この車と開発に関係のない一般の知識（乗り物、生き物、道具や機械の仕組み、身の回りの"
         "数字の目安など）は案内せず、自分の知識で短く答えます。"
         "開発の予定を聞かれたら、返事は「それは分かりません」だけにします。\n"
         "「AI のモデルを選ぶ欄」は会話に使う AI のもので、走行のモデルとは別です。\n"
-        f"# {SCREEN_SECTION}\n{screen}"
+        f"{documents}"
     )
 
 
@@ -215,7 +219,7 @@ def filled(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
 
 def check_sources(context: str) -> tuple[str, str]:
     """この車についての返事を確かめる根拠"""
-    return profile_sections().get(SCREEN_SECTION, ""), context
+    return gemini_facts(), profile_sections().get(SCREEN_SECTION, ""), context
 
 
 # 先に読ませている途中の処理。参照がないと、終わる前に消されることがある
@@ -251,7 +255,8 @@ async def checked_about_me(
         return response
     question, answer = message_text(messages[-1]), message_text(response)
     if GUIDE in answer:
-        return response
+        # 「資料に記載がないため、「それは、…」」のように、指示の文まで読み上げることがあった
+        return response if answer.strip() == GUIDE else reply_message(Reply(GUIDE))
     sources = check_sources(context)
     try:
         from src.neuracpu.client import shared_client

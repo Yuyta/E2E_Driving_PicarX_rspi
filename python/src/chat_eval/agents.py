@@ -32,7 +32,6 @@ from typing import Callable, Dict, List, Tuple
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.agents.body_context import fetch_body_context
-from src.agents.clock import clock_answer
 from src.agents.graph import (
     checked,
     checked_about_me,
@@ -40,10 +39,11 @@ from src.agents.graph import (
     optimizer,
     prepare_guide,
     router_prompt,
+    start_read_ahead,
     with_context,
 )
 from src.agents.learning_talk import LearningTalk
-from src.agents.local_agent import LocalAgent, message_text
+from src.agents.local_agent import LocalAgent, fixed_reply, message_text
 from src.agents.research_agent import ResearchAgent, build_examples, warm_up_models
 from src.agents.window_guide import GUIDE, for_this_window, guide
 from src.chat_eval.data import (
@@ -150,6 +150,7 @@ class GeminiEvalAgent:
         self._memory = memory
         self._tools = tools
         self._status = status_client()
+        self._places = eval_places()
         self.last_action = None
         self.waited = 0.0  # 回数制限で待った秒数。応答時間から引く
 
@@ -178,15 +179,13 @@ class GeminiEvalAgent:
     async def ainvoke(self, state: dict, config=None) -> dict:
         messages = list(state["messages"])
         await prepare_guide(messages)
-        answer = LearningTalk().handle(message_text(messages[-1]))
-        if answer is not None:
-            self.last_action = "learning"
-            return {"messages": messages + [AIMessage(content=answer)]}
         text = message_text(messages[-1])
-        for kind, fixed in (("guide", guide(text)), ("clock", clock_answer(text))):
-            if fixed is not None:
-                self.last_action = kind
-                return {"messages": messages + [AIMessage(content=fixed)]}
+        # 写しを持たず、アプリと同じ判断を使う。写しが古いままで、アプリでは案内しない一般の質問を
+        # 案内したと数えていた（2026-12-23）
+        fixed = fixed_reply(self._places, LearningTalk(), text)
+        if fixed is not None:
+            self.last_action = fixed[0]
+            return {"messages": messages + [AIMessage(content=fixed[1].text)]}
         sections = "\n\n".join(
             part
             for part in (
@@ -195,6 +194,7 @@ class GeminiEvalAgent:
             )
             if part
         )
+        start_read_ahead(messages, sections)  # 返事の確かめの準備も、アプリと同じにする
         convo = optimizer.compress_history(messages)
         names: List[str] = []
         response = None
