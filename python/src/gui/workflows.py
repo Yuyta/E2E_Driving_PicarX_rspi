@@ -389,6 +389,14 @@ WORKFLOWS = (
         kind="window",
         id="app",
     ),
+    Workflow(
+        "会話の要約を作る",
+        "終わった会話を PC の中の AI で短く要約し、思い出しやすくする。PC の外へは送らない",
+        "src.memory.summarize",
+        "common",
+        examples=(("まだの会話を要約する", "--limit 10"), ("作った要約を見る", "--list")),
+        id="memory_summarize",
+    ),
     # Pi の走行サーバー（ssh で起動・停止。車は動かない）
     Workflow(
         "Pi の走行サーバーを起動",

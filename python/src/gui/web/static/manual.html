@@ -587,6 +587,16 @@
   <h3 id="tools-common"><span class="ph-icon" data-phase="common" style="--ph: #898781"></span> 共通 — Pi の走行サーバー</h3>
   <div class="note warn"><b>準備</b>: ツールは ssh で Pi へ入ります。ジョブはパスワードを入力できないので、<em>鍵でパスワードなしに入れるようにしておきます</em>（PowerShell で <code>ssh -o BatchMode=yes &lt;接続先&gt; true</code> がエラーなく終われば準備済み）。接続先は <a href="#/manual?s=cc-settings">設定</a> 画面で決めておくと、毎回 <code>--host</code> を付けずに済みます。どれも車は動きません。</div>
 
+  <div class="tool" id="tool-memory_summarize">
+    <h4>会話の要約を作る <code>src.memory.summarize</code></h4>
+    <p class="when"><b>使う場面</b>: 会話をたくさんした後、PC を使っていない時に。終わった会話を短くまとめておくと、「先週何を話した？」に答えやすくなります。PC の中の AI で作り、外へは送りません。1つの会話に1〜2分かかります。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--limit</code></td><td>1回に要約する会話の数</td><td><code>10</code></td></tr>
+      <tr><td><code>--list</code></td><td>要約を作らず、今までの要約を見る</td><td>なし</td></tr>
+    </tbody></table>
+    <p>要約に出てくる言葉が元の会話になければ、その文は捨てます。元の会話は消しません。要約を使うのは、PC の中の AI を選んで話す時だけです。</p>
+  </div>
+
   <div class="tool" id="tool-pi_server_start">
     <h4>Pi の走行サーバーを起動 <code>src.e2e.deploy.pi_server start</code></h4>
     <p class="when"><b>使う場面</b>: Pi の電源を入れた後、会話・手動操作・収集・自律走行の前に。<code>ssh &lt;接続先&gt;</code> して <code>./picar-x-rust</code> を実行していた操作と同じで、ssh を切っても動き続けます。もう動いていれば何もしません。出力は Pi の <code>~/picarx/server.log</code> に残り、前の記録は <code>server.log.1</code> になります。起動すると、画面の右上が「Pi 接続中」になります。</p>
