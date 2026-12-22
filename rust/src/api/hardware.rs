@@ -100,9 +100,4 @@ impl RobotHardware for PiCarHardware {
     fn is_speaking(&self) -> bool {
         self.car().is_playing_audio()
     }
-
-    fn listen(&self) -> Result<String, String> {
-        // 音声認識結果（将来のVosk/Whisper統合用、現在は受信待機）
-        Ok("音声認識スタンバイ".to_string())
-    }
 }

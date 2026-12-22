@@ -1,8 +1,8 @@
 use crate::api::models::{
     ApiResponse, AudioStatus, BatteryStatus, BlockedStatus, CameraSnapshotResponse, CameraStatus,
     CliffStatus, DistanceStatus, DriveDirection, EventsQuery, EventsResponse, FloorStatus,
-    GrayscaleResponse, ListenResponse, MotionStatus, MoveCommand, PanCommand, PanResponse,
-    ReflexStatus, SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
+    GrayscaleResponse, MotionStatus, MoveCommand, PanCommand, PanResponse, ReflexStatus,
+    SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
 };
 use crate::autopilot::Autopilot;
 use crate::health::Health;
@@ -56,7 +56,6 @@ pub trait RobotHardware: Send + Sync {
     /// 再生中と生成中の発話をすべて止める
     fn stop_speech(&self) -> Result<(), String>;
     fn is_speaking(&self) -> bool;
-    fn listen(&self) -> Result<String, String>;
 }
 
 /// 共有アプリケーション状態
@@ -562,20 +561,6 @@ pub async fn stop_speech_handler(State(state): State<Arc<AppState>>) -> impl Int
     match state.hardware.stop_speech() {
         Ok(_) => (StatusCode::OK, Json(ApiResponse::ok())),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(ApiResponse::err(e))),
-    }
-}
-
-pub async fn listen_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    // 実機側ローカルで録音＆文字起こし(STT)
-    match state.hardware.listen() {
-        Ok(text) => (
-            StatusCode::OK,
-            Json(serde_json::to_value(ListenResponse { text }).unwrap()),
-        ),
-        Err(e) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::to_value(ApiResponse::err(e)).unwrap()),
-        ),
     }
 }
 
