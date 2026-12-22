@@ -98,7 +98,7 @@ flowchart TD
 - `python/src/metrics/turn_timing.py`、`python/src/metrics/turn_report.py`（応答時間の計測）
 - `python/src/neuracpu/`（別のリポジトリの NeuraCPU につなぐ部品だけ）、`python/src/chat_eval/`（会話の評価）
 
-パッケージの読み込みの向きは決まっていて、下の段は上の段を読まない（`python/tests/test_layers.py` が確かめる）。新しいコードを置く場所に迷ったら、この表で決める。下の段から上の段の物が要る時は、共通の物を下の段へ移すか、使う側から処理を渡す。
+パッケージの読み込みの向きは決まっていて、下の段は上の段を読まない（`python/tests/test_layers.py` が確かめる）。新しいコードを置く場所に迷ったら、この表で決める。下の段から上の段の物が要る時は、共通の物を下の段へ移すか、使う側から処理を渡す。同じ試験で、会話も学習もしない画面と検査（データビューア、ランチャー、Control Center、ゲート試験など）が `torch` や `langchain_core` を読まないことも確かめる（起動に数秒とメモリがかかるため）。
 
 | 段（上が画面側） | パッケージ | 役割 |
 |---|---|---|
@@ -717,7 +717,7 @@ npx --yes -p typescript@5.9.3 tsc -p tsconfig.json   # 画面の型（python/ �
 
 テストは本物の記憶 DB と応答時間の記録に書き込まない（`python/tests/conftest.py` で一時ファイルに向ける）。GUI のテストは、VLM の読み込みと先読みを偽物に置き換え、Ollama と Pi に接続しない。
 
-Rust は `.github/workflows/rust-ci.yml` で以下を実行する（Raspberry Pi 5 向けのクロスビルドを含む）。
+Rust は `.github/workflows/rust-ci.yml` で以下を実行する（Raspberry Pi 5 向けのクロスビルドを含む）。クロスビルドは、`Cargo.lock` などが同じ間は依存の部品を使い回し、自分のコードだけをコンパイルする（331 → 215 秒、2026-12-23）。
 
 ```bash
 cargo fmt --all -- --check
