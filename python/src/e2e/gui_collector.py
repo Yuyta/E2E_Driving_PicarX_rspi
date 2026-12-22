@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 
 from src import qt_theme as theme
 from src.e2e.gamepad import Gamepad, PadInput
-from src.e2e.intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, intent_of
+from src.e2e.intent import INTENT_ANY, INTENT_LEFT, INTENT_RIGHT, INTENT_TEXT, intent_of
 from src.e2e.motion.monitor import (
     CommandState,
     MonitorUpdate,
@@ -271,7 +271,7 @@ class E2ECollectorWindow(QMainWindow):
         self.lbl_steer = QLabel("0° (0.00)")
         self.lbl_speed = QLabel("0")
         self.lbl_dist = QLabel("-- cm")
-        self.lbl_intent = QLabel(INTENT_ANY)
+        self.lbl_intent = QLabel(INTENT_TEXT[INTENT_ANY])
         self.lbl_motion = QLabel("--")
         self.lbl_motion.setWordWrap(True)
         self.lbl_pad = QLabel("未接続")
@@ -400,7 +400,7 @@ class E2ECollectorWindow(QMainWindow):
 
     def _show_intent(self) -> None:
         intent = self.current_intent()
-        self.lbl_intent.setText(intent)
+        self.lbl_intent.setText(INTENT_TEXT[intent])
         theme.set_level(self.lbl_intent, "" if intent == INTENT_ANY else "accent")
 
     def _update_drive(self) -> None:
