@@ -72,11 +72,6 @@ pub struct SpeakCommand {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ListenResponse {
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraSnapshotResponse {
     pub image_base64: String,
     pub width: u32,

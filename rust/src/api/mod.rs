@@ -5,10 +5,9 @@ pub mod models;
 
 use crate::api::handlers::{
     AppState, RobotHardware, calibrate_floor, calibrate_handler, emergency_stop_handler,
-    emergency_stop_reset_handler, events_handler, grayscale_handler, health_handler,
-    listen_handler, move_handler, pan_handler, require_token, snapshot_handler, speak_handler,
-    status_handler, steer_handler, stop_handler, stop_speech_handler, stream_handler,
-    ultrasonic_handler,
+    emergency_stop_reset_handler, events_handler, grayscale_handler, health_handler, move_handler,
+    pan_handler, require_token, snapshot_handler, speak_handler, status_handler, steer_handler,
+    stop_handler, stop_speech_handler, stream_handler, ultrasonic_handler,
 };
 use crate::api::models::DriveDirection;
 use crate::health::{Health, spawn_health_loop};
@@ -49,7 +48,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/sensor/grayscale", get(grayscale_handler))
         .route("/api/audio/speak", post(speak_handler))
         .route("/api/audio/stop", post(stop_speech_handler))
-        .route("/api/audio/listen", get(listen_handler))
         .route("/api/camera/snapshot", get(snapshot_handler))
         .route("/api/camera/stream", get(stream_handler))
         .route("/api/camera/pan", post(pan_handler))
@@ -94,9 +92,6 @@ impl RobotHardware for MockFallbackHardware {
     }
     fn is_speaking(&self) -> bool {
         false
-    }
-    fn listen(&self) -> Result<String, String> {
-        Ok("Mock Audio Listen".to_string())
     }
 }
 
@@ -282,9 +277,6 @@ mod tests {
         }
         fn is_speaking(&self) -> bool {
             self.counters.speaking.load(Ordering::SeqCst)
-        }
-        fn listen(&self) -> Result<String, String> {
-            Ok("テスト音声認識".to_string())
         }
     }
 
@@ -770,16 +762,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_audio_speak_and_listen() {
+    async fn test_audio_speak() {
         let app = TestApp::new(50.0);
         assert_eq!(
             app.send("POST", "/api/audio/speak", Some(r#"{"text":"こんにちは"}"#))
                 .await,
             StatusCode::OK
         );
+        // Pi は聞き取れないので、聞き取りの API は持たない（偽の文字列を返さない）
         assert_eq!(
             app.send("GET", "/api/audio/listen", None).await,
-            StatusCode::OK
+            StatusCode::NOT_FOUND
         );
     }
 

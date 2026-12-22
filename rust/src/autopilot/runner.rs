@@ -803,9 +803,6 @@ mod tests {
         fn is_speaking(&self) -> bool {
             false
         }
-        fn listen(&self) -> Result<String, String> {
-            Ok(String::new())
-        }
     }
 
     /// 決まった舵角を返すモデル

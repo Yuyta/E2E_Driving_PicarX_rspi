@@ -473,7 +473,6 @@ GUIから以下の操作を実行できる。
 | GET | `/api/sensor/grayscale` | グレースケール取得。不明な時は 503 |
 | POST | `/api/audio/speak` | TTS生成と再生キューへの追加。再生の完了は待たない |
 | POST | `/api/audio/stop` | 再生中とキューの発話を止める。生成中の文も再生しない |
-| GET | `/api/audio/listen` | **スタブ**。常に固定文字列を返す |
 | POST | `/api/camera/pan` | カメラを左右に向ける。`angle` は -60〜60（正が右、0 が正面）、`hold_ms` は 600〜10000（既定 5000）。`hold_ms` 以内に次の指示がなければ Pi が正面へ戻す。応答の `settle_ms` は画像が落ち着くまでの時間。範囲外は 400。走行中、自律走行中、緊急停止中は 409（0 へ戻すことはいつでもできる）。横を向いている間、走行は 409 `camera_turned` になる |
 | POST | `/api/autopilot/start`、`/stop`、`/intent` | Pi の自律走行の開始、終了、行きたい向きの変更（本文と動きは [E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §4.5.1） |
 | GET | `/api/autopilot/status`、`/model` | 自律走行の状態、使用中のモデルの版とハッシュの確認結果 |
@@ -719,7 +718,7 @@ cargo nextest run --locked --release --profile ci
 - Assistantの通常返信は毎回Pi側TTSで再生する。
 - Gemini無料枠の429 `RESOURCE_EXHAUSTED` はアプリケーションでは解決できない。
 - Rust APIサーバーはPi上のカメラコマンド、TTSエンジン、PiCar-Xハードウェアに依存する。
-- `/api/audio/listen` はスタブであり、Pi では録音しない。音声入力は PC のマイクで行う（車載マイクは ROADMAP の M6）。
+- Pi では録音しない（聞き取りの API は持たない）。音声入力は PC のマイクで行う（車載マイクは ROADMAP の M6）。
 - カメラの画像は PC のローカル VLM（`qwen3.5:4b`）で認識し、約7秒かかる。VLM は GUI の起動時に読み込み、30分残す。細い物を見落とすので、走行の安全の判断には使わない。Gemini の Agent には `look` ツールで説明の文章だけを渡す。
 - 会話の Agent は、自分で今いる場所を見分けられない（教わった場所だけを覚えている、§3.9）。行き先への移動はできず、到着や完了を確かめる手段もない（M4、M5）。
 - 走行データの収集し直しと実走の評価は、装備の見直し（ROADMAP の M6）の後に行う。それまで会話から走らせる機能は、Pi の反射ループと TTL の範囲で使う。
