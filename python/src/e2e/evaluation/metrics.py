@@ -11,13 +11,11 @@ import numpy as np
 import torch
 
 try:
+    from ..dataset.labels import MAX_STEERING_DEG, STRAIGHT_LIMIT
     from ..intent import INTENTS
 except ImportError:
+    from src.e2e.dataset.labels import MAX_STEERING_DEG, STRAIGHT_LIMIT
     from src.e2e.intent import INTENTS
-
-# 舵角の区分。registry/dataset.py と cleaner.py の分布と同じ境界
-STRAIGHT_LIMIT = 0.15
-MAX_STEERING_DEG = 35.0
 
 
 def direction_of(steering: float) -> str:

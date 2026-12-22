@@ -1,8 +1,22 @@
 from typing import List
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 
 from src.config import settings
+
+SNIPPET_CHARS = 50
+
+
+def snippet(message: BaseMessage) -> str:
+    """発言の文だけを短くしたもの。Gemini の返事は、文と署名の入ったリストのことがある"""
+    text = " ".join(message.text.split())
+    return text if len(text) <= SNIPPET_CHARS else text[:SNIPPET_CHARS] + "…"
 
 
 class TokenOptimizer:
@@ -11,7 +25,7 @@ class TokenOptimizer:
     def compress_history(self, messages: List[BaseMessage]) -> List[BaseMessage]:
         """
         メッセージ履歴が長くなった場合に過去の履歴を圧縮し、トークン消費を抑える。
-        直近のメッセージを残し、古いメッセージを要約スニペットにまとめる。
+        直近のメッセージを残し、古い発言は1行ずつ短くして並べる。
         """
         if len(messages) <= settings.max_history_turns:
             return messages
@@ -38,9 +52,10 @@ class TokenOptimizer:
                 if isinstance(msg, AIMessage)
                 else "System"
             )
-            # 50文字に短縮して要約ポイント化
-            text = str(msg.content)[:50]
-            summary_points.append(f"- {prefix}: {text}")
+            # 道具の結果は、その後の返事が文にしている。道具を呼んだだけの返事には文がない
+            text = "" if isinstance(msg, ToolMessage) else snippet(msg)
+            if text:
+                summary_points.append(f"- {prefix}: {text}")
 
         summary_content = "【過去の対話要約】\n" + "\n".join(summary_points)
         compressed = [SystemMessage(content=summary_content)] + recent_messages

@@ -151,6 +151,7 @@ PC上でカメラ映像をリアルタイム確認しながら手動操縦し、
 #### 4.2.1 複数セッション統合データセット (`training/dataset.py`)
 - **モジュールパス**: `python/src/e2e/training/dataset.py`
 - **クラス**: `DrivingDataset(Dataset)`
+- **ラベルの規則**: `dataset/labels.py`（セッションの探し方、止まっているか、塞がっているか、意図の付け直し、舵角の区分）。学習、データビューア、ゲート試験、データの報告が同じ関数を使う。`torch` を読まないので、学習しない画面が軽い（データビューアの読み込みは 3.8〜4.0 秒・737MB → 0.25 秒・25MB、2026-12-23）
 - **仕様**:
   - 引数 `data_dir` に「単一セッション」「複数セッションのリスト」「親ディレクトリ (`data/raw`, `data/processed`)」のいずれを指定しても、配下の `labels.jsonl` を自動探索して1つのデータセットに結合。
   - 各画像のパスをセッションごとに正しく解決。クリーナーの出力のように `source_dir` を持つレコードは、参照先の元のセッションから画像を読む。
@@ -506,7 +507,7 @@ PiCarX/
 │   │   ├── gui_collector.py       # データ収集 GUI
 │   │   ├── gamepad.py             # プロコンの読み取り（収集 GUI 用）
 │   │   ├── dataset/               # cleaner.py, disengagement_manager.py, manifest.py,
-│   │   │                          # annotations.py, frame_table.py, session_report.py
+│   │   │                          # annotations.py, labels.py, frame_table.py, session_report.py
 │   │   ├── evaluation/            # evaluate.py, metrics.py, compare_cv.py, interventions.py, gate.py
 │   │   ├── mapping/               # occupancy_grid.py, visualizer.py
 │   │   ├── places/                # graph.py（場所グラフ）, images.py, laps.py, carry_gui.py, people.py, embed.py, recognize.py。保存先は data/places/

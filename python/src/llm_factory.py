@@ -1,8 +1,11 @@
-from typing import Optional
+from __future__ import annotations
 
-from langchain_core.language_models.chat_models import BaseChatModel
+from typing import TYPE_CHECKING, Optional
 
 from src.config import ModelPreset, settings
+
+if TYPE_CHECKING:  # 型だけ。読むと約0.7秒かかるので、定数だけ使う画面では読まない
+    from langchain_core.language_models.chat_models import BaseChatModel
 
 OLLAMA_NUM_CTX = 4096
 # 読み込みに時間がかかるので、会話の間はメモリに残す
