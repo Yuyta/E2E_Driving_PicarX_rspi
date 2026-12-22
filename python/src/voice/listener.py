@@ -1,6 +1,7 @@
 """PC のマイクで「押して話す」音声入力を行う。
 
-- ボタンを押している間だけ録音する。車体にはマイクがないので、PC のそばで話す
+- 1回押すと録音を始め、話し終わるのを待って自動で止める（SpeechEnd）。押し続けた時は、
+  離すまでを録音する。車体にはマイクがないので、PC のそばで話す
 - 音声はメモリ上だけで扱い、ファイルに保存しない（個人情報を残さない）
 - 文字起こしは PC のローカルで行い、音声をクラウドへ送らない
 
@@ -59,6 +60,10 @@ QUESTION_END = re.compile(
 GREETING_END = re.compile(r"(こんにちは|こんばんは)$")
 # 短すぎる録音は押し間違いとみなす
 MIN_SECONDS = 0.4
+# これより短く押して離したら、押し続けずに話す（話し終わりを自動で見つける）
+CLICK_SECONDS = 0.4
+# 押してからこの時間、声がなければ録音をやめる
+NO_SPEECH_SECONDS = 6.0
 MAX_SECONDS = 30.0
 # これより小さい音は声として扱わない。無音から文を作る誤認識を防ぐ
 MIN_PEAK = 0.005
@@ -80,6 +85,7 @@ VOICE_EXTRA_HINT = "音声入力には `uv sync --extra voice` が必要です"
 TOO_SHORT = "短すぎて聞き取れませんでした。ボタンを押したまま話してください。"
 TOO_QUIET = "声が小さくて聞き取れませんでした。マイクに近づいて話してください。"
 NOT_HEARD = "聞き取れませんでした。もう一度お願いします。"
+NO_SPEECH = "声が聞こえなかったので、録音をやめました。"
 
 
 class Transcript(NamedTuple):
@@ -113,7 +119,7 @@ def check_audio(audio) -> Optional[str]:
 
 
 class Recorder:
-    """押している間だけ録音する"""
+    """start から stop までを録音する"""
 
     def __init__(self, stream_factory: Optional[Callable] = None):
         self._stream_factory = stream_factory
@@ -149,6 +155,21 @@ class Recorder:
         audio = np.concatenate(chunks).astype(np.float32)
         return audio[: int(MAX_SECONDS * SAMPLE_RATE)]
 
+    def recent(self, seconds: float):
+        """録音を続けたまま、直近の音声を返す"""
+        import numpy as np
+
+        need, chunks = int(seconds * SAMPLE_RATE), []
+        with self._lock:
+            for chunk in reversed(self._chunks):
+                chunks.append(chunk)
+                need -= len(chunk)
+                if need <= 0:
+                    break
+        if not chunks:
+            return np.zeros(0, dtype=np.float32)
+        return np.concatenate(chunks[::-1]).astype(np.float32)[-int(seconds * SAMPLE_RATE) :]
+
     def _on_audio(self, data, frames, time, status) -> None:
         with self._lock:
             self._chunks.append(data[:, 0].copy())
@@ -158,6 +179,61 @@ def _default_stream(callback):
     import sounddevice as sd
 
     return sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32", callback=callback)
+
+
+class SpeechEnd:
+    """話し終わりを見つける。声かどうかは、faster-whisper に入っている Silero VAD で見分ける。
+
+    合成した声90例（静か、内蔵マイク、雑音と早口）で比べて決めた（2026-12-23）。0.8秒までの
+    言いよどみで切ったのは0例、声のない雑音を声と言ったのは0例、話し終わりから約1秒で気づく。
+    人の声では、まだ測っていない。長く考えながら話す時は、ボタンを押し続ければ切れない
+    """
+
+    WINDOW_SECONDS = 3.0
+    QUIET_SECONDS = 0.8  # これだけ静かなら話し終わり
+    THRESHOLD = 0.3  # 声らしさ。0.5 では、0.8秒の間で1例切れた
+    MIN_SPEECH_SECONDS = 0.2  # これより短い音（物音）は声としない
+    FRAME = 512  # Silero VAD が1回に見る長さ
+
+    def __init__(self, vad_factory: Optional[Callable] = None):
+        self._vad_factory = vad_factory or _load_vad
+        self._vad: Optional[Callable] = None
+        self.heard = False
+
+    @property
+    def ready(self) -> bool:
+        return self._vad is not None
+
+    def load(self) -> None:
+        """モデルを読み込む。GUI の起動時に別スレッドで呼ぶ"""
+        import numpy as np
+
+        vad = self._vad_factory()
+        vad(np.zeros(self.FRAME, dtype=np.float32))  # 最初の1回は遅いので、先に済ませる
+        self._vad = vad
+
+    def start(self) -> None:
+        self.heard = False
+
+    def ended(self, recent) -> bool:
+        """直近の音声（WINDOW_SECONDS）を見て、話し終わったか。声が始まるまでは False"""
+        import numpy as np
+
+        usable = len(recent) // self.FRAME * self.FRAME
+        if not usable or self._vad is None:
+            return False
+        voiced = np.ravel(self._vad(normalize(recent[-usable:]))) >= self.THRESHOLD
+        frame_seconds = self.FRAME / SAMPLE_RATE
+        self.heard = self.heard or voiced.sum() * frame_seconds >= self.MIN_SPEECH_SECONDS
+        last = np.flatnonzero(voiced)
+        quiet = len(voiced) - 1 - last[-1] if len(last) else len(voiced)
+        return self.heard and quiet * frame_seconds >= self.QUIET_SECONDS
+
+
+def _load_vad() -> Callable:
+    from faster_whisper.vad import get_vad_model
+
+    return get_vad_model()
 
 
 def add_question_mark(text: str) -> str:

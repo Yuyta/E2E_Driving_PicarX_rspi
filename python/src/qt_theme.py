@@ -136,6 +136,8 @@ QPushButton#estop:hover {{ background: {DANGER_HOVER}; color: white; }}
 QPushButton#record {{ background: {DANGER}; border: none; color: white; font-weight: 700;
     font-size: 11pt; padding: 12px 20px; border-radius: 10px; }}
 QPushButton#record:hover {{ background: {DANGER_HOVER}; color: white; }}
+QPushButton#talk[recording="true"] {{ background: {ACCENT_SOFT}; border-color: {ACCENT};
+    color: {ACCENT_HOVER}; font-weight: 700; }}
 QPushButton#record[recording="true"] {{ background: {WARN_STRONG}; color: #0b0b0b; }}
 QToolTip {{ background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; padding: 4px 6px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

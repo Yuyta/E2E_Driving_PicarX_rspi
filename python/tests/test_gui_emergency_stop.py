@@ -20,7 +20,13 @@ from src.gui.app import LOCAL_AGENT_TIMEOUT_SEC, PicarxMainWindow  # noqa: E402
 from src.gui.async_runner import AsyncRunner  # noqa: E402
 from src.memory.store import MemoryStore  # noqa: E402
 from src.models import MIN_MOVING_SPEED, DriveDirection, RobotStatus  # noqa: E402
-from src.voice.listener import SAMPLE_RATE, TOO_QUIET, Transcript  # noqa: E402
+from src.voice.listener import (  # noqa: E402
+    NO_SPEECH,
+    NO_SPEECH_SECONDS,
+    SAMPLE_RATE,
+    TOO_QUIET,
+    Transcript,
+)
 
 
 def test_async_runner_submit_does_not_block_caller():
@@ -494,6 +500,9 @@ class FakeRecorder:
             raise self.error
         self.recording = True
 
+    def recent(self, seconds):
+        return self.audio
+
     def stop(self):
         self.recording = False
         return self.audio
@@ -546,6 +555,83 @@ def test_unheard_voice_is_reported_and_not_sent(window):
         win._on_talk_released()
         assert wait_until(lambda: TOO_QUIET in win.chat_history.toPlainText(), app)
     agent.assert_not_called()
+
+
+class FakeSpeechEnd:
+    ready = True
+
+    def __init__(self):
+        self.heard = self.done = False
+
+    def start(self):
+        self.heard = self.done = False
+
+    def ended(self, recent):
+        return self.done
+
+
+def one_click(win):
+    win._on_talk_pressed()
+    win._on_talk_released()
+
+
+def test_one_click_listens_until_the_words_end(window):
+    win, _, app = window
+    win._recorder = FakeRecorder()
+    win._speech_end = FakeSpeechEnd()
+    win._transcriber = FakeTranscriber(Transcript("電池どう？"))
+    with patch.object(win, "_start_agent_turn") as agent:
+        one_click(win)
+        assert win._recorder.recording and "聞いています" in win.btn_talk.text()
+        # ダブルクリックしても、録音は続く
+        one_click(win)
+        assert win._recorder.recording
+        agent.assert_not_called()
+        win._speech_end.done = True
+        assert wait_until(lambda: agent.called, app)
+    agent.assert_called_once_with("電池どう？")
+    assert not win._recorder.recording and not win._listen_timer.isActive()
+    assert "押して話す" in win.btn_talk.text()
+
+
+def test_a_second_click_sends_at_once(window):
+    win, _, app = window
+    win._recorder = FakeRecorder()
+    win._speech_end = FakeSpeechEnd()
+    win._transcriber = FakeTranscriber(Transcript("電池どう？"))
+    with patch.object(win, "_start_agent_turn") as agent:
+        one_click(win)
+        win._talk_started -= 2
+        one_click(win)
+        assert not win._recorder.recording
+        assert wait_until(lambda: agent.called, app)
+    agent.assert_called_once_with("電池どう？")
+
+
+def test_listening_stops_when_nobody_speaks(window):
+    win, _, app = window
+    win._recorder = FakeRecorder()
+    win._speech_end = FakeSpeechEnd()
+    with patch.object(win, "_start_agent_turn") as agent:
+        one_click(win)
+        win._talk_started -= NO_SPEECH_SECONDS
+        assert wait_until(lambda: NO_SPEECH in win.chat_history.toPlainText(), app)
+    assert not win._recorder.recording
+    agent.assert_not_called()
+
+
+def test_holding_the_button_does_not_cut_a_long_pause(window):
+    win, _, app = window
+    win._recorder = FakeRecorder()
+    win._speech_end = FakeSpeechEnd()
+    win._speech_end.done = True
+    win._transcriber = FakeTranscriber(Transcript("電池どう？"))
+    with patch.object(win, "_start_agent_turn") as agent:
+        win._on_talk_pressed()
+        win._talk_started -= 2
+        assert not win._listen_timer.isActive() and win._recorder.recording
+        win._on_talk_released()
+        assert wait_until(lambda: agent.called, app)
 
 
 def test_missing_microphone_is_reported(window):
