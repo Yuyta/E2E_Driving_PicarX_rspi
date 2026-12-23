@@ -78,7 +78,9 @@ def test_every_robot_api_is_in_the_specification():
 
 # 会話の画面でできることは、画面の説明、車の自己紹介、操作マニュアルの3か所に書いてある。
 # 音声入力を変えた時に、マニュアルだけが前の説明のまま残った（2026-12-23）
-@pytest.mark.parametrize("words", ["話し終わった時に自動で送ります", "離した時に送ることもできます"])
+@pytest.mark.parametrize(
+    "words", ["話し終わった時に自動で送ります", "離した時に送ることもできます"]
+)
 def test_the_ways_to_talk_are_told_the_same_everywhere(words):
     for name in (
         "gui/app.py",
