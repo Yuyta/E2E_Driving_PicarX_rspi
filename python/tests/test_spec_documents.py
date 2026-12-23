@@ -74,3 +74,17 @@ def test_every_robot_api_is_in_the_specification():
     for route in routes:
         # `/api/autopilot/start`、`/stop` のように、続きだけを書くこともある
         assert route in text or f"`/{route.rsplit('/', 1)[1]}`" in text, route
+
+
+# 会話の画面でできることは、画面の説明、車の自己紹介、操作マニュアルの3か所に書いてある。
+# 音声入力を変えた時に、マニュアルだけが前の説明のまま残った（2026-12-23）
+@pytest.mark.parametrize(
+    "words", ["話し終わった時に自動で送ります", "離した時に送ることもできます"]
+)
+def test_the_ways_to_talk_are_told_the_same_everywhere(words):
+    for name in (
+        "gui/app.py",
+        "agents/knowledge/picarx_profile.md",
+        "gui/web/static/manual.html",
+    ):
+        assert words in (PYTHON / "src" / name).read_text(encoding="utf-8"), name
