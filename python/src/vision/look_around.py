@@ -31,6 +31,9 @@ FRESH_TIMEOUT_SEC = 2.0
 FRESH_POLL_SEC = 0.05
 # 並べた画像の間に入れる黒い線の幅
 GAP_PX = 6
+# 並べる時の、1枚の幅。小さいほど速いが、細かい物を見落とす。元の画像に対する倍率では決めない。
+# 倍率だと、確かめた絵（幅640）と本物のカメラ（幅320）とで、画像認識に渡る大きさが変わる
+SHOT_WIDTH = 224
 
 
 class Shot(NamedTuple):
@@ -87,7 +90,7 @@ def angle_at(x: float, angles: Sequence[int] = AROUND_ANGLES) -> int:
     return round(min(max(sorted(angles)[index] + offset, -MAX_PAN_DEG), MAX_PAN_DEG))
 
 
-def side_by_side(shots: Sequence[Shot], scale: float = 1.0) -> Optional[str]:
+def side_by_side(shots: Sequence[Shot], shot_width: int = SHOT_WIDTH) -> Optional[str]:
     """左から右の順に横へ並べた1枚の JPEG（Base64）。画像を読めなければ None"""
     images = []
     for shot in sorted(shots, key=lambda s: s.angle):
@@ -95,6 +98,7 @@ def side_by_side(shots: Sequence[Shot], scale: float = 1.0) -> Optional[str]:
             image = Image.open(io.BytesIO(base64.b64decode(shot.image_base64))).convert("RGB")
         except (ValueError, OSError):  # 壊れた Base64 と、読めない画像
             return None
+        scale = min(shot_width / image.width, 1.0)
         size = (round(image.width * scale), round(image.height * scale))
         images.append(image if size == image.size else image.resize(size, Image.Resampling.BOX))
     if not images:

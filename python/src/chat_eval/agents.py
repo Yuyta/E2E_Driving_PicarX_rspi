@@ -33,6 +33,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from src.agents.body_context import fetch_body_context
 from src.agents.graph import (
+    MOTION_TOOLS,
+    NOT_ASKED,
     checked,
     checked_about_me,
     memory_context,
@@ -44,6 +46,7 @@ from src.agents.graph import (
 )
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import LocalAgent, fixed_reply, message_text
+from src.agents.motion_request import asked_to_move
 from src.agents.research_agent import ResearchAgent, build_examples, warm_up_models
 from src.agents.window_guide import GUIDE, for_this_window, guide
 from src.chat_eval.data import (
@@ -206,8 +209,11 @@ class GeminiEvalAgent:
             if not response.tool_calls:
                 break
             for call in response.tool_calls:
-                names.append(call["name"])
-                result = await self._run_tool(call["name"], call["args"])
+                if call["name"] in MOTION_TOOLS and not asked_to_move(messages):
+                    result = NOT_ASKED  # アプリでも動かない
+                else:
+                    names.append(call["name"])
+                    result = await self._run_tool(call["name"], call["args"])
                 convo.append(ToolMessage(content=str(result), tool_call_id=call["id"]))
         self.last_action = ",".join(names) or "reply"
         if not names:

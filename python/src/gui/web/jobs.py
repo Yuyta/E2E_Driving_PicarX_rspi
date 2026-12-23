@@ -6,7 +6,6 @@
 """
 
 import json
-import os
 import shlex
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 from src.files import replacing
+from src.gui.tool_process import crash_text, tool_environment
 from src.workflows import Workflow
 
 MAX_LINES = 5000
@@ -134,15 +134,11 @@ class JobManager:
             started_at=_now(),
             produces=produced_path(workflow, args),
         )
-        env = dict(os.environ)
-        env["PYTHONPATH"] = str(self.workdir)
-        env["PYTHONIOENCODING"] = "utf-8"
-        env["PYTHONUNBUFFERED"] = "1"
         try:
             proc = subprocess.Popen(
                 [self.python, "-m", workflow.module, *args],
                 cwd=self.workdir,
-                env=env,
+                env=tool_environment(self.workdir),
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -231,6 +227,7 @@ class JobManager:
                 "next": job.line_offset + len(job.lines),
                 "status": job.status,
                 "exit_code": job.exit_code,
+                "crash": crash_text(job.exit_code),
             }
 
     def running_car_jobs(self) -> List[Job]:

@@ -49,8 +49,6 @@ AROUND_PROMPT = (
     "画像に写っている物だけを答え、はっきりしない物は「よく分からない」と言ってください。\n"
     "質問: {question}"
 )
-# 並べた画像の縮め方。小さいほど速いが、細かい物を見落とす
-AROUND_SCALE = 0.7
 # 今見えている物を聞く発言。過去の話は記憶で答えるので含めない
 LOOK_QUESTION = re.compile(
     r"(何|なに)(が|か)(見え|写|映|ある|置)|見えるもの|見えてる|見えますか|"
@@ -201,14 +199,14 @@ class LocalVision:
             return Look(VLM_FAILED, False, detail="空の応答")
         return Look(preface + text, True, self._clock() - started)
 
-    async def image_around(self, scale: float = AROUND_SCALE) -> Optional[str]:
+    async def image_around(self) -> Optional[str]:
         """左・正面・右を写して1枚に並べる。走行中などで振れない時は None（正面だけ見る）"""
         try:
             async with self._camera_lock:
                 shots = await look_around(self._camera())
         except (httpx.HTTPError, ValueError, CameraPanError):
             return None
-        return side_by_side(shots, scale)
+        return side_by_side(shots)
 
     async def turn_camera(self, angle: int, hold_ms: int) -> None:
         """カメラをその向きへ向ける。`hold_ms` がたつと、Pi が正面へ戻す"""
