@@ -32,6 +32,7 @@ class House:
         self.blocked = False
         self.sees = True
         self.mistakes = []  # 次の何回かの、間違った見え方
+        self.looked = []  # 見分けた向き
         self.calls = []
         self._left = travel
 
@@ -80,6 +81,7 @@ class House:
     # --- 場所の認識
     def locate(self, now, direction=0):
         assert not (self.running and direction), "走っている間は、カメラを振れない"
+        self.looked.append(direction)
         here = self.mistakes.pop(0) if self.mistakes else self.here
         return Sighting(here if self.sees else None, now, direction)
 
@@ -278,6 +280,7 @@ def test_impossible_requests_are_refused_before_moving(store, intent, words):
     report = manager.request(intent, 0.0)
     assert report.outcome == m.REFUSED and words in report.text
     assert "start" not in house.calls
+    assert not house.looked  # 行けない頼みのために、カメラを振らない
 
 
 def test_without_a_locator_the_last_taught_place_is_not_trusted(store):

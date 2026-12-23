@@ -122,10 +122,8 @@ class BehaviorManager:
                 return self._look_around(intent)
             assert intent.kind in DRIVING
             graph = self._places.load()
-            if self._run is None:
-                self._look_for_here(graph, now)
-            # 断る頼みのために、今の走行を止めない
-            refusal = self._why_not(intent, graph, now)
+            # 断る頼みのために、今の走行を止めたり、カメラを振ったりしない
+            refusal = self._why_not(intent, graph, now) or self._no_way(intent, graph, now)
             if refusal:
                 return Report(REFUSED, refusal, intent)
             if self._run is not None:
@@ -147,21 +145,28 @@ class BehaviorManager:
                 return f"「{place.name}」は入らない場所と教わったので、行きません。"
         if intent.kind == RETURN and (self._origin is None or self._origin not in graph.places):
             return "どこから出発したかを確かめていないので、戻れません。"
-        if intent.kind in (GO_TO, RETURN):
-            if self._locator is None:
-                return "今いる場所を見分けられないので、自分で行くことはまだできません。"
-            here = self._belief.place(START_SURE)
-            if here is None or here not in graph.places:
-                return "今いる場所が分からないので、出発できません。"
-            goal = self._goal(intent, graph)
-            if here != goal:
-                try:
-                    graph.route(here, goal)
-                except PlaceError as exc:
-                    return f"{exc}。"
+        if intent.kind in (GO_TO, RETURN) and self._locator is None:
+            return "今いる場所を見分けられないので、自分で行くことはまだできません。"
         self._read_battery(now, force=True)
         if self._battery in ("low", "empty"):
             return "電池が少ないので走れません。充電をお願いします。"
+        return None
+
+    def _no_way(self, intent: Intent, graph: PlaceGraph, now: float) -> Optional[str]:
+        """今いる場所を確かめ、そこから行けない理由を返す"""
+        if self._run is None:
+            self._look_for_here(graph, now)
+        if intent.kind == EXPLORE:
+            return None
+        here = self._belief.place(START_SURE)
+        if here is None or here not in graph.places:
+            return "今いる場所が分からないので、出発できません。"
+        goal = self._goal(intent, graph)
+        if here != goal:
+            try:
+                graph.route(here, goal)
+            except PlaceError as exc:
+                return f"{exc}。"
         return None
 
     def _goal(self, intent: Intent, graph: PlaceGraph) -> str:
