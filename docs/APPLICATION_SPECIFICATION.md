@@ -490,7 +490,7 @@ GUIから以下の操作を実行できる。
 | POST | `/api/drive/emergency_stop/reset` | 緊急停止の解除 |
 | GET | `/api/sensor/ultrasonic` | 超音波距離取得。不明な時は 503。反射が戻らない時は 343.0 |
 | POST | `/api/safety/calibrate` | 今いる床で段差の閾値を校正する。走行中は 409、段差と区別できない値なら 422 |
-| GET | `/api/status` | 電池、センサー（古い値は `null`）、走行モード、走れない理由、反射ループ、カメラ、発話中か（`audio.speaking`） |
+| GET | `/api/status` | 電池、センサー（古い値は `null`）、走行モード、走れない理由、反射ループ、カメラ、発話中か（`audio.speaking`）、ジャイロ（`gyro`。付いていなければ `present` が `false`） |
 | GET | `/api/events?after=<id>` | 安全イベント（直近256件）。反射ループの停止には検知から停止までの時間を含む |
 | GET | `/api/health` | Pi の自己診断: 走行を止めている理由（`fault`）、電池の段階（`battery`: `unknown`、`ok`、`low`、`empty`）、注意（`warnings`）、測った値（`sample`。測れない値は `null`）、PC からの最後の要求からの時間（§2.3） |
 | GET | `/api/sensor/grayscale` | グレースケール取得。不明な時は 503 |
@@ -586,6 +586,7 @@ Raspberry Pi側の環境変数（実行時のカレントディレクトリの `
 | `PICARX_API_TOKEN` | 必須 | API トークン。未設定ならサーバーは起動しない |
 | `PICARX_ALLOW_MOCK` | 任意 | `1` の時のみ、ハード初期化失敗時にモックで起動する |
 | `PICARX_DISABLE_CLIFF_GUARD` | 任意 | `1` の時のみ段差検知を無効にする。車輪を浮かせた試験や、段差のない床で黒いマットを段差と誤る時など、落下の恐れがない時だけ使う（マットと段差の区別は ROADMAP の M6） |
+| `PICARX_HEADING_HOLD` | 任意 | `1` の時のみ、ジャイロで向きを保ってまっすぐ走る（E2E_SPECIFICATION の §10.2）。ジャイロが付いていなければ何もしない |
 | `PORT` | 任意 | 待受ポート。既定は `8080` |
 | `DIR_SERVO_OFFSET` | 任意 | 前輪の舵の中心の補正（度、正が右）。`CAM_PAN_OFFSET` と `CAM_TILT_OFFSET` も同様に、校正ファイルの値を上書きする |
 | `MOTOR_BALANCE` | 任意 | 左右の後輪の速さの差の補正（%、±30まで、既定0）。正なら右輪を、負なら左輪を遅くする。舵0でも左へ寄る車は正にする（2026-11-11 から） |

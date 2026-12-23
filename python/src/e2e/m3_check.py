@@ -193,11 +193,17 @@ def run_scenario(
             update = monitor.update(frame, now, distance, state.at(now))
             if update is None:
                 continue
-            records.append({"t": round(now - start, 3), **update.to_record()})
+            record = {"t": round(now - start, 3), **update.to_record()}
+            gyro_text = ""
+            gyro = status.gyro
+            if gyro.turn_rate_dps is not None:
+                record.update(gyro_dps=gyro.turn_rate_dps, trim_deg=gyro.trim_deg)
+                gyro_text = f"gyro {gyro.turn_rate_dps:+6.1f}°/s 足した舵 {gyro.trim_deg:+d}° "
+            records.append(record)
             check = update.check
             print(
                 f"\r t={now - start:4.1f}s flow {update.sample.edge_flow_px_s:5.1f}px/s "
-                f"yaw {update.sample.yaw_rate_dps:+6.1f}°/s "
+                f"yaw {update.sample.yaw_rate_dps:+6.1f}°/s {gyro_text}"
                 f"flags {check.flags or '-'} {check.unknown or ''}        ",
                 end="",
                 flush=True,

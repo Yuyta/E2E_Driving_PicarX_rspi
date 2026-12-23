@@ -863,6 +863,7 @@ mod tests {
                 autopilot: Autopilot::new(tmp.path().join("models"), tmp.path().join("runs")),
                 health: Default::default(),
                 recorder: crate::recorder::Recorder::new(tmp.path().join("clips")),
+                gyro: Default::default(),
             });
             let running = Arc::new(AtomicBool::new(true));
             // 反射ループとカメラの代わり

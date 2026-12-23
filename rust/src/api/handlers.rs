@@ -5,6 +5,7 @@ use crate::api::models::{
     SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
 };
 use crate::autopilot::Autopilot;
+use crate::gyro::Gyro;
 use crate::health::Health;
 use crate::recorder::Recorder;
 use crate::rpi_camera::{CameraHub, FRAME_HEIGHT, FRAME_WIDTH, Frame};
@@ -72,6 +73,8 @@ pub struct AppState {
     pub health: Health,
     /// 安全停止や介入の前後を残す記録装置
     pub recorder: Recorder,
+    /// ジャイロの最新の値（付いていなければ空）
+    pub gyro: Gyro,
 }
 
 /// 走行の指令が通らなかった理由
@@ -134,8 +137,15 @@ impl AppState {
 
     /// 前輪の舵を切る（HTTP と自律走行で共通）
     pub fn command_steer(&self, angle: i32) -> Result<(), String> {
-        self.hardware.steer(angle)?;
-        self.safety().set_steer_angle(angle);
+        // 向きを保つ舵（gyro）と入れ替わらないよう、ロックの中で送る
+        let mut safety = self.safety();
+        let trim = if angle == 0 {
+            self.gyro.status().trim_deg
+        } else {
+            0
+        };
+        self.hardware.steer(angle + trim)?;
+        safety.set_steer_angle(angle);
         Ok(())
     }
 
@@ -470,6 +480,7 @@ fn build_status(state: &AppState, now: Instant) -> StatusResponse {
             error: state.camera.last_error(),
         },
         audio: AudioStatus { speaking },
+        gyro: state.gyro.status(),
         latest_event_id: safety.latest_event_id(),
     }
 }

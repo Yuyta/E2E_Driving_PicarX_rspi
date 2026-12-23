@@ -1,3 +1,4 @@
+use crate::gyro::GyroStatus;
 use crate::safety::{CliffCalibration, SafetyEvent, SafetyReason};
 use serde::{Deserialize, Serialize};
 
@@ -204,6 +205,7 @@ pub struct StatusResponse {
     pub reflex: ReflexStatus,
     pub camera: CameraStatus,
     pub audio: AudioStatus,
+    pub gyro: GyroStatus,
     pub latest_event_id: u64,
 }
 

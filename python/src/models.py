@@ -199,6 +199,14 @@ class AudioStatus(BaseModel):
     speaking: bool = False
 
 
+class GyroStatus(BaseModel):
+    present: bool = False
+    ready: bool = False
+    # 向きの変わる速さと、まっすぐ走るために足している舵。どちらも右が正
+    turn_rate_dps: Optional[float] = None
+    trim_deg: int = 0
+
+
 class RobotStatus(BaseModel):
     """`/api/status` の応答"""
 
@@ -213,6 +221,7 @@ class RobotStatus(BaseModel):
     camera: CameraStatus
     # 古い Pi のバイナリは返さない
     audio: AudioStatus = AudioStatus()
+    gyro: GyroStatus = GyroStatus()
     latest_event_id: int
 
 
