@@ -19,6 +19,7 @@ from src.agents.claims import false_claim
 from src.agents.intent_judge import decide_turn_on_pc
 from src.agents.learning_talk import LearningTalk
 from src.agents.local_agent import Reply, message_text, reply_message, reply_without_llm
+from src.agents.motion_request import asked_to_move
 from src.agents.place_talk import LOCAL_ONLY, PlaceTalk, shared_place_talk
 from src.agents.profile import SCREEN_SECTION, gemini_facts, profile_sections
 from src.agents.self_question import NOT_IN_DOCS, read_ahead, unfounded_about_me
@@ -162,11 +163,15 @@ def checked(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
 MAX_DRIVES = 3
 DRIVE_TOOLS = ("drive_forward", "drive_backward")
 TOO_MANY_DRIVES = f"1回の頼みで走れるのは{MAX_DRIVES}回までなので、これ以上は走りません。"
+MOTION_TOOLS = (*DRIVE_TOOLS, "steer_wheels")
+NOT_ASKED = "今の発言は車を動かす頼みではないので、動かしていません。"
 
 
-async def limit_drives(request, execute):
-    """今の発言での走行が決めた回数を超えたら、ツールを動かさずに断る"""
+async def guard_motion(request, execute):
+    """利用者が頼んでいない動きと、決めた回数を超える走行は、ツールを動かさずに断る"""
     call = request.tool_call
+    if call["name"] in MOTION_TOOLS and not asked_to_move(request.state["messages"]):
+        return ToolMessage(NOT_ASKED, name=call["name"], tool_call_id=call["id"])
     if call["name"] in DRIVE_TOOLS:
         drives = []
         for message in reversed(request.state["messages"]):
@@ -212,7 +217,8 @@ def filled(response: AIMessage, messages: List[BaseMessage]) -> AIMessage:
     said = []
     for result in results:
         text = message_text(result)
-        said.append(text if text == TOO_MANY_DRIVES else _MOVED.get(result.name or "") or text)
+        refused = text in (TOO_MANY_DRIVES, NOT_ASKED)
+        said.append(text if refused else _MOVED.get(result.name or "") or text)
     # 曲がりながら進んだ後に舵を戻した時など、同じ文は1回だけ言う
     return reply_message(Reply("".join(dict.fromkeys(said))))
 
@@ -345,7 +351,7 @@ def create_agent_graph(
 
     workflow = StateGraph(AgentState)
     workflow.add_node("agent", agent_node)
-    workflow.add_node("tools", ToolNode(ALL_TOOLS, awrap_tool_call=limit_drives))
+    workflow.add_node("tools", ToolNode(ALL_TOOLS, awrap_tool_call=guard_motion))
     workflow.set_entry_point("agent")
     workflow.add_conditional_edges("agent", route_after_agent, {"tools": "tools", END: END})
     # ツール実行後は Agent に戻って結果を確認する
