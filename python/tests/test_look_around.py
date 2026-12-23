@@ -1,11 +1,14 @@
 """車輪を動かさずに見回す（src/vision/look_around.py）と、カメラのパンの API"""
 
 import asyncio
+import base64
+import io
 from types import SimpleNamespace
 
 import httpx
 import pytest
 import respx
+from PIL import Image
 from pydantic import ValidationError
 
 from src.models import RobotStatus, SafetyReason
@@ -90,6 +93,16 @@ async def test_the_camera_returns_to_the_front_when_cancelled():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert robot.angles() == [AROUND_ANGLES[0], 0]
+
+
+@pytest.mark.parametrize("size", [(320, 240), (640, 480)])
+def test_the_size_given_to_the_ai_does_not_depend_on_the_camera(size):
+    """倍率で縮めていた時、本物のカメラ（幅320）では、確かめた大きさの半分になっていた"""
+    data = io.BytesIO()
+    Image.new("RGB", size).save(data, "JPEG")
+    shot = base64.b64encode(data.getvalue()).decode()
+    wide = side_by_side([Shot(angle, shot) for angle in AROUND_ANGLES])
+    assert Image.open(io.BytesIO(base64.b64decode(wide))).size == (3 * 224 + 2 * 6, 168)
 
 
 def test_unreadable_pictures_are_not_joined():

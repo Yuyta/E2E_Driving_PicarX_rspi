@@ -7,7 +7,9 @@
 - 声の方向は分からない（車にマイクがない）ので、見回して探す
 
 人の範囲を答えさせる方法（e2e/places/people.py）は、1回30秒かかり、向きも20度以上ずれた。
-横の位置の数字を1つだけ、小さい画像で答えさせると約9秒になった（合成した絵、2026-12-23）。
+横の位置の数字を1つだけ答えさせると約9秒になった（合成した絵、2026-12-23）。画像の大きさは
+「周りの様子どう？」と同じ（`look_around.SHOT_WIDTH`）。幅320にすると16秒かかり、向きの正しさは
+変わらなかった。
 """
 
 import json
@@ -35,8 +37,6 @@ NOBODY = "見回しましたが、人が見つかりませんでした。前か�
 CANNOT_TURN = "今はカメラを振れません。止まっている時に、もう一度言ってください。"
 # 会話の上限（60秒）より先に諦める。モデルの読み込みを含む
 FIND_TIMEOUT_SEC = 45.0
-# 並べた画像の縮め方。0.5 では16秒かかり、向きの正しさは変わらなかった
-SCALE = 0.35
 PROMPT = (
     "Three photos taken by a small robot on the floor, joined side by side: left, center, right. "
     "Is a person, or a part of a person such as legs or feet, visible? "
@@ -94,7 +94,7 @@ async def face_user(
 ) -> str:
     """カメラを人の方へ向けて、話す返事を返す"""
     vision = vision or shared_vision()
-    image = await vision.image_around(SCALE)
+    image = await vision.image_around()
     if image is None:
         return CANNOT_TURN
     try:
