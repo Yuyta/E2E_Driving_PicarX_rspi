@@ -24,7 +24,7 @@ def test_overview_is_the_control_center_catalog(tmp_path):
     app = App(base=tmp_path)
     expected = lineage.default_catalog(tmp_path)
     for catalog in (app.catalog(), Overview(tmp_path).read()):
-        assert {**expected, "generated_at": "", "alerts": []} == {
+        assert {**expected, "generated_at": "", "alerts": [], "backup": None} == {
             **catalog,
             "generated_at": "",
             "alerts": [],
@@ -84,7 +84,8 @@ def test_attention_starts_with_errors_and_says_what_to_do():
         "deployed": {"version": None},
         "last_pi_run": None,
     }
-    alerts = attention({"models": [model], "summary": summary, "bodies": [{"id": "b1"}]})
+    known = {"bodies": [{"id": "b1"}], "backup": {"at": "2099-01-01T00:00:00+0900"}}
+    alerts = attention({"models": [model], "summary": summary, **known})
 
     # 同じモデルの注意は1件にまとめ、することを文に、理由を details に入れる
     assert [(a["level"], a["action"]) for a in alerts] == [
@@ -101,7 +102,7 @@ def test_attention_starts_with_errors_and_says_what_to_do():
         now = {**summary, "incomplete_sessions": [], "deployed": {"version": deployed}}
         return [
             (a["level"], a["text"])
-            for a in attention({"models": [changed], "summary": now, "bodies": [{"id": "b1"}]})
+            for a in attention({"models": [changed], "summary": now, **known})
         ]
 
     assert about("candidate", "v1") == [

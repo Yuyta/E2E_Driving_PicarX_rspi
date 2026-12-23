@@ -1428,6 +1428,10 @@ async function viewTools(root, _p, query) {
         h("div", { class: "module" }, w.module),
         h("div", { class: "actions" }, h("a", { href: manualHref(w.id), class: "small", style: { marginRight: "auto", alignSelf: "center" } }, "使い方"), h("button", { type: "button", class: w.moves_car ? "danger small" : "small", onclick: () => launch(w.id) }, w.moves_car ? "確認して起動…" : "起動…")))))));
   }
+  if (query?.get("find")) {
+    search.value = query.get("find");
+    search.dispatchEvent(new Event("input"));
+  }
   const target = query?.get("phase");
   if (target) requestAnimationFrame(() => document.getElementById(`phase-${target}`)?.scrollIntoView({ block: "start" }));
 }

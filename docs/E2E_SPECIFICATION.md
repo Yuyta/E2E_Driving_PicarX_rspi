@@ -282,8 +282,10 @@ CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1
   - 記録した画像の再生なので、モデルの判断で次の画像が変わる閉じたループは試せない。走行全体の再生は M7 の記録装置で画像が残るようになってから。
 - **マニフェスト (`dataset/manifest.py`)**:
   - 走行データはセッション単位で追記のみとする。各セッションに `manifest.json`（ファイルごとの SHA256 と大きさ、全体のハッシュ）を作り、`--verify` で変更、欠落、追加を検出する。`metadata.json` は集計から作り直せるので対象外。既存のマニフェストは書き換えない。
-- **バックアップ (`scripts/backup.ps1`)**:
-  - `python/data`、`python/models`、`data` を robocopy で `PICARX_BACKUP_DIR`（Control Center の「設定」の「バックアップ先」）へ複製する。決まっていなければ複製せずに止まる。複製先のファイルは消さない。記憶 DB があるので GUI を閉じてから実行する。`-RestoreTo <フォルダ>` で戻す。
+- **バックアップ (`python/src/backup.py`)**:
+  - `python/data`、`python/models`、`data` の新しいファイルと変わったファイルを、`PICARX_BACKUP_DIR`（Control Center の「設定」の「バックアップ先」）へ写す。Control Center とランチャーの「バックアップを取る」から動かす。写し先のファイルは消さない。記憶 DB は SQLite の仕組みで写すので、会話の画面を開いたままでよく、1つ前の写しも残す（`.prev`）。`--verify` で中身を比べ、`--restore_to <空のフォルダ>` で戻す
+  - 家の中の画像と会話を含むので、クラウドと同期するフォルダは断る。リポジトリと同じドライブの時は注意を出す
+  - 最後に取った日時を `python/data/backup.json` に残し、その後に走行データ・走行・モデルが増えるか、30日たつと、概要の「確認すること」に出す。2026-12-23 に、前のスクリプト（`scripts/backup.ps1`）から置き換えた。前は手で動かすだけで、取り忘れても気づけなかった
 
 ---
 
@@ -555,7 +557,7 @@ PiCarX/
 | **生データ全結合学習** | `uv run python -m src.e2e.training.train --config configs/train.toml --data_dir data/raw --output_dir models/v006` |
 | **交差検証（1セッションを抜いて評価）** | `uv run python -m src.e2e.training.cross_validate --config configs/train.toml --data_dir data/raw --output data/cv/<名前>.json` |
 | **交差検証の比較（採用の判定）** | `uv run python -m src.e2e.evaluation.compare_cv --current data/cv/<使用中>.json --candidate data/cv/<候補>.json --output data/cv/compare_<名前>.json`（同じセッションを抜いた結果どうしだけ比べる。全体の MAE が悪化するか、意図ごとの平均の基準に負けると `keep_current`） |
-| **バックアップ** | `powershell -ExecutionPolicy Bypass -File scripts\backup.ps1`（リポジトリのルートで実行） |
+| **バックアップ** | `uv run python -m src.backup`（数だけ見る時は `--check`、確かめる時は `--verify`） |
 | **データクリーニング (外れ値除外)** | `uv run python -m src.e2e.dataset.cleaner --data_dir data/raw --model models/<version>/model.onnx --threshold 0.4 --output_dir data/processed/clean_v2` |
 | **クリーンデータでの再学習** | `uv run python -m src.e2e.training.train --data_dir data/processed/clean_v2 --output_dir models/<version> --epochs 25` |
 | **モデルオフライン評価** | `uv run python -m src.e2e.evaluation.evaluate --data_dir data/raw --model_path models/<version>/best_model.pth` |

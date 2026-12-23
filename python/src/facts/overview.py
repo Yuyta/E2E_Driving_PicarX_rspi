@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from src import backup
 from src.e2e.registry import lineage
 from src.facts.attention import attention
 
@@ -26,6 +27,7 @@ class Overview:
             if cached is not None and not fresh and time.monotonic() - at < self._max_age:
                 return cached
             catalog = lineage.default_catalog(self.base)
+            catalog["backup"] = backup.read_record(self.base)
             catalog["alerts"] = attention(catalog)
             self._cache = (time.monotonic(), catalog)
             return catalog
