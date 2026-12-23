@@ -10,6 +10,7 @@ use crate::api::handlers::{
     stop_handler, stop_speech_handler, stream_handler, ultrasonic_handler,
 };
 use crate::api::models::DriveDirection;
+use crate::gyro::{Gyro, spawn_gyro_loop};
 use crate::health::{Health, spawn_health_loop};
 use crate::recorder::{Recorder, spawn_recorder};
 use crate::rpi_camera::{CameraHub, spawn_camera_supervisor};
@@ -145,6 +146,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
         autopilot: crate::autopilot::Autopilot::from_env(),
         health: Health::default(),
         recorder: Recorder::from_env(),
+        gyro: Gyro::default(),
     });
     spawn_reflex_loop(Arc::clone(&state))?;
     if is_real {
@@ -152,6 +154,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
         spawn_health_loop(Arc::clone(&state), home.into())?;
         spawn_recorder(Arc::clone(&state))?;
+        spawn_gyro_loop(Arc::clone(&state))?;
     }
 
     if cliff_guard_enabled {
@@ -193,6 +196,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use crate::api::handlers::refusal_reason;
+    use crate::gyro::{GyroLoop, GyroStatus};
     use crate::picarx::ultrasonic::FAR_DISTANCE_CM;
     use crate::safety::reflex::reflex_tick;
     use crate::safety::{
@@ -225,6 +229,7 @@ mod tests {
         fail_stop: AtomicBool,
         fail_pan: AtomicBool,
         pans: Mutex<Vec<i32>>,
+        steers: Mutex<Vec<i32>>,
         speaking: AtomicBool,
     }
 
@@ -241,7 +246,8 @@ mod tests {
                 .store(speed as usize, Ordering::SeqCst);
             Ok(())
         }
-        fn steer(&self, _angle: i32) -> Result<(), String> {
+        fn steer(&self, angle: i32) -> Result<(), String> {
+            self.counters.steers.lock().unwrap().push(angle);
             Ok(())
         }
         fn pan(&self, angle: i32) -> Result<(), String> {
@@ -311,6 +317,7 @@ mod tests {
                 ),
                 health: Health::default(),
                 recorder: Recorder::new(std::env::temp_dir().join("picarx-test-clips")),
+                gyro: Gyro::default(),
             });
             Self {
                 router: create_router(Arc::clone(&state)),
@@ -967,5 +974,81 @@ mod tests {
         let now = t0 + Duration::from_secs(10);
         tick(&app.state, &mut guard, &mut notices, hot, now, false);
         assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+    }
+
+    /// 止まっている時の値を測り終えたジャイロ。`t` は最後に読んだ時刻
+    fn rested_gyro(app: &TestApp, hold: bool, t: &mut Instant) -> GyroLoop {
+        let mut gyro = GyroLoop::new(hold);
+        read_gyro(app, &mut gyro, t, 2.0, 300);
+        assert!(app.state.gyro.status().ready);
+        gyro
+    }
+
+    fn read_gyro(app: &TestApp, gyro: &mut GyroLoop, t: &mut Instant, rate: f64, times: u32) {
+        for _ in 0..times {
+            *t += Duration::from_millis(10);
+            gyro.tick(&app.state, Ok(rate), *t);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_gyro_holds_a_straight_line_without_changing_the_requested_steering() {
+        let app = TestApp::new(150.0);
+        let mut t = Instant::now();
+        let mut gyro = rested_gyro(&app, true, &mut t);
+        assert!(app.counters.steers.lock().unwrap().is_empty());
+
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        read_gyro(&app, &mut gyro, &mut t, 2.0 - 14.0, 60); // 左へ寄っている
+        let (_, body) = app.request("GET", "/api/status", None).await;
+        let trim = body["gyro"]["trim_deg"].as_i64().unwrap();
+        assert!(trim > 0, "{body}");
+        assert_eq!(body["gyro"]["turn_rate_dps"], -14.0);
+        assert_eq!(body["steer_angle"], 0);
+        let last = || i64::from(*app.counters.steers.lock().unwrap().last().unwrap());
+        assert_eq!(last(), trim);
+
+        // 舵 0 をもう一度頼まれても、足した分は消えない。曲がる指令には足さない
+        app.state.command_steer(0).unwrap();
+        assert_eq!(last(), trim);
+        app.state.command_steer(20).unwrap();
+        read_gyro(&app, &mut gyro, &mut t, 2.0, 10);
+        assert_eq!(last(), 20);
+        app.state.command_steer(0).unwrap();
+        assert_eq!(last(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_gyro_lets_go_when_it_stops_answering_or_the_car_stops() {
+        let app = TestApp::new(150.0);
+        let mut t = Instant::now();
+        let mut gyro = rested_gyro(&app, true, &mut t);
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        read_gyro(&app, &mut gyro, &mut t, -12.0, 60);
+        assert_ne!(app.state.gyro.status().trim_deg, 0);
+
+        gyro.tick(&app.state, Err("i2c".into()), t + Duration::from_millis(20));
+        assert_ne!(app.state.gyro.status().trim_deg, 0); // 1回だけなら続ける
+        t += Duration::from_millis(200);
+        gyro.tick(&app.state, Err("i2c".into()), t);
+        assert_eq!(app.state.gyro.status(), GyroStatus::default());
+        assert_eq!(app.counters.steers.lock().unwrap().last(), Some(&0));
+
+        read_gyro(&app, &mut gyro, &mut t, -12.0, 60);
+        assert_ne!(app.state.gyro.status().trim_deg, 0);
+        app.state.stop_motors().unwrap();
+        read_gyro(&app, &mut gyro, &mut t, 2.0, 1);
+        assert_eq!(app.counters.steers.lock().unwrap().last(), Some(&0));
+    }
+
+    #[tokio::test]
+    async fn the_gyro_only_reports_unless_it_is_asked_to_hold() {
+        let app = TestApp::new(150.0);
+        let mut t = Instant::now();
+        let mut gyro = rested_gyro(&app, false, &mut t);
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        read_gyro(&app, &mut gyro, &mut t, -12.0, 60);
+        assert!(app.counters.steers.lock().unwrap().is_empty());
+        assert_eq!(app.state.gyro.status().turn_rate_dps, Some(-14.0));
     }
 }

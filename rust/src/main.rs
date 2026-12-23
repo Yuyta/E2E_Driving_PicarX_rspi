@@ -1,5 +1,6 @@
 pub mod api;
 pub mod autopilot;
+mod gyro;
 pub mod health;
 mod model_cli;
 mod picarx;
