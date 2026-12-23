@@ -610,6 +610,18 @@
   <h3 id="tools-common"><span class="ph-icon" data-phase="common" style="--ph: #898781"></span> 共通 — Pi の走行サーバー</h3>
   <div class="note warn"><b>準備</b>: ツールは ssh で Pi へ入ります。ジョブはパスワードを入力できないので、<em>鍵でパスワードなしに入れるようにしておきます</em>（PowerShell で <code>ssh -o BatchMode=yes &lt;接続先&gt; true</code> がエラーなく終われば準備済み）。接続先は <a href="#/manual?s=cc-settings">設定</a> 画面で決めておくと、毎回 <code>--host</code> を付けずに済みます。どれも車は動きません。</div>
 
+  <div class="tool" id="tool-backup">
+    <h4>バックアップを取る <code>src.backup</code></h4>
+    <p class="when"><b>使う場面</b>: 走行データを集めた後、モデルを作った後。概要の「確認すること」に「バックアップの後に、データが増えています」と出たら取ります。走行データ、モデル、会話の記憶を、<a href="#/manual?s=cc-settings">設定</a>の「バックアップ先」で決めた別のディスクへ写します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--check</code></td><td>写さずに、まだ写していないファイルの数だけを見る</td><td>なし</td></tr>
+      <tr><td><code>--verify</code></td><td>写したファイルの中身が、元と同じか確かめる</td><td>なし</td></tr>
+      <tr><td><code>--restore_to</code></td><td>バックアップを、指定した空のフォルダへ戻す</td><td>なし</td></tr>
+      <tr><td><code>--to</code></td><td>今回だけ、別の所へ写す</td><td>設定の値</td></tr>
+    </tbody></table>
+    <p>写すのは新しいファイルと変わったファイルだけで、写した物は消しません。会話の画面は開いたままで大丈夫です。家の中の画像と会話を含むので、OneDrive などクラウドと同期するフォルダは断ります。</p>
+  </div>
+
   <div class="tool" id="tool-memory_summarize">
     <h4>会話の要約を作る <code>src.memory.summarize</code></h4>
     <p class="when"><b>使う場面</b>: 会話をたくさんした後、PC を使っていない時に。終わった会話を短くまとめておくと、「先週何を話した？」に答えやすくなります。PC の中の AI で作り、外へは送りません。1つの会話に数秒かかります（最初だけ、モデルの読み込みを待ちます）。</p>

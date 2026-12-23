@@ -4,12 +4,15 @@
 1件だったので、6件のうち5件が同じモデルの話になり、何をすればよいかが分かりにくかった。
 """
 
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence
 
 # 並べる順。直さないと困る物を先に出す
 ORDER = {"error": 0, "warn": 1, "info": 2}
 # 名前を並べる数。残りは件数だけにする
 NAMES_SHOWN = 3
+# 走行やモデルが増えていなくても、会話の記憶は増えるので、この日数でバックアップを勧める
+BACKUP_DAYS = 30
 
 
 def _about_model(model: Dict[str, Any], deployed: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -43,7 +46,37 @@ def _about_model(model: Dict[str, Any], deployed: Optional[str]) -> Optional[Dic
     return {"level": level, "text": text, "details": details, "href": page, "action": action}
 
 
-def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _about_backup(catalog: Dict[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
+    """バックアップの後に増えた物。画面を開くたびに全部のファイルを比べると遅いので、記録の日時で見る"""
+    made = {
+        "走行データ": [s.get("manifest_created_at") for s in catalog.get("sessions", ())],
+        "走行": [r.get("started_at") for r in catalog.get("runs", ())],
+        "モデル": [m.get("created_at") for m in catalog["models"]],
+    }
+    if not any(made.values()):
+        return None
+    ask = {"level": "warn", "href": "#/tools?find=バックアップ", "action": "バックアップを取る"}
+    record = catalog.get("backup")
+    if not record:
+        why = "走行データ、モデル、会話の記憶は、PC のディスクが壊れると元に戻せません"
+        return {**ask, "text": "バックアップを取った記録がありません", "details": [why]}
+    at = record["at"][:19]
+    newer = {name: sum(1 for t in times if t and t[:19] > at) for name, times in made.items()}
+    days = (now - datetime.fromisoformat(at)).days
+    last = f"最後のバックアップは {at[:10].replace('-', '/')}（{days} 日前）"
+    if any(newer.values()):
+        grown = "、".join(f"{name} {count} 件" for name, count in newer.items() if count)
+        return {
+            **ask,
+            "text": "バックアップの後に、データが増えています",
+            "details": [f"増えた物: {grown}", last],
+        }
+    if days >= BACKUP_DAYS:
+        return {**ask, "level": "info", "text": "バックアップから日がたちました", "details": [last]}
+    return None
+
+
+def attention(catalog: Dict[str, Any], now: Optional[datetime] = None) -> List[Dict[str, Any]]:
     """確認することを、level（error / warn / info）、文、理由（details）、画面へのリンク、
     すること（action）で返す。
 
@@ -92,6 +125,10 @@ def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
             "#/data",
             "データを見る",
         )
+
+    not_saved = _about_backup(catalog, now or datetime.now())
+    if not_saved is not None:
+        add(**not_saved)
 
     if summary["body_error"]:
         reason = summary["body_error"]

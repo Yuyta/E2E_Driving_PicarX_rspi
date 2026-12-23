@@ -573,7 +573,7 @@ Python側の主な環境変数:
 | `NEURACPU_KNOWLEDGE_MODEL` | 任意 | `qwen3.5:4b` |
 | `BRAVE_SEARCH_API_KEY` | 任意 | 空文字。なければ Web 検索は Wikipedia を使う |
 | `PICARX_SSH_HOST` | Pi の操作に必要 | なし。モデルの配置、走行サーバーの起動と停止に使う |
-| `PICARX_BACKUP_DIR` | バックアップに必要 | なし。`scripts/backup.ps1` の複製先 |
+| `PICARX_BACKUP_DIR` | バックアップに必要 | なし。「バックアップを取る」（`src.backup`）の写し先 |
 
 PC ごとに違う値はリポジトリに入れず、Control Center の「設定」で決める。ふつうの値は `python/.env`、API キーとトークンは OS の資格情報の保管庫に入る（`python/src/local_settings.py`）。
 

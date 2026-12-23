@@ -158,7 +158,7 @@ SPECS: List[Spec] = [
         "PICARX_BACKUP_DIR",
         "バックアップ先",
         "保存先",
-        "scripts/backup.ps1 の複製先。リポジトリと別のドライブにする。空ならバックアップできない",
+        "「バックアップを取る」の写し先。別のディスクにする。クラウドと同期するフォルダは使えない",
         kind="path",
         placeholder=r"<別のドライブ>\PiCarX-backup",
     ),
