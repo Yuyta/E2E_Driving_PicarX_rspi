@@ -6,7 +6,9 @@ import pytest  # noqa: E402
 from PySide6.QtCore import QProcess  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
+from src.gui import launcher  # noqa: E402
 from src.gui.launcher import WORKFLOWS, LauncherWindow  # noqa: E402
+from src.gui.tool_process import crash_text  # noqa: E402
 
 
 @pytest.fixture
@@ -73,7 +75,43 @@ def test_daily_window_opens_in_one_click(app, monkeypatch):
     window.close()
 
 
-def test_log_says_whether_a_tool_succeeded(app):
+def run_tool(app, code):
+    """ツールを本当に別プロセスで動かし、終わった後の画面のログを返す"""
+    window = LauncherWindow()
+    process = window._start("試し", "timeit", ["-n1", "-r1", code])
+    assert process.waitForFinished(20_000)
+    app.processEvents()
+    text = window.log.toPlainText()
+    window.close()
+    return text
+
+
+def test_tools_receive_the_settings_of_this_pc(app, monkeypatch):
+    """空の環境に足していたので、設定もホームの場所も渡らず、日本語の出力も化けていた"""
+    monkeypatch.setenv("PICARX_TEST_VALUE", "日本語の値")
+    text = run_tool(app, "import os; print(os.environ['PICARX_TEST_VALUE'])")
+    assert "日本語の値" in text and "✓ 試し: 終わりました" in text
+
+
+def test_the_output_of_a_crashed_tool_is_kept(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "LOG_DIR", tmp_path / "logs")
+    text = run_tool(app, "import os; os.abort()")
+    (kept,) = (tmp_path / "logs").iterdir()
+    assert "✗ 試し: 途中で止まりました" in text and kept.name in text
+    # どの行を動かしていたかが残る
+    assert "Fatal Python error: Aborted" in kept.read_text(encoding="utf-8")
+
+
+def test_crash_codes_are_explained():
+    # データ確認の画面が3回落ちた時の番号。Qt は同じ番号を負の数で返す
+    assert crash_text(3221226505) == crash_text(-1073740791)
+    assert "0xC0000409" in crash_text(3221226505)
+    assert "0xC0001234" in crash_text(0xC0001234)
+    assert crash_text(0) is crash_text(1) is crash_text(-1 & 0xFF) is crash_text(None) is None
+
+
+def test_log_says_whether_a_tool_succeeded(app, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "LOG_DIR", tmp_path)
     window = LauncherWindow()
     window._finished("学習", 0, QProcess.NormalExit, QProcess())
     window._finished("評価", 1, QProcess.NormalExit, QProcess())

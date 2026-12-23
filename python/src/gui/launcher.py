@@ -3,9 +3,10 @@
 import os
 import shlex
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess, QProcessEnvironment, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from src import qt_theme as theme
+from src.gui.tool_process import crash_text, tool_environment
 from src.workflows import (
     PATH_ARGS,
     PHASES,
@@ -43,6 +45,9 @@ from src.workflows import (
 
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 WEB_PORT = 8765
+# 途中で止まったツールの出力を残す所と、残す長さ（文字）
+LOG_DIR = PYTHON_DIR / "data" / "logs"
+KEPT_OUTPUT = 20000
 # いつも使う画面。一覧を探さずに、上の大きいボタンからすぐ開ける
 DAILY = (
     ("app", "話す・動かす"),
@@ -448,16 +453,19 @@ class LauncherWindow(QMainWindow):
     def _start(self, title: str, module: str, arguments: list) -> QProcess:
         process = QProcess(self)
         process.setWorkingDirectory(str(PYTHON_DIR))
-        environment = process.processEnvironment()
-        environment.insert("PYTHONPATH", str(PYTHON_DIR))
+        # process.processEnvironment() は空で始まる。それに足すと、PC の環境変数と設定が渡らない
+        environment = QProcessEnvironment()
+        for name, value in tool_environment(PYTHON_DIR).items():
+            environment.insert(name, value)
         process.setProcessEnvironment(environment)
+        process.setProperty("output", "")
         process.setProgram(sys.executable)
         process.setArguments(["-m", module, *arguments])
         process.readyReadStandardOutput.connect(
-            lambda p=process, name=title: self._append_output(name, p.readAllStandardOutput())
+            lambda p=process, name=title: self._append_output(name, p.readAllStandardOutput(), p)
         )
         process.readyReadStandardError.connect(
-            lambda p=process, name=title: self._append_output(name, p.readAllStandardError())
+            lambda p=process, name=title: self._append_output(name, p.readAllStandardError(), p)
         )
         process.finished.connect(
             lambda code, status, p=process, name=title: self._finished(name, code, status, p)
@@ -472,19 +480,33 @@ class LauncherWindow(QMainWindow):
         process.start()
         return process
 
-    def _append_output(self, name: str, data):
+    def _append_output(self, name: str, data, process: QProcess):
         output = bytes(data).decode("utf-8", errors="replace").strip()
         if output:
             self.log.append(f"[{name}] {output}")
+            kept = f"{process.property('output') or ''}{output}\n"
+            process.setProperty("output", kept[-KEPT_OUTPUT:])
 
     def _finished(self, name: str, code: int, status, process: QProcess):
         if status == QProcess.NormalExit and code == 0:
             self.log.append(f"✓ {name}: 終わりました")
         else:
+            reason = crash_text(code) or f"終了コード {code}"
             self.log.append(
-                f"✗ {name}: 途中で止まりました（終了コード {code}）。上の出力を見てください"
+                f"✗ {name}: 途中で止まりました（{reason}）。{self._keep(name, process)}"
             )
         self._reap(process)
+
+    def _keep(self, name: str, process: QProcess) -> str:
+        """途中で止まったツールの出力を残す。ランチャーを閉じると、画面のログは消えるため"""
+        module = (process.arguments() or ["", name])[1]
+        path = LOG_DIR / f"{time.strftime('%Y%m%d_%H%M%S')}_{module.rsplit('.', 1)[-1]}.log"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(process.property("output") or "（出力なし）\n", encoding="utf-8")
+        except OSError:
+            return "上の出力を見てください"
+        return f"出力を python/data/logs/{path.name} に残しました"
 
     def _reap(self, process: QProcess):
         if process in self.processes:
