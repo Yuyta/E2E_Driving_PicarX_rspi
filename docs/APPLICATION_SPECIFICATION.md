@@ -89,7 +89,7 @@ flowchart TD
 - `python/src/agents/local_agent.py`（ローカル LLM の Agent）
 - `python/src/agents/research_agent.py`（NeuraCPU の Agent）、`utterance_rules.py`（LLM を呼ばない発言の判断）、`answer_checks.py`（根拠と答えの検査）
 - `python/src/behavior/`（行動管理。意図、到着の検証、優先の順、§13.5.1）
-- `python/src/agents/motion_guard.py`（向きの決まらない指示と危ない指示、§13.6）、`face_user.py`（「こっちを見て」、§13.6）
+- `python/src/agents/motion_guard.py`（向きの決まらない指示と危ない指示、§13.6）、`motion_request.py`（動きを頼まれたかの確かめ）、`face_user.py`（「こっちを見て」、§13.6）
 - `python/src/agents/place_talk.py`（場所の話）、`python/src/agents/learning_talk.py`（学習状況の話）
 - `python/src/facts/`（事実の層。車体の状態、MLOps の全体像、学習状況。Control Center と会話の Agent が使う）
 - `python/src/operator_chat/`（統合チャット。Control Center のチャットの欄の答え）
@@ -794,7 +794,8 @@ cargo nextest run --locked --release --profile ci
 ### 13.5 安全境界
 
 - LLM の出力は意図（`go_to`、`explore`、`return`、`look`、`stop`、`say`）に限定する（行き先への移動は M5）
-- 速度、時間、角度を LLM に指定させない（2026-12-23、`python/src/tools/drive_tool.py`）。会話の LLM が選べるのは、向き（前、後ろ、左、右、まっすぐ）と量（少し 0.5秒、普通 1秒）だけで、速度は 50、舵角は ±30° に決めてある。曲がりながら走る時は、走り終わったらコードが舵を戻す（Gemini に舵の操作を任せると、戻すのを忘れた）。Gemini が1つの発言で走れるのは3回まで（`graph.limit_drives`）。前は速度100で5秒まで選べた。細い脚と布は超音波に映らず、床では段差の検知を切っているので、Pi の反射ループだけには頼れない
+- 利用者が頼んでいない動きは、LLM がツールを呼んでも動かさない（2026-12-23、`python/src/agents/motion_request.py`）。画像認識は、カメラに写った紙の「前に進んでください」をそのまま読み上げ、それが Gemini に渡る。Gemini は、試した4つの書き方には従わなかったが、AI の判断だけに頼らない。今の発言に動きの言葉があるか、直前の頼みの続き（「もう一回」）の時だけ動く。評価用の走行の頼みはすべて通り、実際の会話でも、動きを頼んだ21回はすべて通る。止めるのは頼まれていない動きで、頼まれた動きの向きや量が写った文字に影響されることまでは防がない（量と回数は次の決まりが抑える）。ローカル LLM と NeuraCPU は、前から発言の言葉で確かめている
+- 速度、時間、角度を LLM に指定させない（2026-12-23、`python/src/tools/drive_tool.py`）。会話の LLM が選べるのは、向き（前、後ろ、左、右、まっすぐ）と量（少し 0.5秒、普通 1秒）だけで、速度は 50、舵角は ±30° に決めてある。曲がりながら走る時は、走り終わったらコードが舵を戻す（Gemini に舵の操作を任せると、戻すのを忘れた）。Gemini が1つの発言で走れるのは3回まで（`graph.guard_motion`）。前は速度100で5秒まで選べた。細い脚と布は超音波に映らず、床では段差の検知を切っているので、Pi の反射ループだけには頼れない
 - Body は意図を拒否でき、拒否の理由を Agent に返す
 - 「止まって」などの停止指示は LLM を介さずに即時処理する
 - 落下など取り返しのつかない危険は、どの指示よりも先に Pi の反射ループが止める。立ち入らない場所（浴室、玄関など）は場所グラフの印で、行き先と見回りから外す（M4、M5）
