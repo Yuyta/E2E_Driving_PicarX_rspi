@@ -22,6 +22,7 @@ import httpx
 
 from src.behavior.arrival import MAX_AGE_S, ArrivalCheck, Locator, Sighting
 from src.behavior.intents import DRIVING, EXPLORE, GO_TO, LOOK, RETURN, STOP, Intent
+from src.e2e.end_reasons import end_reason_text
 from src.e2e.intent import INTENT_ANY
 from src.e2e.places.graph import PlaceError, PlaceGraph, PlaceStore, RouteStep
 from src.picarx_client.client import AutopilotError
@@ -264,7 +265,7 @@ class BehaviorManager:
         run.lost_since = None
         if status.get("running"):
             return None
-        reason = status.get("stopped_reason") or "理由は分かりません"
+        reason = end_reason_text(status.get("stopped_reason")) or "理由は分かりません"
         self._record_failure(run)
         return self._finish(FAILED, f"{self._where(run)}止まりました（{reason}）。")
 

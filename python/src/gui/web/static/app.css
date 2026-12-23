@@ -174,7 +174,7 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 650; color: var(--ink-2); te
 .ph-icon.solid svg { width: 16px; height: 16px; }
 
 /* 流れの図: 段階の丸を線でつなぎ、記録のある区間に光の粒を流す */
-.flow-scroll { overflow-x: auto; }
+.flow-scroll { overflow-x: auto; container-type: inline-size; }
 .flow { position: relative; min-width: 720px; padding-bottom: 26px; }
 .flow.compact { padding-bottom: 14px; min-width: 560px; }
 .flow-track { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
@@ -205,6 +205,12 @@ h3 { font-size: 13px; margin: 0 0 8px; font-weight: 650; color: var(--ink-2); te
 .flow.compact .flow-node .orb { background: var(--surface-2); }
 .flow.compact .flow-node.on .orb { background: var(--ph); }
 @media (prefers-reduced-motion: reduce) { .flow-dots, .nav-flow::before { animation: none; } }
+/* 狭い所（小さい画面、チャットを開いた時）では、文字を切らずに折り返す。画面の幅でなく、置いた所の幅で決める */
+@container (max-width: 900px) {
+  .flow { min-width: 600px; }
+  .flow-value small { display: block; margin: 0; }
+  .flow-value, .flow-foot { white-space: normal; }
+}
 
 /* 画面の上の「今どのフェーズか」 */
 .phase-head { background: var(--surface); border: 1px solid var(--ring); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 18px; overflow: hidden; }
@@ -310,6 +316,10 @@ ul.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px
 .alert.error { background: var(--bad-wash); }
 .alert.info { background: var(--accent-wash); }
 .alert .health { flex-shrink: 0; }
+/* 細い所では、押した先ですることを文の下へ送る */
+.alert:has(> .alert-text) { flex-wrap: wrap; gap: 4px 10px; }
+.alert-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.alert-text ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 12.5px; }
 /* 確認することの右端に、押した先ですること */
 .alert .do { margin-left: auto; flex-shrink: 0; color: var(--accent); font-weight: 600; white-space: nowrap; }
 
@@ -425,7 +435,7 @@ ul.checks li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px
 .log .ok { color: #9be39b; }
 /* 出力がない時は、黒い大きな枠にせず、理由の1行だけを出す */
 .log.is-empty { height: auto; background: var(--surface-2); color: var(--muted); font-family: var(--font); font-size: 13px; border: 1px dashed var(--hair); }
-.status-dot { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; font-weight: 600; }
+.status-dot { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .status-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .status-dot.running::before { background: var(--accent); animation: pulse 1.2s infinite; }
 .status-dot.succeeded { color: var(--good-ink); } .status-dot.succeeded::before { background: var(--good); }

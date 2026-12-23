@@ -70,7 +70,13 @@ def test_attention_starts_with_errors_and_says_what_to_do():
         {"level": "error", "message": "誤りの文"},
         {"level": "ok", "message": "よい"},
     ]
-    model = {"version": "v1", "checks": checks, "field": field, "stage": "candidate"}
+    model = {
+        "version": "v1",
+        "checks": checks,
+        "field": field,
+        "stage": "candidate",
+        "usable": False,
+    }
     summary = {
         "incomplete_sessions": sessions,
         "unused_sessions": [],
@@ -80,6 +86,29 @@ def test_attention_starts_with_errors_and_says_what_to_do():
     }
     alerts = attention({"models": [model], "summary": summary, "bodies": [{"id": "b1"}]})
 
-    assert [a["level"] for a in alerts] == ["error", "warn", "warn", "info"]
-    assert all(a["action"] and a["href"].startswith("#/") for a in alerts)
-    assert any(a["text"].endswith("5 件: s0, s1, s2 ほか 2 件") for a in alerts)
+    # 同じモデルの注意は1件にまとめ、することを文に、理由を details に入れる
+    assert [(a["level"], a["action"]) for a in alerts] == [
+        ("error", "採否を決める"),
+        ("info", "データを見る"),
+    ]
+    assert alerts[0]["text"] == "v1 を採用するか、まだ決めていません"
+    assert alerts[0]["details"] == ["誤りの文", "注意の文"]
+    assert alerts[1]["details"] == ["s0, s1, s2 ほか 2 件"]
+    assert all(a["href"].startswith("#/") for a in alerts)
+
+    def about(stage, deployed=None, usable=False, checks=()):
+        changed = {**model, "stage": stage, "usable": usable, "checks": checks}
+        now = {**summary, "incomplete_sessions": [], "deployed": {"version": deployed}}
+        return [
+            (a["level"], a["text"])
+            for a in attention({"models": [changed], "summary": now, "bodies": [{"id": "b1"}]})
+        ]
+
+    assert about("candidate", "v1") == [
+        ("warn", "Pi で使用中の v1 を採用するか、まだ決めていません")
+    ]
+    assert about("approved", "v1", usable=True) == []
+    # 使わないと決めたモデルの注意は出さない。使用中なら知らせる
+    assert about("rejected", checks=checks) == []
+    assert about("rejected", "v1") == [("warn", "Pi で使用中の v1 は「有効」ではありません")]
+    assert about("approved", "v9") == [("warn", "Pi で使用中の v9 の記録が、この PC にありません")]
