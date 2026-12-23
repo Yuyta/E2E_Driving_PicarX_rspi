@@ -30,8 +30,8 @@ class Sighting:
 class Locator(Protocol):
     """今いる場所を見分けるもの（カメラの画像の照合、M6 の AprilTag など）
 
-    direction が 0 でない時は、車は止まっている。カメラをその向きへ振って見分ける。
-    まだ向いていない、画像がないなどの時は None を返す。
+    direction が 0 でない時は、車は止まっている。カメラをその向きへ振り、向き終わるのを待ってから
+    見分ける（待つ間も、人の「止まって」は先に Pi へ届く）。画像がないなどの時は None を返す。
     """
 
     def locate(self, now: float, direction: int = 0) -> Optional[Sighting]: ...
