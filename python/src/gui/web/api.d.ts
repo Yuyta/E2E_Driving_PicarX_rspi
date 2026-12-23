@@ -31,6 +31,8 @@ interface JobLog {
   next: number;
   status: Job["status"];
   exit_code: number | null;
+  /** 異常終了の説明。ふつうの終了コードなら null */
+  crash: string | null;
 }
 
 /** ツール（server.py の App.workflows、元は workflows.py の WORKFLOWS） */

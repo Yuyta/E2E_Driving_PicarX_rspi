@@ -1623,7 +1623,7 @@ async function viewJob(root, [id]) {
       if (res.lines.length) hideEmpty(); else showEmpty(res.status);
       for (const line of res.lines) log.append(h("div", { class: /error|traceback|failed|失敗/i.test(line) ? "err" : /✓|success|finished|成功/i.test(line) ? "ok" : "" }, line || " "));
       if (stick) log.scrollTop = log.scrollHeight;
-      statusEl.replaceChildren(statusDot(res.status), res.exit_code !== null && res.exit_code !== undefined ? h("span", { class: "muted small" }, `  終了コード ${res.exit_code}`) : null);
+      statusEl.replaceChildren(statusDot(res.status), res.exit_code !== null && res.exit_code !== undefined ? h("span", { class: "muted small" }, `  ${res.crash || `終了コード ${res.exit_code}`}`) : null);
       stopBtn.hidden = res.status !== "running";
       if (res.status === "running") state.timers.push(setTimeout(poll, document.hidden ? 5000 : 1000));
       else if (job.produces && /^models\//.test(job.produces)) {
