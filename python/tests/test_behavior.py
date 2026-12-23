@@ -6,7 +6,9 @@ import httpx
 import pytest
 
 from src.behavior import manager as m
-from src.behavior.arrival import CONFIRMATIONS, ArrivalCheck, Sighting
+from src.behavior import simulate
+from src.behavior.arrival import SIDES, ArrivalCheck, Sighting
+from src.behavior.belief import PlaceBelief
 from src.behavior.intents import Intent, IntentError, parse_intent
 from src.e2e.places.graph import PlaceStore
 from src.picarx_client.client import AutopilotError
@@ -29,6 +31,7 @@ class House:
         self.offline = False
         self.blocked = False
         self.sees = True
+        self.mistakes = []  # 次の何回かの、間違った見え方
         self.calls = []
         self._left = travel
 
@@ -75,8 +78,10 @@ class House:
         return True
 
     # --- 場所の認識
-    def locate(self, now):
-        return Sighting(self.here if self.sees else None, now)
+    def locate(self, now, direction=0):
+        assert not (self.running and direction), "走っている間は、カメラを振れない"
+        here = self.mistakes.pop(0) if self.mistakes else self.here
+        return Sighting(here if self.sees else None, now, direction)
 
     # --- 世界を進める
     def advance(self):
@@ -106,8 +111,8 @@ def store(tmp_path):
     return store
 
 
-def make(store, here="リビング", locator=True, **kwargs):
-    house = House(store, here)
+def make(store, here="リビング", locator=True, travel=4, **kwargs):
+    house = House(store, here, travel)
     reports = []
     manager = m.BehaviorManager(
         house, store, house if locator else None, on_report=reports.append, **kwargs
@@ -147,20 +152,55 @@ def test_an_intent_carries_no_speed_or_time():
 # ------------------------------------------------------------------ 到着の検証
 
 
-def test_arrival_needs_repeated_fresh_sightings_after_stopping():
+def test_only_fresh_side_views_after_stopping_are_counted():
     check = ArrivalCheck("p1", stopped_at=10.0)
-    assert not check.update(Sighting("p1", 9.9), 10.1)  # 止まる前の画像
-    for i in range(CONFIRMATIONS - 1):
-        assert not check.update(Sighting("p1", 11.0 + i), 11.0 + i)
-        assert not check.update(Sighting("p1", 11.0 + i), 11.1 + i)  # 同じ画像は数えない
-    assert check.update(Sighting("p1", 14.0), 14.0)
+    left, right = SIDES
+    assert not check.update(Sighting("p1", 9.9, left), 10.1)  # 止まる前の画像
+    assert not check.update(Sighting("p1", 11.0, 0), 11.0)  # 正面は、走っていた時と同じ景色
+    assert not check.update(Sighting("p1", 11.0, left), 19.0)  # 古い
+    assert not check.goal_seen
+    assert check.update(Sighting("p1", 11.0, left), 11.0) and check.goal_seen
+    assert not check.update(Sighting("p1", 11.5, left), 11.5)  # 同じ向きは1回だけ数える
+    assert check.next_direction() == right
+    assert check.update(Sighting(None, 12.0, right), 12.0) and check.next_direction() is None
 
 
-def test_one_other_place_starts_the_count_again():
-    check = ArrivalCheck("p1", stopped_at=0.0)
-    seen = ["p1", "p1", "p2", "p1", "p1", "p1"]
-    results = [check.update(Sighting(p, i + 1.0), i + 1.0) for i, p in enumerate(seen)]
-    assert results == [False] * 5 + [True]
+def test_one_mistake_does_not_move_the_car_to_another_room_on_the_map(store):
+    graph = store.load()
+    living, hall, kitchen = (graph.get(n).id for n in ("リビング", "廊下", "キッチン"))
+    belief = PlaceBelief()
+    for i in range(8):
+        belief.update(graph, Sighting(living, i * 0.5), moving=True)
+    belief.update(graph, Sighting(kitchen, 4.0), moving=True)
+    assert belief.place() == living
+    for i in range(8):  # 隣へ移って、続けて見えれば変わる
+        belief.update(graph, Sighting(hall, 4.5 + i * 0.5), moving=True)
+    assert belief.place() == hall
+
+
+def test_looking_at_the_same_view_again_adds_nothing(store):
+    graph = store.load()
+    hall = graph.get("廊下").id
+    belief = PlaceBelief()
+    belief.update(graph, Sighting(hall, 0.0), moving=False)
+    once = belief.chance(hall)
+    for i in range(20):
+        belief.update(graph, Sighting(hall, 1.0 + i), moving=False)
+    assert belief.chance(hall) == pytest.approx(once)
+    belief.update(graph, Sighting(hall, 30.0, SIDES[0]), moving=False)
+    assert belief.chance(hall) > once
+
+
+def test_the_last_place_only_settles_a_tie(store):
+    graph = store.load()
+    living, hall = graph.get("リビング").id, graph.get("廊下").id
+    belief = PlaceBelief(last_place=living)
+    belief.update(graph, Sighting(living, 0.0), moving=False)
+    belief.update(graph, Sighting(hall, 0.0, SIDES[0]), moving=False)
+    assert belief.place(m.START_SURE) == living
+    carried = PlaceBelief(last_place=living)
+    carried.update(graph, Sighting(hall, 0.0), moving=False)
+    assert carried.place() == hall
 
 
 # ------------------------------------------------------------------ 行き先への移動
@@ -335,5 +375,40 @@ def test_a_no_go_place_stops_the_car(store):
     house, manager, _ = make(store)
     manager.request(Intent("explore"), 0.0)
     house.here = store.load().get("浴室").id
-    report = manager.tick(1.0)
-    assert report.outcome == m.FAILED and "浴室" in report.text and not house.running
+    assert manager.tick(1.0) is None and not house.running  # 1回見えただけで、すぐ止まる
+    report, _ = drive(house, manager, 1.0)
+    assert report.outcome == m.FAILED and "浴室" in report.text
+    assert house.calls.count("start") == 1  # 走り直さない
+
+
+def test_a_mistaken_no_go_place_is_checked_and_the_trip_goes_on(store):
+    house, manager, _ = make(store)
+    manager.request(Intent("go_to", "キッチン"), 0.0)
+    house.mistakes = [store.load().get("浴室").id]
+    assert manager.tick(0.5) is None and not house.running
+    report, _ = drive(house, manager, 0.5)
+    assert report.verified and "キッチン" in report.text
+
+
+def test_a_mistaken_goal_is_checked_and_the_trip_goes_on(store):
+    house, manager, _ = make(store, travel=30)
+    manager.request(Intent("go_to", "キッチン"), 0.0)
+    house.mistakes = [store.load().get("キッチン").id] * 12  # 走りながら、しばらく見間違える
+    while manager._run.check is None:
+        house.advance()
+        assert manager.tick(manager._belief._at + TICK) is None
+    house.mistakes = []
+    report, _ = drive(house, manager, manager._belief._at)
+    assert report.verified and house.here == store.load().get("キッチン").id
+
+
+# ------------------------------------------------------------------ 仮の家で、たくさん試す
+
+
+def test_many_trips_in_pretend_homes():
+    """場所の見分けが目標どおり（見間違い 5%、分からない 20%）の時の成績"""
+    result = simulate.measure(200, wrong=0.05, unknown=0.2, first_seed=30_000)
+    assert result[simulate.RIGHT] >= 0.88
+    assert result[simulate.FALSE] <= 0.01
+    # 入らない場所が見えたら、すぐ止まる
+    assert result["no_go_s"] <= 2.0

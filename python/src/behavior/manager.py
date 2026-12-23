@@ -20,7 +20,8 @@ from typing import Callable, List, Optional
 
 import httpx
 
-from src.behavior.arrival import MAX_AGE_S, ArrivalCheck, Locator, Sighting
+from src.behavior.arrival import ARRIVED_SURE, MAX_AGE_S, SIDES, ArrivalCheck, Locator
+from src.behavior.belief import PlaceBelief
 from src.behavior.intents import DRIVING, EXPLORE, GO_TO, LOOK, RETURN, STOP, Intent
 from src.e2e.end_reasons import end_reason_text
 from src.e2e.intent import INTENT_ANY
@@ -31,6 +32,12 @@ from src.picarx_client.client import AutopilotError
 STEP_TIMEOUT_S = 90.0
 # 止まってから、行き先にいるか確かめる時間
 VERIFY_S = 6.0
+# 行き先か、入らない場所に見えて止まったが、違う場所だった時に、また走り出してよい回数
+MAX_RESUMES = 5
+# 出発する時に、今いる場所と考える確からしさ。違っていても、走りながら直せる
+START_SURE = 0.5
+# 入らない場所が1回でも見えたら、すぐ止まって見直す。いる見込みがこれより低い時だけ、また走り出す
+NO_GO_CHANCE = 0.2
 EXPLORE_S = 120.0
 # Pi と通信できない状態がこの時間続いたら、行動を終えて「分からない」と報告する
 LOST_CONTACT_S = 5.0
@@ -71,6 +78,7 @@ class _Run:
     sent: str = INTENT_ANY
     check: Optional[ArrivalCheck] = None
     verify_until: float = 0.0
+    resumes: int = 0
     lost_since: Optional[float] = None
 
 
@@ -92,6 +100,7 @@ class BehaviorManager:
         self._explore_s = explore_s
         self._lock = threading.RLock()
         self._run: Optional[_Run] = None
+        self._belief = PlaceBelief()
         self._origin: Optional[str] = None  # 最後に出発した場所（return の行き先）
         self._battery = "unknown"
         self._next_health = 0.0
@@ -113,6 +122,8 @@ class BehaviorManager:
                 return self._look_around(intent)
             assert intent.kind in DRIVING
             graph = self._places.load()
+            if self._run is None:
+                self._look_for_here(graph, now)
             # 断る頼みのために、今の走行を止めない
             refusal = self._why_not(intent, graph, now)
             if refusal:
@@ -139,7 +150,7 @@ class BehaviorManager:
         if intent.kind in (GO_TO, RETURN):
             if self._locator is None:
                 return "今いる場所を見分けられないので、自分で行くことはまだできません。"
-            here = self._see(now)
+            here = self._belief.place(START_SURE)
             if here is None or here not in graph.places:
                 return "今いる場所が分からないので、出発できません。"
             goal = self._goal(intent, graph)
@@ -157,7 +168,7 @@ class BehaviorManager:
         return graph.get(intent.place).id if intent.kind == GO_TO else str(self._origin)
 
     def _start(self, intent: Intent, graph: PlaceGraph, now: float) -> Report:
-        here = self._see(now)
+        here = self._belief.place(START_SURE)
         run = _Run(intent, now, here=here, step_started=now)
         if intent.kind == EXPLORE:
             run.sent = self._explore_turn(graph, here)
@@ -241,12 +252,10 @@ class BehaviorManager:
             if ended is not None:
                 return ended
             graph = self._places.load()
-            here = self._see(now)
-            if here in graph.places and graph.places[here].no_go:
-                name = graph.places[here].name
-                return self._halt_and_finish(
-                    FAILED, f"入らない場所の「{name}」に見えるので、止まりました。"
-                )
+            seen = graph.places.get(self._see(graph, now, moving=True) or "")
+            if seen is not None and seen.no_go:
+                return self._stop_and_look(run, now)
+            here = self._belief.place()
             if run.intent.kind == EXPLORE:
                 return self._explore(run, graph, here, now)
             return self._follow_route(run, graph, here, now)
@@ -303,16 +312,20 @@ class BehaviorManager:
             if run.route:
                 self._send_turn(run, run.route[0].intent)
         if here is not None and here == run.goal:
-            error = self._halt()
-            if error:
-                return self._finish(UNCONFIRMED, f"止まったか確かめられません（{error}）。")
-            self._begin_verify(run, now)
-            return None
+            return self._stop_and_look(run, now)
         if now - run.step_started > STEP_TIMEOUT_S:
             self._record_failure(run)
             return self._halt_and_finish(
                 FAILED, f"{self._where(run)}進めなくなったので、止まりました。"
             )
+        return None
+
+    def _stop_and_look(self, run: _Run, now: float) -> Optional[Report]:
+        """行き先か、入らない場所に見えた。止まってから見直して決める"""
+        error = self._halt()
+        if error:
+            return self._finish(UNCONFIRMED, f"止まったか確かめられません（{error}）。")
+        self._begin_verify(run, now)
         return None
 
     @staticmethod
@@ -321,23 +334,64 @@ class BehaviorManager:
         run.verify_until = now + VERIFY_S
 
     def _verify(self, run: _Run, now: float) -> Optional[Report]:
-        sighting = self._locator.locate(now) if self._locator else None
+        """カメラの向きを変えて見直し、着いた・違う場所だった・分からない、を決める"""
+        check, graph = run.check, self._places.load()
+        direction = check.next_direction()
+        if direction is not None:
+            sighting = self._locator.locate(now, direction) if self._locator else None
+            if check.update(sighting, now):
+                self._belief.update(graph, sighting, moving=False)
         name = self._name(run.goal)
-        if run.check.update(sighting, now):
+        if run.goal and check.goal_seen and self._belief.chance(run.goal) >= ARRIVED_SURE:
             verb = "戻りました" if run.intent.kind == RETURN else "着きました"
             return self._finish(ARRIVED, f"「{name}」に{verb}。")
-        if now >= run.verify_until:
-            return self._finish(
-                UNCONFIRMED, f"「{name}」の近くで止まりましたが、着いたか確かめられません。"
-            )
+        if check.next_direction() is not None and now < run.verify_until:
+            return None
+        for place in graph.places.values():
+            if place.no_go and self._belief.chance(place.id) >= NO_GO_CHANCE:
+                return self._finish(
+                    FAILED, f"入らない場所の「{place.name}」に見えるので、止まりました。"
+                )
+        here = self._belief.place()
+        if here is not None and here != run.goal and run.resumes < MAX_RESUMES:
+            return self._resume(run, graph, here, now)
+        near = f"「{name}」の近くで止まりましたが、着いたか" if run.goal else "止まりました。場所を"
+        return self._finish(UNCONFIRMED, f"{near}確かめられません。")
+
+    def _resume(self, run: _Run, graph: PlaceGraph, here: str, now: float) -> Optional[Report]:
+        """見直したら別の場所だった。そこから、また走り出す"""
+        try:
+            if run.goal is None:
+                turn = self._explore_turn(graph, here)
+            else:
+                run.route = graph.route(here, run.goal)
+                turn = run.route[0].intent
+            self._client.autopilot_start_sync(intent=turn)
+        except (PlaceError, *PI_ERRORS) as exc:
+            return self._halt_and_finish(FAILED, f"{self._where(run)}止まりました（{exc}）。")
+        run.here, run.sent, run.step_started = here, turn, now
+        run.check = None
+        run.resumes += 1
         return None
 
     # ------------------------------------------------------------------ 共通
 
-    def _see(self, now: float) -> Optional[str]:
-        sighting: Optional[Sighting] = self._locator.locate(now) if self._locator else None
+    def _look_for_here(self, graph: PlaceGraph, now: float) -> None:
+        """止まっている時に、今いる場所を一から推定する。前の頼みの後に、運ばれたかもしれない"""
+        self._belief = PlaceBelief(graph.last_place)
+        for direction in (0, *SIDES):
+            self._see(graph, now, moving=False, direction=direction)
+            if self._belief.place(ARRIVED_SURE) is not None:
+                return
+
+    def _see(
+        self, graph: PlaceGraph, now: float, moving: bool, direction: int = 0
+    ) -> Optional[str]:
+        """場所の見分けを1回使い、推定を進める。この1回で見えた場所を返す"""
+        sighting = self._locator.locate(now, direction) if self._locator else None
         if sighting is None or now - sighting.at > MAX_AGE_S:
             return None
+        self._belief.update(graph, sighting, moving)
         return sighting.place_id
 
     def _send_turn(self, run: _Run, turn: str) -> None:
