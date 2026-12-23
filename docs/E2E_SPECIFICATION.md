@@ -15,7 +15,7 @@
 - **家庭内フリースペース自律走行**: コース・白線・標識のない家庭内（部屋・廊下・家具の間）を縦横無尽に走行し、障害物や行き止まりを自律回避して開けた空間へナビゲートする。
 - **GPU不要 (CPU前提)**: PC・Raspberry PiともにCPUのみで動作する軽量設計。
 - **現行アーキテクチャ**: 安全系と自律走行のループは Pi で動く（ROADMAP の M1、D-7）。PC は収集、学習、評価、データの管理と、走行の開始、見守り、引き継ぎを担当する。
-  - PC側: データ収集 GUI、データビューア、学習と ONNX 出力、交差検証、モデルの配置、Pi の自律走行の操作（`pi_autopilot.py`）。PC で推論して走る `autonomous_driver.py` も残す（比較と地図の表示用）。
+  - PC側: データ収集 GUI、データビューア、学習と ONNX 出力、交差検証、モデルの配置、Pi の自律走行の操作（`pi_autopilot.py`）。
   - Raspberry Pi側: Rust/Axum の HTTP サーバー。カメラの常時配信、センサー、反射ループ、自律走行（`tract` で推論、§4.5.1）、走行の記録。
   - 両者の間は HTTP/JSON とカメラの MJPEG 配信。
 - **走行データの収集は M6 の後**: 今の装備では、舵0でも左へ曲がる、細い脚と布が超音波に映らない、黒いマットと段差を区別できない。新しい走行データは、装備を見直して直進を確かめてから集める（ROADMAP の D-8、2026-11-17）。
@@ -47,11 +47,12 @@ flowchart TD
         Models[("モデルレジストリ<br>models/vXXX/")]
         EV["モデル評価<br>(evaluate.py)"]
         CP["MLOps 比較 CLI<br>(compare.py)"]
-        AD["自律走行エンジン<br>(autonomous_driver.py)"]
+        AP["自律走行の操作と見守り<br>(pi_autopilot.py)"]
     end
 
     subgraph Pi["Raspberry Pi (Rust / Axum Server :8080)"]
         API["HTTP API サーバー<br>(/api/*)"]
+        AD["自律走行のループ<br>(autopilot/)"]
         Calib[("校正ファイル<br>/opt/picar-x/picar-x.conf")]
         Cam["カメラ常時配信 (rpicam-vid)"]
         US["超音波センサー"]
@@ -70,10 +71,11 @@ flowchart TD
     Models --> EV
     Models --> CP
     RawData & CleanData --> CP
-    Models -- "ONNXモデルロード" --> AD
-    API -- "リアルタイム画像受信" --> AD
-    AD -- "推論舵角 (steer)" --> API
-    AD -- "超音波安全監視" --> API
+    Models -- "ゲート試験の後に送る" --> AD
+    AP -- "開始・停止・行きたい向き" --> API
+    API --> AD
+    Cam -- "画像" --> AD
+    AD -- "舵と速度" --> HW
     Calib -. "自動読込" .-> HW
 ```
 
@@ -289,30 +291,20 @@ CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1
 
 ---
 
-### 4.5 自律操縦 & セーフティレイヤー (`autonomous_driver.py`)
+### 4.5 自律走行と安全機能の実行場所
 
-- **実行場所**: PC。Pi とは HTTP で通信する。
-- **ループの処理順**:
-  1. `/api/camera/stream` の新しいフレームを待つ（処理が遅れても古いフレームは溜まらない）
-  2. `/api/status` で Pi の状態を確認。`--gamepad` の時はパッドを読み、操作があれば人が運転を引き継ぐ（入力がなくなって1.5秒で自律に戻る、HOME で走行を終える）。引き継いでいる間はモデルを使わず、画像と人の操作を `data/interventions/<走行ID>/` に保存する（`intervention.py`）
-  3. Pi が前進を拒否していれば、理由に応じて脱出または待機（`safety/body_status.py`）
-  4. 指令と実際の動きの食い違いの検出（§4.7）。食い違いが1秒続くと止まり、介入（`motion_mismatch`）と記憶の出来事として記録して走行を終える。`--disable_motion_check` を付けた時だけ、旧スタック検知（後退と車体振りで脱出）を使う
-  5. 120×160 に変換し、ONNX Runtime でステアリング角を推論。モデルが意図を入力に持つ時は、障害物を避ける判断（`avoidance.py`）がいつ、どちらへ曲がるかを決めて意図で渡す。超音波が 50cm より近いか、塞がっている確率（学習済みの時だけ）が 0.6 以上で2フレーム続いたら曲がり始める。向きは上の層の意図が左右ならその向き、おまかせなら右から。超音波もカメラも空いた状態が4フレーム続き1秒たったら曲がり終え、4秒で空かないか Pi が障害物で止めたら反対側へ切り替える。塞がっている確率が 0.5 以上の間は最低の速度まで落とす。避けている間は、Pi と同じく意図の向きへ少なくとも 20° 切り（`turn_floor`、`AVOID_MIN_STEER_DEG`）、速度は実際に切る舵角で決める。`--no_avoidance`、`--ignore_blocked` で切れる
-  6. 速度リミッターで速度を決定し、介入バッファを更新
-  7. `/api/drive/steer` と `/api/drive/move`（TTL 400ms）を送信。受け付けられた移動だけ軌跡と地図に反映
-  8. 地図の描画
-- **周期の計測**: 工程ごとの時間を `cycle_profiler.py` で計測し、終了時に表示して `data/cycle_profiles/` へ数値のみ保存する。
-- **旧方式の実測周期（2026-11-03 のログ解析）**: フレーム間隔の中央値 **1.14秒**、p10 1.04秒、p90 2.59秒（2,930間隔）。主な原因は撮影ごとの `rpicam-still` 起動と推定する。常時配信に変えた新方式は **15.0Hz**（p50、p95 88.1ms、2026-11-04 実機。ROADMAP の M1）。
-- **動作の特徴**: 指令を周期ごとに更新するので、10Hz 以上なら止まらず走り続ける。指令が途絶えると TTL で止まる。
-- **開始時**: 今いる床で段差を校正する。校正に失敗すると走行を始めない。
-- **走行の記録**: 走るたびに `data/runs/<走行ID>/run.json`（モデルの版、学習に使ったデータの版、コードの版、自律と人の運転の時間、介入の数）と `interventions.jsonl`（介入ごとに1行。人の介入と安全のための自動停止を分ける）を書く。モデル別の10分あたりの介入回数は `src.e2e.evaluation.interventions` で集計する
+走行のループも、止める判断も、Pi で動く（自律走行は §4.5.1）。
+
+PC で推論して Pi へ指令を送る `autonomous_driver.py` は、2026-12-23 に外した。2026-11-14 に走行のループを Pi へ移してからの実走13回はすべて Pi で走り、同じ処理が Pi にあるため（必要になれば Git の履歴から戻せる）。その時の記録は `data/disengagements/`（介入の前の画像、2026-10-26〜11-04）と `data/cycle_profiles/` に残っている。舵の値はモデルの出力で、人の修正ではないので、学習には使わない。
+
+- **旧方式の実測周期（2026-11-03 のログ解析）**: フレーム間隔の中央値 **1.14秒**、p10 1.04秒、p90 2.59秒（2,930間隔）。主な原因は撮影ごとの `rpicam-still` 起動と推定する。常時配信に変えると、PC での推論でも **15.0Hz**（p50、p95 88.1ms、2026-11-04 実機。ROADMAP の M1）になった。
 
 #### 安全機能の実行場所
 
 | 機能 | 実行場所 | タイミング | 備考 |
 |---|---|---|---|
 | 走行の可否判定 | Pi (Rust) | `move` を受信した時 | 緊急停止、反射ループの停止、下記の危険や不明な値があれば 409 |
-| 超音波停止（15cm） | Pi (Rust) | 反射ループ（目標 40Hz）、前進時 | 値が 300ms より古ければ不明として止める。反射が戻らない時は「遠い」として前進を許可し、速度を60までに抑える。音を吸う物にはぶつかる恐れがある。`--safe_dist` は PC の減速のみに使う |
+| 超音波停止（15cm） | Pi (Rust) | 反射ループ（目標 40Hz）、前進時 | 値が 300ms より古ければ不明として止める。反射が戻らない時は「遠い」として前進を許可し、速度を60までに抑える。音を吸う物にはぶつかる恐れがある。 |
 | 段差検知 | Pi (Rust) | 反射ループ、前進時 | 床の値から校正。センサーごとに床の35%（上限300）未満で段差。後退は妨げない |
 | 床センサーの異常 | Pi (Rust) | 反射ループ、前後とも | 値が 200ms より古ければ止める |
 | カメラの向き | Pi (Rust) | 走行の開始時、反射ループ | 車体の向いている方を見ないまま走らないように、カメラが正面を向いて 0.6 秒たつまで前進・後退を拒否する（`camera_turned`）。走行中、自律走行中、緊急停止中はカメラを振れない。PC からの指示が途絶えたら、期限切れで正面へ戻す。自律走行は、始める前に正面へ戻す |
@@ -321,31 +313,29 @@ CPU推論を想定した4層の軽量CNN（Pi での推論時間は中央値 8.1
 | 緊急停止 `/api/drive/emergency_stop` | Pi (Rust) | 受信時 | 解除 API が呼ばれるまで前進・後退を拒否する |
 | 終了時の停止 | Pi (Rust) | SIGINT、SIGTERM | モーターを止めて終了する。SIGKILL や電源断では実行されない |
 | API トークンの検証 | Pi (Rust) | 全要求 | PC の `ROBOT_API_TOKEN` と Pi の `PICARX_API_TOKEN` を一致させる |
-| 通信状態の記録 | PC (Python) | 通信失敗時 | 停止は Pi の TTL が行う。PC 側は記録のみ |
-| 速度リミッター | PC (Python) | ループごと | |
-| 直前軌跡の後退 | PC (Python) | 段差検知時、行き止まり時 | 記録のない範囲へは後退しない。履歴がなければ待機する |
-| 指令と実際の動きの食い違い | PC (Python) | ループごと | 約0.3秒前のフレームと比べる。1秒続くと止まって走行を終える。しきい値は実機で未校正 |
-| 旧スタック検知 | PC (Python) | ループごと | `--disable_motion_check` の時だけ。8フレーム前との比較を15回 |
-| Ctrl+C / `Q` キー | PC (Python) | 受信時 | 舵を0に戻してモーターを停止（通常停止） |
+| 速度を落とす（舵を切る時、障害物の近く） | Pi (Rust) | 自律走行のループごと | `speed.rs`。手動の指令には掛からない |
+| 直前軌跡の後退 | Pi (Rust) | 自律走行で、段差か行き止まりの時 | `trajectory.rs`。記録のない範囲へは後退しない |
+| 引っかかりの検出 | Pi (Rust) | 自律走行のループごと | `stuck.rs` |
+| 指令と実際の動きの食い違い | PC (Python) | データ収集の間 | §4.7。約0.3秒前のフレームと比べる。1秒続くと止める |
 
 ---
 
 ### 4.5.1 Pi 上の自律走行 (`rust/src/autopilot/`)
 
-走行のループごと Pi で動かす（2026-11-14 に決定）。PC の `autonomous_driver.py` と同じ流れを、Pi の走行サーバーの中の別のスレッドで行う。PC がなくても走れ、Wi-Fi の遅れの影響も受けない。
+走行のループごと Pi で動かす（2026-11-14 に決定）。走行サーバーの中の別のスレッドで行う。PC がなくても走れ、Wi-Fi の遅れの影響も受けない。
 
 - **1周の流れ**: カメラの新しいフレームを待つ → 人の指令が来ていれば何もしない → 前へ進めるかを安全の判定で確かめる（障害物なら避ける向きを切り替え、約1秒止められたままなら後退。段差なら後退して段差の反対側へ向きを変える。センサーの値が不明なら待つ。緊急停止なら終える） → 前処理 → 引っかかりの確認 → 推論と避ける判断 → 速度を決めて指令（TTL 400ms）
 - **前処理** (`preprocess.rs`): 320x240 の JPEG を復号し、2x2 の平均で 160x120 へ縮め、マニフェストの値で正規化する。PC の OpenCV と同じ計算（ちょうど半分の INTER_LINEAR）
 - **推論** (`model.rs`): `tract-onnx` 0.21。読み込む前にマニフェストの各ファイルの SHA256、入力の大きさ、意図の順番、出力の名前を確かめ、合わなければ読み込まない。学習していない `blocked` の出力は使わない
 - **避ける判断** (`avoidance.rs`): PC の `avoidance.py` と同じ規則と値
-- **速度** (`speed.rs`): PC の `SpeedLimiter` と同じ式。反射が戻らない時は距離なしとして扱う
+- **速度** (`speed.rs`): 舵を切るほど、障害物に近いほど、最低の速さ（40）へ落とす。反射が戻らない時は距離なしとして扱う
 - **後退** (`trajectory.rs`): 記録した前進の軌跡の範囲だけ、同じ舵角で戻る。周期が速くて1段が 50ms より短い時はまとめる
 - **引っかかり** (`stuck.rs`): 40x30 の明るさで 0.5 秒前の画像と比べ、差の平均が 2.5 未満の状態が 0.3 秒続いたら、引っかかったとして記録し、避ける向きを切り替えて後退する。30 秒に3回なら走行を終える
 - **人の引き継ぎ**: 走行中に `/api/drive/move` か `/api/drive/steer` が来たら、自律の指令を止める（`human_takeover` を記録）。推論の途中や後退の途中に引き継がれたら、自律の指令は出さない。人の指令が 1.5 秒途絶えたら、曲がりの途中の判断を捨てて自律に戻る。PC の `pi_autopilot --gamepad` は、人がパッドの `＋` を押すか8秒何も触らないまで人の操作を送り続ける。`/api/drive/stop` と緊急停止では走行を終える（`manual_intervention`）
 - **避ける間の舵**: 避けている間は、意図の向きへ少なくとも20°切る（`AVOID_MIN_STEER_DEG`。モデルがそれより強く切っていればモデルのまま）。速度も実際に切る舵角で決める
 - **抜け出せない時**: 段差では軌跡に沿って1回だけ下がり、下がっても段差のまま、下がる軌跡がない、60秒に2回目の段差、のどれか。引っかかりが30秒に3回。後退して抜ける動作が30秒に4回を超える。これらで走行を終える。`wait_for_help`（`pi_autopilot --gamepad` の時）なら、終えずに止まって人を待つ（状態 `needs_help`、180秒で終える）。PC は音、パッドの振動、表示で「介入してください」と知らせる。人が抜け出させて手を離すと、数えと軌跡をやり直して自律に戻る
 - **開始時の床の校正**: 一番明るいセンサーの 40% より暗いセンサーがあれば校正を断る（コードやマットの上で校正すると閾値が低くなりすぎるため）。PC は断られた理由を表示する。黒いマットは段差と区別できないので、段差のない床で走らせる時は走行サーバーを `PICARX_DISABLE_CLIFF_GUARD=1` で起動する（PC が表示で知らせる）
-- **走行の記録** (`runlog.rs`): PC の `RunLog` と同じ形式で `~/picarx/runs/<run_id>/` に書く（`PICARX_RUNS_DIR`）。`run.json`（`model_version` と `data_fingerprint` はマニフェストから、終えた理由 `end_reason`（英語の文。画面と会話では `python/src/e2e/end_reasons.py` が日本語にする）、走行サーバーのビルドのコミット `code.server`）、`interventions.jsonl`（段差は床センサーの値と閾値、障害物は距離も残す）、`cycles.jsonl`（1周ごとの距離、モデルの舵角 `model_deg`、実際の舵角、速度、意図、避ける状態、画像の変化、推論時間）。書くたびにディスクへ確定させる（電源を切っても残る）。PC へは `deploy.pi pull-runs` で持ってくる
+- **走行の記録** (`runlog.rs`): `~/picarx/runs/<run_id>/` に書く（`PICARX_RUNS_DIR`）。`run.json`（`model_version` と `data_fingerprint` はマニフェストから、終えた理由 `end_reason`（英語の文。画面と会話では `python/src/e2e/end_reasons.py` が日本語にする）、走行サーバーのビルドのコミット `code.server`）、`interventions.jsonl`（段差は床センサーの値と閾値、障害物は距離も残す）、`cycles.jsonl`（1周ごとの距離、モデルの舵角 `model_deg`、実際の舵角、速度、意図、避ける状態、画像の変化、推論時間）。書くたびにディスクへ確定させる（電源を切っても残る）。PC へは `deploy.pi pull-runs` で持ってくる
 - **モデルの版** (`store.rs`、`picar-x-rust model ...`): `~/picarx/models/versions/<版>/` に置き、`current` のシンボリックリンクを張り替えて一度に切り替える。使用中と前の2つの版を残す。走行サーバーは `current` を読むだけ（`PICARX_MODELS_DIR`）
 - **窓口**: `POST /api/autopilot/start`（`speed`、`min_speed`、`intent`）、`POST /api/autopilot/stop`（`intervention`）、`POST /api/autopilot/intent`、`GET /api/autopilot/status`、`GET /api/autopilot/model`
 - **PC 側**: `src/e2e/pi_autopilot.py`（始める、見守る、止める、パッドでの引き継ぎと修正操作の記録）、`src/e2e/deploy/`（バンドルの作成、送信、戻し、走行の記録の取り込み）
@@ -418,7 +408,7 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
   - `uncommanded_motion`: 停止中に、特徴点の60%以上がそろって動いた（景色全体が動いた）。超音波の距離が変わらなければカメラだけが動いたとみなして不明にする
   - 同じ食い違いが1秒続くと「続いている」とする
   - しきい値はすべて提案値で、床に印を付けたコースとわざと空転させる試験で校正する
-- **監視 (`motion/monitor.py`)**: 送った指令を期限（TTL）を含めて追い（`CommandState`）、続いた食い違いを一度だけ知らせる。収集 GUI と自律走行で共通に使う。記憶には種類 `motion_mismatch` の出来事として残す。
+- **監視 (`motion/monitor.py`)**: 送った指令を期限（TTL）を含めて追い（`CommandState`）、続いた食い違いを一度だけ知らせる。収集 GUI、自動収集、`m3_check` で共通に使う。記憶には種類 `motion_mismatch` の出来事として残す。
 - **設定 (`configs/motion.toml`)**: しきい値、水平画角、速度と軸距。収集 GUI と自律走行が起動時に読む。実機の計測（`src.e2e.m3_check`）で校正する。
 - **実機の計測 (`m3_check.py`)**: 場面（静止、人が横切る、押される、直進、旋回、車輪を浮かせる）ごとに推定値と判定を記録し、`calibrate` で設定の値を提案する。手順は ROADMAP の M3。
 - **記録の解析 (`motion/analyze.py`)**: 記録したセッションを後から解析し、`data/derived/motion/<session_id>.jsonl` に書く（セッションは追記のみなので書き換えない）。旧形式の記録は指令の期限が分からないので、`no_motion` が多く出る。
@@ -438,10 +428,7 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
 ---
 
 ### Phase 2: データ収集と再学習
-1. **Disengagement Logger (`dataset/disengagement_manager.py`)**:
-   - `cliff_detected`、`obstacle_stop`、`communication_timeout`、`stuck_detected`、`manual_intervention` の発生時に、リングバッファの直前30フレームを保存する。
-   - **制限**: 現行周期では30フレームが約30秒以上に相当する。
-   - **制限**: `steering` はモデルの出力であり人の修正ではない。`--approve` で学習対象にすると、失敗時の操舵を正解として学習する。承認して学習に使わない。人の修正操作は、自律走行の `--gamepad` での引き継ぎで `data/interventions/` に記録する（2026-11-14）。`event.json` には走行 ID、モデルの版、データの版も入る。
+1. **介入の記録**: 走行の記録は Pi が書く（`rust/src/autopilot/runlog.rs`、§4.5.1）。人の修正操作は、`pi_autopilot --gamepad` での引き継ぎの間の画像と操作を PC が `data/interventions/` に残す（`intervention.py`、2026-11-14）。
 2. **Dataset Merging**: 複数セッションの統合学習に対応。
 3. **Retraining Pipeline**: 学習、クリーニング、再学習の流れは実装済み。それまでの走行データ、`clean_v1`/`clean_v2`、モデル `v001`〜`v005` は、走り方の決まりを変えたため 2026-11-12 にバックアップも含めて削除した。
    - 今の走行データは、新しい決まりで 2026-11-13 に集めた8セッション。今の数は Control Center の「データ」で確かめる。
@@ -449,17 +436,12 @@ PiCar-X には車輪の回転数を測るセンサーがないので、カメラ
 ---
 
 ### Phase 3: 安全機能と空間マッピング
-実行場所は [§4.5](#45-自律操縦--セーフティレイヤー-autonomous_driverpy) を参照。停止に関わる機能は Pi の反射ループ（`rust/src/safety/`）へ移した。
+停止に関わる機能と、走行中の速度・後退・引っかかりの判断は Pi で動く（[§4.5](#45-自律走行と安全機能の実行場所)）。Phase 3.2（速度）、3.3（通信の見張り）、3.4（軌跡の後退）、3.6（引っかかり）の PC 側の部品は、2026-12-23 に外した。
 
 1. **Phase 3.1: 段差検知（Pi へ移管）**: 底面グレースケールのいずれかが校正値未満なら段差と判定して止める。閾値は走行の開始時に今いる床で校正する。実機の段差試験は合格（§9.1）。黒いマットは段差と区別できない。
-2. **Phase 3.2: 速度リミッター (`safety/speed_limiter.py`)**: 舵角と前方距離から速度を下げる。
-3. **Phase 3.3: ウォッチドッグ (`safety/watchdog.py`)**: 通信失敗の記録に用いる。停止は Pi の TTL が行う。
-4. **Phase 3.4: 直前軌跡と安全後退 (`safety/trajectory_tracker.py`)**: 直近の舵角を逆順に再生して後退し、その後に旋回する。記録のない範囲へは後退しない。
-5. **Phase 3.5: 占有格子 (`mapping/occupancy_grid.py`, `mapping/visualizer.py`)**: 推測航法と前方超音波から 2D 地図を作り、時間で減衰させる。地図は `.npz` に保存し、`--map_file` で続きから使える。速度の係数とホイールベースは `configs/motion.toml` の実測を使う。車を走らせずに確かめるには、`uv run python -m src.e2e.mapping.replay --run data/runs/<走行ID>` で Pi の走行の記録と人の修正操作から地図を描き直し、`--map <file>.npz` で保存した地図を開く。描き直した地図は `mapping/picture.py` が「環境マップ」と「信頼度マップ」の2枚に描く。信頼度は、超音波を左右 10° ずつの扇形とみなし、違う場所か違う向きから測った回数を 2.5cm のマスごとに数えて、高（3回以上一致）、低（2回以下）、矛盾（食い違いの少ない方が2回以上かつ全体の4分の1以上）に分ける。推測航法のずれは含まない。走行中の地図の窓は `mapping/visualizer.py` のまま。
+2. **Phase 3.5: 占有格子 (`mapping/occupancy_grid.py`)**: 推測航法と前方超音波から 2D 地図を作り、時間で減衰させる。地図は `.npz` に保存できる。速度の係数とホイールベースは `configs/motion.toml` の実測を使う。車を走らせずに確かめるには、`uv run python -m src.e2e.mapping.replay --run data/runs/<走行ID>` で Pi の走行の記録と人の修正操作から地図を描き直し、`--map <file>.npz` で保存した地図を開く。描き直した地図は `mapping/picture.py` が「環境マップ」と「信頼度マップ」の2枚に描く。信頼度は、超音波を左右 10° ずつの扇形とみなし、違う場所か違う向きから測った回数を 2.5cm のマスごとに数えて、高（3回以上一致）、低（2回以下）、矛盾（食い違いの少ない方が2回以上かつ全体の4分の1以上）に分ける。推測航法のずれは含まない。
    - **制限**: エンコーダーと IMU がなく、スリップによるズレが蓄積する。続きから使う時は、前回の終わりの位置と向きに車を置く。
-6. **Phase 3.6: スタック検知 (`safety/stuck_detector.py`)**: 画像の変化が小さい状態が続くと、後退、ウィグル、迂回前進を実行する。既定では指令と実際の動きの食い違いの検出（§4.7）に置き換え、`--disable_motion_check` の時だけ使う。
-   - **制限**: 検知までの時間は周期に比例する（10fps で約2秒の計算。実機未確認）。
-7. **場所グラフ (`places/graph.py`)**: 家の中の場所（名前、別名、立ち入らない印、階）と、つながりを持つ。つながりは向きごとに、出る時に走行モデルへ渡す意図と、通れた回数・失敗の回数を持つ。道筋は通る場所が一番少ないものを選び、立ち入らない場所は通らない。保存先は `data/places/graph.json`（Git に入らない）。会話（APPLICATION_SPECIFICATION の 3.9）か `python -m src.e2e.places.graph` で足す。つながりを足せるのはコマンドだけ。
+3. **場所グラフ (`places/graph.py`)**: 家の中の場所（名前、別名、立ち入らない印、階）と、つながりを持つ。つながりは向きごとに、出る時に走行モデルへ渡す意図と、通れた回数・失敗の回数を持つ。道筋は通る場所が一番少ないものを選び、立ち入らない場所は通らない。保存先は `data/places/graph.json`（Git に入らない）。会話（APPLICATION_SPECIFICATION の 3.9）か `python -m src.e2e.places.graph` で足す。つながりを足せるのはコマンドだけ。
    - **床の普段の値 (`places/floor.py`)**: 場所ごとに、校正した床の値（左、中央、右）を新しい順に10個まで覚える。次に校正した値が、覚えたどれとも1.6倍より離れていれば「普段の床と違う」と知らせる。同じ白い床でも日によって約1.25倍違い、敷物やコードとの違いは2倍を超えるため、その間に置いた
      - **Pi の判断は変えない**: 閾値の計算（床の35%、上限300）、校正を断る下限（60）、段差で止まる判断は Pi だけが持つ。覚えた値を閾値として Pi へ送らない。場所を間違えた時に段差を見逃すため
      - 違う床の値は、人が `--accept` を付けた時だけ覚える。自動で混ぜると基準が少しずつずれる
@@ -509,27 +491,22 @@ PiCarX/
 │   │   ├── runs/<run_id>/         # run.json, interventions.jsonl, cycles.jsonl
 │   │   ├── cv/                    # 交差検証の結果
 │   │   ├── processed/clean_vX/    # labels.jsonl（raw を参照）, bad_cases.jsonl, cleaning_report.json
-│   │   └── disengagements/<id>/   # images/, labels.jsonl, event.json
 │   ├── models/vXXX/               # best_model.pth, model.onnx, metadata.json, eval_metrics.json
 │   ├── src/e2e/
-│   │   ├── autonomous_driver.py   # PC で推論する自律走行
 │   │   ├── pi_autopilot.py        # Pi の自律走行の開始、見守り、引き継ぎ
 │   │   ├── data_viewer.py         # データビューア
 │   │   ├── avoidance.py           # 障害物を避ける判断（Pi と同じ規則）
 │   │   ├── deploy/                # モデルのバンドル、Pi への送信と戻し、走行の記録の取り込み
 │   │   ├── gui_collector.py       # データ収集 GUI
 │   │   ├── gamepad.py             # プロコンの読み取り（収集 GUI 用）
-│   │   ├── dataset/               # cleaner.py, disengagement_manager.py, manifest.py,
+│   │   ├── dataset/               # cleaner.py, manifest.py,
 │   │   │                          # annotations.py, labels.py, frame_table.py, session_report.py
 │   │   ├── evaluation/            # evaluate.py, metrics.py, compare_cv.py, interventions.py, gate.py
-│   │   ├── mapping/               # occupancy_grid.py, visualizer.py
+│   │   ├── mapping/               # occupancy_grid.py, picture.py, replay.py
 │   │   ├── places/                # graph.py（場所グラフ）, images.py, laps.py, carry_gui.py, people.py, embed.py, recognize.py。保存先は data/places/
 │   │   ├── motion/                # estimator.py, checker.py, monitor.py, analyze.py
 │   │   ├── registry/              # compare.py, dataset.py, models.py, lineage.py, stages.py, body.py
-│   │   ├── cycle_profiler.py      # 走行ループの周期の内訳
 │   │   ├── m1_check.py            # M1 の完了条件を実機で計測
-│   │   ├── safety/                # body_status.py, speed_limiter.py, stuck_detector.py,
-│   │   │                          # trajectory_tracker.py, watchdog.py
 │   │   └── training/              # dataset.py, model.py, train.py, cross_validate.py, provenance.py
 │   └── tests/                     # ユニットテスト
 └── rust/src/
@@ -567,7 +544,6 @@ PiCarX/
 | **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前にゲート試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`、止まった前後の画像とセンサー値は `pull-clips`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
 | **Pi の走行サーバーの起動と停止** | `uv run python -m src.e2e.deploy.pi_server start`（床で走らせる時は `start --no_cliff_guard`、止めるのは `stop`、確かめるのは `status`。ssh で入り、Pi の上で後ろで動かす。出力は Pi の `~/picarx/server.log`。パスワードを聞かないので、鍵で入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か `python/.env`）） |
 | **Pi 上の自律走行** | `uv run python -m src.e2e.pi_autopilot --speed 50`（`--intent left` / `right`、パッドで引き継いで修正操作を記録するなら `--gamepad`。Ctrl+C で止める） |
-| **実機自律走行** | `uv run python -m src.e2e.autonomous_driver --model models/<version>/model.onnx --speed 50`（行きたい向きは `--intent left` / `right`、既定は `any`。パッドで引き継いで修正操作を記録するなら `--gamepad`、地図を続きから使うなら `--map_file data/maps/home.npz`） |
 | **場所ごとの床の確認** | `uv run python -m src.e2e.places.floor check リビング`（車は動かない。違う床を覚えるなら `--accept`、一覧は `list`、忘れるなら `forget リビング`） |
 | **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
 | **モデル別の介入率** | `uv run python -m src.e2e.evaluation.interventions --runs_dir data/runs` |
@@ -578,28 +554,10 @@ PiCarX/
 | **場所の画像を集める** | `uv run python -m src.e2e.places.carry_gui`（手で持って合図に合わせて1周ずつ。ランチャーの「場所の画像集め」と同じ）。画面なしでは `uv run python -m src.e2e.places.images look キッチン`（床に置いて見回す）、`carry キッチン`（手で持って30秒運ぶ）、`list`（一覧）。教えない場所は名前の代わりに `--unknown`。車輪は動かさない |
 | **場所の画像の人の写り込みを調べる** | `uv run python -m src.e2e.places.people --sheet`（`recognize` が自動で調べるので、目で確かめる一覧が欲しい時だけ） |
 | **場所の認識の正答率** | `uv run python -m src.e2e.places.recognize`（1つの方法だけなら `--method match`、数字を残すなら `--json <ファイル>`） |
-| **介入イベント一覧確認** | `uv run python -m src.e2e.dataset.disengagement_manager --list` |
 | **Rustクロスコンパイル** | `cd rust/build; make build MODEL=5` (ローカルPC Docker上。基準機種は Pi 5) |
 | **Rustラズパイ送信** | `cd rust/build; make deploy RPI_HOST=pi@<IP> RPI_DIR=/home/pi/` |
 | **静的解析（ローカル）** | `uv run ruff check --config pyproject.toml src tests` |
 | **テスト実行（ローカル）** | `uv run pytest tests` |
-
-#### `autonomous_driver` の主な引数
-
-| 引数 | 意味 | 既定 |
-|---|---|---|
-| `--model` | 推論に使う ONNX モデル（必須） | ― |
-| `--speed` / `--min_speed` | 巡航の速さ / 旋回時と障害物の近くでの最低の速さ（どちらも 40 以上。35 では這うように遅く、30 では車輪が回らない） | `50` / `40` |
-| `--intent` | 行きたい向き（`any`、`left`、`right`） | `any` |
-| `--curve_factor` | 旋回時の減速の強さ | `1.0` |
-| `--slowdown_dist` / `--safe_dist` | 減速を始める距離 / 減速の計算に使う下限（cm）。停止は Pi が 15cm で行う | `40` / `15` |
-| `--reverse_duration_ms` | 安全な後退の目標時間（ミリ秒） | `1200` |
-| `--watchdog_timeout` / `--max_errors` | 通信の失敗とみなす秒数 / 連続の回数 | `0.6` / `3` |
-| `--disable_motion_check` | 食い違いの検出を切り、旧スタック検知を使う（感度は `--stuck_threshold`、`--stuck_frames`。`--disable_stuck` で切る） | なし |
-| `--map_file` / `--grid_size` / `--cell_size` | 地図を続きから使うファイル / 地図のセル数 / 1セルの大きさ（m） | なし / `200` / `0.05` |
-| `--no_gui` | 地図の窓を出さない | なし |
-
-地図の窓のキーは、`C` で地図を消す、`S` で画像を保存、`Q` で止まって終了。
 
 ---
 
@@ -631,7 +589,7 @@ ROADMAP の完了条件を実機で確かめる手順。PC の `python/` で実�
 | 5 | 障害物 | 壁へ向けて走り `m1_check events` | `obstacle`、100ms 以下 | 最大 16.9ms。速度50は 14.3cm で検知、惰性約1.7cm |
 | 6 | 段差 | **落下防止措置つき** で段差へ | `cliff` で止まり車輪が手前に残る | 20.0ms、惰性約2.3cm。斜めの進入では前輪が縁に近い |
 | 7 | 床の種類 | よく使う床を走らせる | 段差でない所で止まらない | 明るい床は合格。黒いマットは段差と判定する（2026-11-16） |
-| 8 | 周期の内訳 | `autonomous_driver` の終了時の表 | 10Hz 以上 | 15.0Hz（p95 88.1ms） |
+| 8 | 周期の内訳 | PC で推論していた時の計測（2026-11-04。今は `pi_headroom`） | 10Hz 以上 | 15.0Hz（p95 88.1ms） |
 
 疑似切断は `scripts/pi/picarx-netcut.sh`（`nft` で受信を1〜30秒破棄し、時間切れ、中断、SSH の切断で元に戻す）を `scripts/pi/install-netcut.sh` で Pi に置いて使う。PC からはパスフレーズなしの専用の鍵で SSH する（`PICARX_SSH_HOST`、`PICARX_SSH_KEY`）。
 

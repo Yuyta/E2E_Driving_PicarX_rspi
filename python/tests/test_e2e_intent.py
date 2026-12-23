@@ -1,8 +1,7 @@
-"""行きたい向き（意図）を入力にする走行モデル: 記録の読み込み、分岐型のモデル、ONNX、指標、推論"""
+"""行きたい向き（意図）を入力にする走行モデル: 記録の読み込み、分岐型のモデル、ONNX、指標"""
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import onnxruntime as ort
@@ -10,7 +9,6 @@ import pytest
 import torch
 from PIL import Image
 
-from src.e2e import autonomous_driver
 from src.e2e.evaluation.metrics import steering_metrics
 from src.e2e.intent import INTENTS, intent_index, intent_of, one_hot
 from src.e2e.training.dataset import DrivingDataset
@@ -115,59 +113,3 @@ def test_training_records_the_intent_input(tmp_path: Path):
     assert metadata["intent_input"] == {"shape": [1, 3], "order": ["any", "left", "right"]}
     assert metadata["data"]["samples_by_intent"] == {"any": 3, "left": 2, "right": 2}
     assert metadata["validation_metrics"]["samples_by_intent"] == {"any": 1, "left": 1, "right": 1}
-
-
-# --- 自律走行での推論 ---
-
-
-class FakeSession:
-    def __init__(self, names):
-        self.names = names
-        self.feeds = []
-
-    def get_inputs(self):
-        return [SimpleNamespace(name=name) for name in self.names]
-
-    def get_outputs(self):
-        return [SimpleNamespace(name="steering")]
-
-    def run(self, _outputs, feed):
-        self.feeds.append(feed)
-        return [np.array([[0.0]], dtype=np.float32)]
-
-
-def make_driver(monkeypatch, tmp_path, names, intent="any"):
-    """避ける判断は切り、渡した意図がそのままモデルへ届くかを見る"""
-    session = FakeSession(names)
-    monkeypatch.setattr(autonomous_driver.ort, "InferenceSession", lambda *_a, **_k: session)
-    driver = autonomous_driver.RemoteAutonomousDriver(
-        model_path="fake.onnx",
-        enable_mapping=False,
-        enable_stuck_detection=False,
-        log_dir=str(tmp_path / "disengagements"),
-        intent=intent,
-        enable_avoidance=False,
-    )
-    return driver, session
-
-
-def fed_intent(driver, session):
-    driver.infer(np.zeros((1, 3, 120, 160), dtype=np.float32))
-    feed = session.feeds[-1]
-    return feed["intent"].tolist() if "intent" in feed else None
-
-
-def test_driver_feeds_the_intent_to_a_model_that_takes_it(monkeypatch, tmp_path):
-    driver, session = make_driver(monkeypatch, tmp_path, ["input", "intent"], intent="right")
-    assert fed_intent(driver, session) == [[0.0, 0.0, 1.0]]
-    driver.set_intent("left")
-    assert fed_intent(driver, session) == [[0.0, 1.0, 0.0]]
-    with pytest.raises(ValueError):
-        driver.set_intent("straight")
-
-
-def test_driver_refuses_an_intent_the_model_cannot_take(monkeypatch, tmp_path):
-    driver, session = make_driver(monkeypatch, tmp_path, ["input"])
-    assert fed_intent(driver, session) is None
-    with pytest.raises(ValueError):
-        driver.set_intent("left")

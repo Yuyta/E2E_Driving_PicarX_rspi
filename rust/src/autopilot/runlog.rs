@@ -1,5 +1,5 @@
-//! 1回の自律走行の記録。PC の `src/e2e/intervention.py` の RunLog と同じ形式で書くので、
-//! PC へ持ってくれば `src.e2e.evaluation.interventions` でモデル別の介入率を集計できる。
+//! 1回の自律走行の記録。PC へ持ってくれば、`src.e2e.evaluation.interventions` で
+//! モデル別の介入率を集計できる。
 //!
 //! `<runs>/<run_id>/run.json` は介入のたびに書き直し、`interventions.jsonl` に1行ずつ足す。
 //! 人の介入（引き継ぎ、停止の指示、緊急停止）と、安全のための自動停止を分ける。

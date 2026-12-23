@@ -1,9 +1,7 @@
 """自律走行の介入の記録と、人の修正操作（ROADMAP の M3「介入時に人の修正操作を記録」）
 
-- 走行ごとの記録（`RunLog`）: `data/runs/<run_id>/run.json` に、モデルの版、学習に使ったデータの
-  版、コードの版、自律で走った時間を、`interventions.jsonl` に介入を1行ずつ残す。介入は人の介入
-  （パッドで操作を引き継いだ、Ctrl+C）と、安全のための自動停止（障害物、段差、通信、食い違い）に
-  分ける。主指標は「10分あたりの人の介入回数」（`src.e2e.evaluation.interventions` で集計）
+走行ごとの記録（`data/runs/<run_id>/`）は Pi が書く（`rust/src/autopilot/runlog.rs`）。
+
 - 引き継ぎ（`Takeover`）: 走行中にパッドを操作したら人が運転を引き継ぎ、入力がなくなって
   しばらくたったら自律に戻す
 - 修正操作の記録（`CorrectionRecorder`）: 引き継いでいる間の画像と人の操作を、`DrivingDataset` で
@@ -14,7 +12,6 @@
 """
 
 import json
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -24,98 +21,14 @@ import cv2
 try:
     from .gamepad import PadInput
     from .intent import INTENT_ANY
-    from .training import provenance
 except ImportError:
     from src.e2e.gamepad import PadInput
     from src.e2e.intent import INTENT_ANY
-    from src.e2e.training import provenance
 
 HUMAN = "human"
 SAFETY = "safety"
 # 人の介入とみなす記録の種類。ほかは安全のための自動停止
 HUMAN_TRIGGERS = ("human_takeover", "manual_intervention")
-
-
-def model_identity(model_path) -> Dict[str, Any]:
-    """モデルの隣の metadata.json から、版と学習に使ったデータの版。なければ分かる範囲だけ"""
-    path = Path(model_path)
-    identity: Dict[str, Any] = {
-        "model_path": str(path),
-        "model_version": path.parent.name,
-        "data_fingerprint": None,
-        "model_commit": None,
-    }
-    try:
-        with open(path.parent / "metadata.json", encoding="utf-8") as f:
-            metadata = json.load(f)
-    except (OSError, ValueError):
-        return identity
-    identity["model_version"] = metadata.get("model_version") or identity["model_version"]
-    identity["data_fingerprint"] = (metadata.get("data") or {}).get("fingerprint")
-    identity["model_commit"] = (metadata.get("code") or {}).get("commit")
-    return identity
-
-
-class RunLog:
-    """1回の自律走行の記録。介入のたびに追記し、run.json はその都度書き直す（途中で落ちても残る）"""
-
-    def __init__(self, base_dir, model_path, settings: Optional[Dict[str, Any]] = None, now=None):
-        now = time.time() if now is None else now
-        self.run_id = time.strftime("%Y%m%d_%H%M%S", time.localtime(now))
-        self.dir = Path(base_dir) / self.run_id
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self.started_at = now
-        self.autonomous_s = 0.0
-        self.human_s = 0.0
-        self.counts = {HUMAN: 0, SAFETY: 0}
-        self.info: Dict[str, Any] = {
-            "run_id": self.run_id,
-            **model_identity(model_path),
-            "code": provenance.git_state(),
-            "settings": settings or {},
-        }
-        self._write(now)
-
-    def add_time(self, seconds: float, human: bool) -> None:
-        """周期ごとに、自律と人の運転のどちらだったかの時間を足す"""
-        if human:
-            self.human_s += max(0.0, seconds)
-        else:
-            self.autonomous_s += max(0.0, seconds)
-
-    def intervention(self, trigger: str, now: float, note: str = "", **extra) -> Dict[str, Any]:
-        kind = HUMAN if trigger in HUMAN_TRIGGERS else SAFETY
-        self.counts[kind] += 1
-        record = {
-            "time": now,
-            "elapsed_s": round(now - self.started_at, 3),
-            "autonomous_s": round(self.autonomous_s, 3),
-            "trigger": trigger,
-            "kind": kind,
-            "note": note,
-            **extra,
-        }
-        with open(self.dir / "interventions.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-        self._write(now)
-        return record
-
-    def close(self, now=None) -> None:
-        self._write(time.time() if now is None else now, ended=True)
-
-    def _write(self, now: float, ended: bool = False) -> None:
-        data = {
-            **self.info,
-            "started_at": self.started_at,
-            "updated_at": now,
-            "ended": ended,
-            "autonomous_s": round(self.autonomous_s, 3),
-            "human_s": round(self.human_s, 3),
-            "interventions": dict(self.counts),
-        }
-        with open(self.dir / "run.json", "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, ensure_ascii=False)
-            f.write("\n")
 
 
 def pad_active(pad: Optional[PadInput]) -> bool:
