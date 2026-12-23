@@ -44,9 +44,9 @@ from src.agents.local_agent import (
     Reply,
     action_schema,
     checked_free_answer,
-    fixed_reply,
     message_text,
     parse_action,
+    reply_without_llm,
 )
 from src.agents.profile import (
     ABILITY_SECTION,
@@ -456,7 +456,7 @@ class ResearchAgent(LocalAgent):
         if intent is not None:
             report_intent(intent.label, intent.margin)
         # 「キッチンの名前を台所にして」はロボットの名前の話ではないので、名前より先に見る
-        fixed = fixed_reply(self._places, self._learning, text)
+        fixed = await reply_without_llm(self._places, self._learning, text, self._vision)
         if fixed is not None:
             self.last_action, reply = fixed
             return reply

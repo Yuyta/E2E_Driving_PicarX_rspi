@@ -83,11 +83,11 @@ def test_search_hit_is_judged_by_the_section_of_the_manual():
     assert not found_in_other_window("いくつ？", [other])
 
 
-def test_gemini_is_not_called_for_the_guide():
+async def test_gemini_is_not_called_for_the_guide():
     places = Mock()
     places.handle.return_value = None
     learning = LearningTalk(read=lambda: pytest.fail("記録は読まない"))
-    update = answer_on_pc(places, learning, [HumanMessage(content="ゲート試験の内訳は？")])
+    update = await answer_on_pc(places, learning, [HumanMessage(content="ゲート試験の内訳は？")])
     assert GUIDE in str(update)
 
 

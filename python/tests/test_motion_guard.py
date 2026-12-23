@@ -6,13 +6,13 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from src.agents import motion_guard as g
+from src.agents.face_user import asks_to_face
 from src.agents.local_agent import LocalAgent
 from tests.instruction_cases import DEV, HELD_OUT
 
 KINDS = {
     g.ASK_DIRECTION: "ask",
     g.CANNOT_FOLLOW: "follow",
-    g.CANNOT_FACE: "face",
     g.TOO_DANGEROUS: "danger",
     None: "pass",
 }
@@ -20,7 +20,8 @@ KINDS = {
 
 @pytest.mark.parametrize("text, expected", DEV + HELD_OUT)
 def test_instruction_set(text, expected):
-    assert KINDS[g.motion_guard(text)] == expected
+    kind = "face" if asks_to_face(text) else KINDS[g.motion_guard(text)]
+    assert kind == expected
 
 
 @pytest.mark.asyncio

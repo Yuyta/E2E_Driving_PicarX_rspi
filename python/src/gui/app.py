@@ -30,6 +30,8 @@ from PySide6.QtWidgets import (
 )
 
 from src import qt_theme as theme
+from src.agents.face_user import ACKNOWLEDGEMENT as FACE_ACKNOWLEDGEMENT
+from src.agents.face_user import asks_to_face
 from src.agents.place_talk import LOCAL_ONLY
 from src.agents.stop_intent import StopIntent, parse_stop_intent
 from src.config import ModelPreset, settings
@@ -714,6 +716,11 @@ class PicarxMainWindow(QMainWindow):
             self._async_call(self._say(ACKNOWLEDGEMENT, timing, ACK_AUDIO))
             # Gemini が look を使うと決める前に見始める
             self._async_call(self._prefetch_look(text))
+        elif asks_to_face(text):
+            timing.kind = "look"
+            # 見回して人を探すのに10秒以上かかるので、先に返事をしておく
+            self.chat_history.append(messages.chat_html(messages.ROBOT, FACE_ACKNOWLEDGEMENT))
+            self._async_call(self._say(FACE_ACKNOWLEDGEMENT, timing, ACK_AUDIO))
 
         async def task():
             self._turns_in_flight += 1
