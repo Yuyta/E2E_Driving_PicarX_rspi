@@ -104,6 +104,11 @@ def _deployment(entry: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _alert_text(alert: Dict[str, Any]) -> str:
+    details = "。".join(alert.get("details") or ())
+    return f"{alert['text']}（{details}）" if details else alert["text"]
+
+
 def shared_view(catalog: Dict[str, Any], jobs: Iterable[Dict[str, Any]] = ()) -> Dict[str, Any]:
     """LLM に渡してよい値。新しいものを優先し、件数を絞る（全部の件数は summary にある）"""
     summary = catalog["summary"]
@@ -132,7 +137,7 @@ def shared_view(catalog: Dict[str, Any], jobs: Iterable[Dict[str, Any]] = ()) ->
         ],
         "jobs": [_pick(j, JOB_FIELDS) for j in jobs][:JOB_LIMIT],
         "attention": [
-            {"level": a["level"], "text": a["text"]}
+            {"level": a["level"], "text": _alert_text(a)}
             for a in catalog.get("alerts") or ()
             if not a["local_only"]
         ],

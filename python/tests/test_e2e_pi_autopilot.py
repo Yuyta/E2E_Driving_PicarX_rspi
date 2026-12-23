@@ -175,7 +175,10 @@ def test_with_a_gamepad_the_pi_waits_for_help_and_the_pc_asks_for_it():
     assert notifier.events == [("caution", "obstacle_stop: obstacle at 13cm")]
     status("needs_help", 4, help_reason="stuck 3 times within 30s; needs help")
     session.step(1.0)
-    assert notifier.events[-1] == ("help", "stuck 3 times within 30s; needs help")
+    assert notifier.events[-1] == (
+        "help",
+        "30秒の間に3回動けなくなり、助けを待って止まりました",
+    )
     assert len(notifier.events) == 2  # 助けを求めた時は注意を重ねない
     session.step(2.0)
     assert len(notifier.events) == 2

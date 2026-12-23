@@ -24,9 +24,11 @@ from typing import Any, Dict, Iterable, List, Optional
 
 try:
     from ..dataset.manifest import load_manifest, verify_session
+    from ..end_reasons import end_reason_text
     from . import body, stages
 except ImportError:
     from src.e2e.dataset.manifest import load_manifest, verify_session
+    from src.e2e.end_reasons import end_reason_text
     from src.e2e.registry import body, stages
 
 
@@ -448,7 +450,7 @@ def collect_runs(runs_dir: Path) -> List[Dict[str, Any]]:
                 "human_s": float(data.get("human_s") or 0.0),
                 "human": int(counts.get("human") or 0),
                 "safety": int(counts.get("safety") or 0),
-                "end_reason": data.get("end_reason"),
+                "end_reason": end_reason_text(data.get("end_reason")),
                 "ended": data.get("ended"),
                 "settings": data.get("settings") or {},
             }

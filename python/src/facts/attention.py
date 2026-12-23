@@ -1,6 +1,10 @@
-"""概要の「確認すること」。Control Center の画面と統合チャットが同じ一覧を使う"""
+"""概要の「確認すること」。Control Center の画面と統合チャットが同じ一覧を使う
 
-from typing import Any, Dict, List
+1つのモデルの注意は1件にまとめ、文には今すること、details にその理由を入れる。以前は注意ごとに
+1件だったので、6件のうち5件が同じモデルの話になり、何をすればよいかが分かりにくかった。
+"""
+
+from typing import Any, Dict, List, Optional, Sequence
 
 # 並べる順。直さないと困る物を先に出す
 ORDER = {"error": 0, "warn": 1, "info": 2}
@@ -8,56 +12,78 @@ ORDER = {"error": 0, "warn": 1, "info": 2}
 NAMES_SHOWN = 3
 
 
+def _about_model(model: Dict[str, Any], deployed: Optional[str]) -> Optional[Dict[str, Any]]:
+    """このモデルについて確認すること。使わないと決めたモデルは、Pi で使用中でなければ出さない"""
+    version, field = model["version"], model["field"]
+    in_use, undecided = version == deployed, model["stage"] == "candidate"
+    if model["stage"] in ("rejected", "archived") and not in_use:
+        return None
+    found = [(c["level"], c["message"]) for c in model["checks"] if c["level"] != "ok"]
+    if field["fingerprint_mismatch"]:
+        count = field["fingerprint_mismatch"]
+        found.append(("error", f"学習データのハッシュが合わない走行が {count} 件"))
+    if field["body_mismatch"]:
+        found.append(("warn", f"学習時と違う車体での走行が {field['body_mismatch']} 件"))
+    found.sort(key=lambda item: ORDER[item[0]])
+
+    page = f"#/models/{version}"
+    name = f"Pi で使用中の {version}" if in_use else version
+    level = found[0][0] if found else "info"
+    if undecided:
+        text, action = f"{name} を採用するか、まだ決めていません", "採否を決める"
+        level = "warn" if in_use and level == "info" else level
+    elif in_use and not model["usable"]:
+        text, action = f"{name} は「有効」ではありません", "採否を見る"
+        level = "warn" if level == "info" else level
+    elif found:
+        text, action = f"{name} に確認することがあります", "理由を見る"
+    else:
+        return None
+    details = [message for _, message in found]
+    return {"level": level, "text": text, "details": details, "href": page, "action": action}
+
+
 def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """確認することを、level（error / warn / info）、文、画面へのリンク、すること（action）で返す。
+    """確認することを、level（error / warn / info）、文、理由（details）、画面へのリンク、
+    すること（action）で返す。
 
     `local_only` が真のものは、文にファイルの場所が入りうるので、PC の外へ送らない。
     """
     alerts: List[Dict[str, Any]] = []
 
-    def add(level: str, text: str, href: str, action: str, local_only: bool = False) -> None:
+    def add(
+        level: str,
+        text: str,
+        href: str,
+        action: str,
+        local_only: bool = False,
+        details: Sequence[str] = (),
+    ) -> None:
         alerts.append(
             {
                 "level": level,
                 "text": text,
+                "details": list(details),
                 "href": href,
                 "action": action,
                 "local_only": local_only,
             }
         )
 
-    for model in catalog["models"]:
-        version, field = model["version"], model["field"]
-        page = f"#/models/{version}"
-        for check in model["checks"]:
-            if check["level"] != "ok":
-                add(check["level"], f"{version}: {check['message']}", page, "理由を見る")
-        if model["stage"] == "candidate":
-            add("info", f"{version} の採否が未判断です", page, "採否を決める")
-        if field["body_mismatch"]:
-            add(
-                "warn",
-                f"{version}: 学習時と違う車体での走行が {field['body_mismatch']} 件",
-                f"{page}?tab=走行・デプロイ",
-                "走行を見る",
-            )
-        if field["fingerprint_mismatch"]:
-            count = field["fingerprint_mismatch"]
-            add(
-                "error",
-                f"{version}: 学習データのハッシュが合わない走行が {count} 件",
-                page,
-                "理由を見る",
-            )
-
     summary = catalog["summary"]
+    deployed, last_run = summary["deployed"]["version"], summary["last_pi_run"]
+    for model in catalog["models"]:
+        found = _about_model(model, deployed)
+        if found is not None:
+            add(**found)
+
     incomplete = summary["incomplete_sessions"]
     if incomplete:
         names = ", ".join(s["session_id"] for s in incomplete[:NAMES_SHOWN])
         if len(incomplete) > NAMES_SHOWN:
             names += f" ほか {len(incomplete) - NAMES_SHOWN} 件"
-        text = f"ラベルのないセッションが {len(incomplete)} 件: {names}"
-        add("warn", text, "#/data", "データを見る")
+        text = f"ラベルがなく、学習に使えないセッションが {len(incomplete)} 件あります"
+        add("info", text, "#/data", "データを見る", details=[names])
     if summary["unused_sessions"]:
         count = len(summary["unused_sessions"])
         add(
@@ -76,7 +102,6 @@ def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
             "info", "車体の版が未登録です。車体の画面で登録してください", "#/body", "車体を登録する"
         )
 
-    deployed, last_run = summary["deployed"]["version"], summary["last_pi_run"]
     if deployed and last_run and last_run["model_version"] != deployed:
         version = last_run["model_version"]
         add(
@@ -85,7 +110,7 @@ def attention(catalog: Dict[str, Any]) -> List[Dict[str, Any]]:
             "#/deploy",
             "デプロイを見る",
         )
-    if deployed and not any(m["version"] == deployed and m["usable"] for m in catalog["models"]):
-        text = f"Pi で使用中の {deployed} は「有効」ではありません"
-        add("warn", text, f"#/models/{deployed}", "採否を見る")
+    if deployed and not any(m["version"] == deployed for m in catalog["models"]):
+        text = f"Pi で使用中の {deployed} の記録が、この PC にありません"
+        add("warn", text, "#/deploy", "デプロイを見る")
     return sorted(alerts, key=lambda a: ORDER[a["level"]])

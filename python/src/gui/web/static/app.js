@@ -101,6 +101,9 @@ function duration(a, b) {
 const stageBadge = (stage) => h("span", { class: `badge stage-${stage}`, title: STAGE_HELP[stage] }, STAGES[stage] || stage);
 const HEALTH_TEXT = { ok: "問題なし", warn: "注意", error: "要対応", unknown: "不明" };
 const healthBadge = (level, text) => h("span", { class: `health ${level}` }, text || HEALTH_TEXT[level]);
+/** 「確認すること」の1件。すること（太字）と、その理由 */
+const alertText = (a) => h("div", { class: "alert-text" }, h("b", {}, a.text),
+  a.details.length ? h("ul", {}, a.details.map((d) => h("li", {}, d))) : null);
 const STATUS_TEXT = { running: "実行中", succeeded: "成功", failed: "失敗", stopped: "停止", unknown: "不明" };
 const statusDot = (st) => h("span", { class: `status-dot ${st}` }, STATUS_TEXT[st] || st);
 const BODY_SOURCE = { recorded: "収集の時に記録した版", date: "セッションの日時から決めた版" };
@@ -710,7 +713,7 @@ async function viewOverview(root) {
       facts,
       h("div", { class: "grid cols-2" },
         card("確認すること", `${alerts.length} 件`, alerts.length
-          ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.slice(0, 12).map((a) => h("a", { class: `alert ${a.level === "info" ? "info" : a.level}`, href: a.href, style: { color: "var(--ink)", textDecoration: "none" } }, healthBadge(a.level === "info" ? "unknown" : a.level, a.level === "info" ? "情報" : null), h("span", {}, a.text), h("span", { class: "do" }, `${a.action} →`))))
+          ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.slice(0, 12).map((a) => h("a", { class: `alert ${a.level}`, href: a.href, style: { color: "var(--ink)", textDecoration: "none" } }, healthBadge(a.level === "info" ? "unknown" : a.level, a.level === "info" ? "情報" : null), alertText(a), h("span", { class: "do" }, `${a.action} →`))))
           : h("div", { class: "empty" }, "確認することはありません")),
         card("最近のジョブ", "", table([
           { key: "status", label: "状態", render: (j) => statusDot(j.status) },
@@ -1559,7 +1562,7 @@ async function viewDeploy(root) {
       ? h("div", { class: "alert warn" }, healthBadge("warn", "記録なし"),
         h("span", {}, `デプロイの記録がありません。Pi は ${sm.last_pi_run.model_version} で走っています（${fmtDate(sm.last_pi_run.started_at)} の走行記録から）。Control Center の外でデプロイしたと考えられます。次から上の「Pi へデプロイ」を使うと、いつ・どの版を入れたかが記録に残ります。`))
       : null,
-    alerts.length ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.map((a) => h("div", { class: `alert ${a.level}` }, healthBadge(a.level), h("span", {}, a.text)))) : null,
+    alerts.length ? h("div", { class: "stack", style: { gap: "8px" } }, alerts.map((a) => h("div", { class: `alert ${a.level}` }, healthBadge(a.level), alertText(a)))) : null,
     card("デプロイするモデル", "有効なモデルが上", table([
       { key: "version", label: "版", render: (m) => h("span", { class: "row", style: { gap: "6px" } }, h("b", { class: "mono" }, m.version), m.deployed ? h("span", { class: "badge outline" }, "Pi で使用中") : null), sort: (m) => m.version },
       { key: "stage", label: "採否", render: (m) => stageBadge(m.stage) },

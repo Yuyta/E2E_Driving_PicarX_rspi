@@ -34,6 +34,7 @@ import cv2
 import httpx
 import numpy as np
 
+from src.e2e.end_reasons import end_reason_text
 from src.e2e.intent import INTENT_ANY, INTENTS
 from src.e2e.places.floor import calibrated_baseline, check_floor
 from src.e2e.places.graph import PlaceError, PlaceStore
@@ -207,7 +208,7 @@ class PiAutopilotSession:
             self._next_status = now + STATUS_PERIOD_S
             self.last_status = self.client.autopilot_status_sync()
             if not self.last_status.get("running"):
-                return self.last_status.get("stopped_reason") or "stopped"
+                return end_reason_text(self.last_status.get("stopped_reason")) or "終わりました"
             self._notify(self.last_status, now)
         return None
 
@@ -222,7 +223,8 @@ class PiAutopilotSession:
             if self._next_help_notice is None:
                 self.help_count += 1
             if self._next_help_notice is None or now >= self._next_help_notice:
-                self.notifier.help(status.get("help_reason") or status.get("detail") or "")
+                reason = status.get("help_reason") or status.get("detail")
+                self.notifier.help(end_reason_text(reason) or "")
                 self._next_help_notice = now + HELP_REMIND_S
         else:
             self._next_help_notice = None
