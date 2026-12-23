@@ -7,69 +7,8 @@ import numpy as np
 
 from src.e2e.evaluation.interventions import format_table, load_runs, summarize
 from src.e2e.gamepad import PadInput
-from src.e2e.intervention import (
-    CorrectionRecorder,
-    RunLog,
-    Takeover,
-    model_identity,
-    pad_active,
-)
+from src.e2e.intervention import CorrectionRecorder, Takeover, pad_active
 from src.e2e.training.dataset import DrivingDataset
-
-# --- モデルの版 ---
-
-
-def write_metadata(model_dir: Path, version="v006", fingerprint="abc123") -> Path:
-    model_dir.mkdir(parents=True, exist_ok=True)
-    (model_dir / "metadata.json").write_text(
-        json.dumps(
-            {
-                "model_version": version,
-                "data": {"fingerprint": fingerprint},
-                "code": {"commit": "deadbeef"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return model_dir / "model.onnx"
-
-
-def test_model_identity_reads_the_metadata(tmp_path: Path):
-    model = write_metadata(tmp_path / "v006")
-    identity = model_identity(model)
-    assert identity["model_version"] == "v006"
-    assert identity["data_fingerprint"] == "abc123"
-    assert identity["model_commit"] == "deadbeef"
-    # metadata がなければフォルダ名だけ
-    assert model_identity(tmp_path / "other" / "model.onnx")["model_version"] == "other"
-
-
-# --- 走行の記録 ---
-
-
-def test_run_log_counts_human_and_safety_interventions(tmp_path: Path):
-    model = write_metadata(tmp_path / "models" / "v006")
-    log = RunLog(tmp_path / "runs", model, {"speed": 50}, now=1000.0)
-    log.add_time(30.0, human=False)
-    log.add_time(5.0, human=True)
-    log.intervention("obstacle_stop", 1031.0, "Pi reported an obstacle")
-    log.intervention("human_takeover", 1032.0, "Gamepad input", takeover_id=1)
-    log.intervention("manual_intervention", 1040.0, "Ctrl+C")
-    log.close(now=1041.0)
-
-    run = json.loads((log.dir / "run.json").read_text(encoding="utf-8"))
-    assert run["model_version"] == "v006"
-    assert run["data_fingerprint"] == "abc123"
-    assert run["interventions"] == {"human": 2, "safety": 1}
-    assert run["autonomous_s"] == 30.0
-    assert run["human_s"] == 5.0
-    assert run["ended"] is True
-    assert run["settings"] == {"speed": 50}
-    lines = (log.dir / "interventions.jsonl").read_text(encoding="utf-8").splitlines()
-    kinds = [json.loads(line)["kind"] for line in lines]
-    assert kinds == ["safety", "human", "human"]
-    assert json.loads(lines[1])["takeover_id"] == 1
-
 
 # --- 引き継ぎ ---
 

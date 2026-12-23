@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from src.e2e.mapping.occupancy_grid import OccupancyGridMap
-from src.e2e.mapping.visualizer import MapVisualizer
 
 
 def test_coordinate_transforms():
@@ -81,26 +80,6 @@ def test_decay():
     # 0.1 は 0.5 に向かって上がる (0.1 + (0.5-0.1)*0.1 = 0.14)
     assert grid_map.grid[100, 102] > 0.1
     assert grid_map.grid[100, 102] < 0.5
-
-
-def test_visualizer_render():
-    grid_map = OccupancyGridMap(grid_width=100, grid_height=100, cell_size_m=0.05)
-    visualizer = MapVisualizer(grid_map, display_scale=2, sidebar_width=200)
-
-    dummy_cam = np.zeros((120, 160, 3), dtype=np.uint8)
-
-    canvas = visualizer.render(
-        camera_frame_bgr=dummy_cam,
-        speed=30,
-        steer_angle=15,
-        ultrasonic_dist=35.0,
-        motion_value=12.5,
-        status_text="TEST RUN",
-    )
-
-    # 幅 = 100*2 + 200 = 400, 最低高さ = 500
-    assert canvas.shape == (500, 400, 3)
-    assert canvas.dtype == np.uint8
 
 
 # ------------------------------------------------------- 座標の向き、不明な距離、保存

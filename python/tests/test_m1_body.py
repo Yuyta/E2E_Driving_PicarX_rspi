@@ -8,10 +8,8 @@ import pytest
 import respx
 from pydantic import ValidationError
 
-from src.e2e.cycle_profiler import CycleProfiler
 from src.e2e.m1_check import check_approach, summarize_stop_latency
-from src.e2e.safety.body_status import BodyAction, cliff_sensors, decide_action
-from src.models import DriveDirection, MoveCommand, RobotStatus, SafetyEvent, SafetyReason
+from src.models import DriveDirection, MoveCommand, RobotStatus, SafetyEvent
 from src.picarx_client.camera_stream import LatestFrameStream, iter_jpeg_frames
 from src.picarx_client.client import PicarxClient
 
@@ -42,31 +40,6 @@ def status_payload(forward=None, cm=40.0, cliff=None):
 
 def make_status(**kwargs) -> RobotStatus:
     return RobotStatus.model_validate(status_payload(**kwargs))
-
-
-@pytest.mark.parametrize(
-    "reason, expected",
-    [
-        (None, BodyAction.DRIVE),
-        ("obstacle", BodyAction.AVOID_OBSTACLE),
-        ("cliff", BodyAction.ESCAPE_CLIFF),
-        ("distance_unknown", BodyAction.WAIT),
-        ("floor_unknown", BodyAction.WAIT),
-        ("cliff_uncalibrated", BodyAction.WAIT),
-        ("reflex_stalled", BodyAction.WAIT),
-        ("emergency_stop", BodyAction.WAIT),
-    ],
-)
-def test_decide_action_follows_the_pi(reason, expected):
-    action, returned = decide_action(make_status(forward=reason))
-    assert action == expected
-    assert returned == (SafetyReason(reason) if reason else None)
-
-
-def test_cliff_sensors_are_read_from_status():
-    status = make_status(forward="cliff", cliff=[True, False, False])
-    assert cliff_sensors(status) == (True, False, False)
-    assert cliff_sensors(make_status()) is None
 
 
 def test_unknown_sensor_values_stay_none():
@@ -200,25 +173,6 @@ def test_latest_frame_stream_reconnects_after_an_error():
     with LatestFrameStream(chunks) as stream:
         frame = stream.wait_for_frame(timeout=3.0)
     assert frame is not None and frame.jpeg == jpeg(b"ok")
-
-
-def test_cycle_profiler_reports_stage_breakdown(tmp_path):
-    ticks = iter([0.0, 0.010, 0.020, 0.100, 0.200])
-    profiler = CycleProfiler(clock=lambda: next(ticks))
-    profiler.mark_cycle()  # 0.0
-    with profiler.stage("capture"):  # 0.010 -> 0.020
-        pass
-    profiler.mark_cycle()  # 0.100
-    profiler.mark_cycle()  # 0.200
-
-    summary = profiler.summary()
-    assert summary["capture"]["p50_ms"] == pytest.approx(10.0)
-    assert summary["total"]["count"] == 2
-    assert profiler.cycle_hz() == pytest.approx(10.0)
-    assert "capture" in profiler.format_table()
-
-    saved = json.loads(profiler.save(tmp_path).read_text(encoding="utf-8"))
-    assert saved["cycle_hz_p50"] == pytest.approx(10.0)
 
 
 def test_summarize_stop_latency_only_counts_hazard_stops():

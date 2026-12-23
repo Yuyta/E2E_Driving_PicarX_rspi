@@ -56,7 +56,6 @@ STEER_TICK_MS = 50
 # ゲームパッドを読む間隔
 PAD_POLL_MS = 20
 # 後退の速度。後退で車輪が回る最低の速度は測っていないので、前進で確かめた走行の速度を使う
-# （stuck_detector の後退と同じ）
 REVERSE_SPEED = DRIVE_SPEED
 # 配信のフレームを待つ時間。届かなければ待ち直す
 FRAME_TIMEOUT_SEC = 1.0
