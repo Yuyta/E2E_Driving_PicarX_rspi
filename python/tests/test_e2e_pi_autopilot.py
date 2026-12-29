@@ -100,6 +100,21 @@ def test_start_calibrates_the_floor_and_uses_the_pi_model():
     assert PiAutopilotSession(FakeClient(guard=False)).start()["run_id"]
 
 
+def test_start_warns_when_the_trim_differs_from_the_record(monkeypatch):
+    client, said = FakeClient(), []
+    status = client.get_status_sync()
+    status.calibration = "trim"
+    monkeypatch.setattr(client, "get_status_sync", lambda: status)
+    monkeypatch.setattr(
+        "src.e2e.pi_autopilot.calibration_note", lambda trim: f"{trim} が記録と違います"
+    )
+    session = PiAutopilotSession(client)
+    session.notifier.out = said.append
+    session.start()
+    assert said == ["[BODY] trim が記録と違います"]
+    assert client.started  # 知らせるだけで、走行は止めない
+
+
 def test_step_reports_when_the_pi_ended_the_run():
     client = FakeClient()
     session = PiAutopilotSession(client)

@@ -8,6 +8,8 @@ import pytest
 
 from src.gui.web import server
 from src.gui.web.jobs import JobManager, produced_path
+from src.llm_eval import FIXED_STATUS
+from src.models import RobotStatus
 from src.workflows import WORKFLOWS, WORKFLOWS_BY_ID, Workflow
 
 
@@ -157,6 +159,19 @@ def test_robot_offline_and_emergency_stop(running):
     status, body = request(port, "POST", "/api/robot/emergency_stop", {})
     assert status == 200 and json.loads(body)["ok"] is True
     assert robot.calls == ["estop"]
+
+
+def test_robot_status_says_when_the_trim_differs_from_the_record(running, monkeypatch):
+    app, port, robot = running
+    status = RobotStatus.model_validate(
+        {**FIXED_STATUS, "calibration": {"dir_servo_offset": 6, "motor_balance": 20}}
+    )
+    monkeypatch.setattr(robot, "get_status_sync", lambda: status, raising=False)
+    monkeypatch.setattr(
+        "src.gui.web.server.calibration_note", lambda trim: f"車は {trim.motor_balance}"
+    )
+    body = json.loads(request(port, "GET", "/api/robot/status")[1])
+    assert body["online"] is True and body["calibration_note"] == "車は 20"
 
 
 def test_workflow_ids_are_unique_and_known():

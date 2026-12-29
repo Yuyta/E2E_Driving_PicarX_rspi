@@ -133,7 +133,7 @@ pub struct Picarx {
     left_reverse: bool,
     right_reverse: bool,
     /// 左右の後輪の速さの差の補正（%）。`MOTOR_BALANCE` で設定する
-    motor_balance: i32,
+    pub motor_balance: i32,
 
     // GPIOのみを使う。測定中にI2C(モーター)を止めないようロックを分ける
     ultrasonic: Arc<Mutex<Ultrasonic>>,

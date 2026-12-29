@@ -38,6 +38,7 @@ from src.e2e.end_reasons import end_reason_text
 from src.e2e.intent import INTENT_ANY, INTENTS
 from src.e2e.places.floor import calibrated_baseline, check_floor
 from src.e2e.places.graph import PlaceError, PlaceStore
+from src.e2e.registry.body import calibration_note
 from src.e2e.sound import beep
 from src.models import DRIVE_SPEED, DriveDirection
 from src.picarx_client.client import AutopilotError, PicarxClient
@@ -162,6 +163,9 @@ class PiAutopilotSession:
             self.client.autopilot_stop_sync(intervention=False)
         status = self.client.get_status_sync()
         self.cliff_guard = status.cliff.guard_enabled
+        note = calibration_note(getattr(status, "calibration", None))
+        if note:
+            self.notifier.out(f"[BODY] {note}")
         if status.cliff.guard_enabled:
             self.client.calibrate_floor_sync()
             self._compare_floor()

@@ -272,6 +272,7 @@ label.check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer;
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; border: 1px solid var(--hair); background: var(--surface); color: var(--ink-2); white-space: nowrap; }
 .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .pill.good .dot { background: var(--good); }
+.pill.warn .dot { background: var(--warn); }
 .pill.bad .dot { background: var(--bad); }
 .badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; border: 1px solid transparent; }
 .badge.stage-candidate { background: var(--surface-2); color: var(--ink-2); border-color: var(--hair); }

@@ -34,6 +34,7 @@ import httpx
 import numpy as np
 
 from src.e2e.motion.monitor import CommandState, MotionMonitor, load_motion_config
+from src.e2e.registry.body import calibration_note
 from src.models import DriveDirection
 from src.picarx_client.client import PicarxClient
 
@@ -160,6 +161,7 @@ def run_scenario(
     records: List[dict] = []
     stopped_by_check = False
     refused = None
+    calibration = None
 
     detail = f"、速度 {speed}、舵 {steer:+d}°" if moving else ""
     print(f"場面: {scenario}、{seconds:.0f} 秒{detail}")
@@ -188,6 +190,7 @@ def run_scenario(
                 state.move(speed, MOVE_TTL_MS / 1000.0, time.time())
 
             status = client.get_status_sync()
+            calibration = getattr(status, "calibration", None)
             distance = None if status.sensors.distance.far else status.sensors.distance.cm
             now = time.time()
             update = monitor.update(frame, now, distance, state.at(now))
@@ -236,11 +239,16 @@ def run_scenario(
     summary = summarize(records, scenario, speed if moving else 0, steer if moving else 0)
     summary["stopped_by_check"] = stopped_by_check
     summary["refused"] = refused
+    # 補正の値で曲がり方が変わるので、後から比べられるように残す
+    summary["calibration"] = calibration.model_dump() if calibration else None
     summary["config"] = {
         "hfov_deg": tracker.deg_per_px * 160,
         "moving_px_s": tracker.moving_px_s,
         "interval_s": tracker.interval_s,
     }
+    note = calibration_note(calibration)
+    if note:
+        print(f"⚠ {note}")
     return {"summary": summary, "records": records}
 
 

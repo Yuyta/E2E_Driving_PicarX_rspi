@@ -1726,9 +1726,10 @@ async function pollRobot(once) {
     if (r.online) {
       const st = r.status;
       const bat = st.sensors?.battery?.voltage;
-      pill.className = `pill ${st.emergency_stop ? "bad" : "good"}`;
-      pill.replaceChildren(h("span", { class: "dot" }), st.emergency_stop ? "Pi 緊急停止中" : `Pi 接続中${bat ? `・${fmt(bat, 2)}V` : ""}`);
-      pill.title = `モード ${st.mode}`;
+      const note = r.calibration_note;
+      pill.className = `pill ${st.emergency_stop ? "bad" : note ? "warn" : "good"}`;
+      pill.replaceChildren(h("span", { class: "dot" }), st.emergency_stop ? "Pi 緊急停止中" : `Pi 接続中${bat ? `・${fmt(bat, 2)}V` : ""}${note ? "・補正が記録と違う" : ""}`);
+      pill.title = `モード ${st.mode}${note ? `\n${note}` : ""}`;
     } else {
       pill.className = "pill neutral";
       pill.replaceChildren(h("span", { class: "dot" }), "Pi 未接続");

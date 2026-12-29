@@ -207,6 +207,13 @@ class GyroStatus(BaseModel):
     trim_deg: int = 0
 
 
+class CalibrationStatus(BaseModel):
+    """Pi が起動の時に読んだ補正の値。項目の名前は `configs/body.toml` の `calibration` と同じ"""
+
+    dir_servo_offset: int
+    motor_balance: int
+
+
 class RobotStatus(BaseModel):
     """`/api/status` の応答"""
 
@@ -222,6 +229,7 @@ class RobotStatus(BaseModel):
     # 古い Pi のバイナリは返さない
     audio: AudioStatus = AudioStatus()
     gyro: GyroStatus = GyroStatus()
+    calibration: Optional[CalibrationStatus] = None
     latest_event_id: int
 
 

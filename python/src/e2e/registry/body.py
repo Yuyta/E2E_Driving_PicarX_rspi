@@ -130,6 +130,36 @@ def current(versions: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     return version_at(versions, datetime.now())
 
 
+CALIBRATION_NAMES = {
+    "dir_servo_offset": "前輪の舵の中心（DIR_SERVO_OFFSET）",
+    "motor_balance": "後輪の左右の差（MOTOR_BALANCE）",
+}
+
+
+def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
+    """車が使っている補正の値（`/api/status` の `calibration`）が、今の版の記録と違えば、その説明。
+
+    同じ時と、比べられない時（古い走行サーバー、記録がない）は None。2026-12-29 に、記録が 0 の
+    `MOTOR_BALANCE` が車では 20 のままだったと分かった
+    """
+    if actual is None:
+        return None
+    try:
+        version = current(load_versions(path))
+    except BodyError as exc:
+        return f"車体の版の記録を読めません: {exc}"
+    if version is None:
+        return None
+    wrong = [
+        f"{name}は記録が {version['calibration'][key]}、車は {getattr(actual, key)}"
+        for key, name in CALIBRATION_NAMES.items()
+        if key in version["calibration"] and version["calibration"][key] != getattr(actual, key)
+    ]
+    if not wrong:
+        return None
+    return f"車の補正が、車体の版 {version['id']} の記録と違います: {'、'.join(wrong)}"
+
+
 def snapshot(version: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """記録に残す形（版の id と中身のハッシュ、構成と校正の写し）"""
     if version is None:

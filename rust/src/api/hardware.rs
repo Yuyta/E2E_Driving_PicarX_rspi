@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::api::handlers::RobotHardware;
-use crate::api::models::DriveDirection;
+use crate::api::models::{CalibrationStatus, DriveDirection};
 use crate::picarx::Picarx;
 use crate::sensor_monitor::{SensorMonitor, SensorSnapshot};
 use crate::tts::{detect_language, generate_tts_file};
@@ -13,11 +13,17 @@ pub struct PiCarHardware {
     sensor_monitor: SensorMonitor,
     /// 発話を止めるたびに増やす。生成中だった音声を再生しないために使う
     speech_epoch: AtomicU64,
+    /// 起動した後は変わらないので、状態を聞かれるたびに車体のロックを待たない
+    calibration: CalibrationStatus,
 }
 
 impl PiCarHardware {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let px = Picarx::new()?;
+        let calibration = CalibrationStatus {
+            dir_servo_offset: px.dir_offset,
+            motor_balance: px.motor_balance,
+        };
         let px = Arc::new(Mutex::new(px));
         let sensor_monitor = SensorMonitor::spawn(Arc::clone(&px));
 
@@ -25,6 +31,7 @@ impl PiCarHardware {
             px,
             sensor_monitor,
             speech_epoch: AtomicU64::new(0),
+            calibration,
         })
     }
 
@@ -37,6 +44,10 @@ impl PiCarHardware {
 }
 
 impl RobotHardware for PiCarHardware {
+    fn calibration(&self) -> Option<CalibrationStatus> {
+        Some(self.calibration)
+    }
+
     fn drive(&self, direction: DriveDirection, speed: i32) -> Result<(), String> {
         let mut car = self.car();
         let result = match direction {
