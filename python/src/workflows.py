@@ -117,6 +117,7 @@ WORKFLOWS = (
             ("静止", "run --scenario still"),
             ("直進（車体が動く）", "run --scenario forward --i-understand-the-car-will-move"),
             ("校正", "calibrate"),
+            ("舵の効きを記録から比べる", "steering"),
         ),
         id="m3_check",
     ),

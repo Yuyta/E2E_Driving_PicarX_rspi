@@ -7,6 +7,7 @@ M3「指令と実際の動きの食い違い」を実機で計測し、しきい
     uv run python -m src.e2e.m3_check run --scenario still
     uv run python -m src.e2e.m3_check run --scenario forward --i-understand-the-car-will-move
     uv run python -m src.e2e.m3_check calibrate --still <記録> --moving <記録> ...
+    uv run python -m src.e2e.m3_check steering   # 舵が効いているかを、記録から比べる
 
 場面:
     still    止めたまま（雑音の大きさ）
@@ -337,6 +338,117 @@ def calibrate(args) -> int:
     return 0
 
 
+STEER_STRONG_DEG = 20  # これ以上切った記録で、その側へ曲がれるかを見る
+STEER_WORKS_DPS_PER_DEG = 0.25  # 2026-11 の実機は、30° で毎秒 約16°（1° あたり 約0.5）
+TRIM_MAX_DEG = 10  # これより大きい直しは、舵の中心ではなく機械の問題とみなす
+
+
+def steering_records(directory: Path) -> List[Dict]:
+    """速さ45以上で前へ走った計測を、日付、舵、曲がる速さの中央値にする"""
+    found = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            summary = json.loads(path.read_text(encoding="utf-8"))["summary"]
+            rate = summary["yaw_rate_dps"]["p50"]
+            usable = (
+                summary["scenario"] in ("forward", "left", "right")
+                and summary["speed"] >= 45
+                and summary["samples"] >= 5
+                and summary["image_valid_ratio"] >= 0.5
+            )
+            steer = summary["steering_deg"]
+        except (ValueError, KeyError, TypeError):  # speed_check など、形の違う記録
+            continue
+        if usable and rate is not None:
+            found.append(
+                {
+                    "day": path.name[:8],
+                    "steer": steer,
+                    "rate": rate,
+                    "stuck": "no_motion" in summary["flags"],
+                    "calibration": summary.get("calibration"),
+                }
+            )
+    return found
+
+
+def judge_steering(records: List[Dict]) -> List[str]:
+    """同じ日の同じ補正の記録から、舵が効いているかと、舵の中心の直し方を返す。値は書き換えない"""
+    by_steer: Dict[int, List[float]] = {}
+    for record in records:
+        by_steer.setdefault(record["steer"], []).append(record["rate"])
+    rates = {steer: statistics.median(values) for steer, values in by_steer.items()}
+    if 0 not in rates:
+        return ["舵0の記録がないので、判断できません"]
+    lines, works = [], True
+    for side, sign in (("右", 1), ("左", -1)):
+        strong = [s for s in rates if s * sign >= STEER_STRONG_DEG]
+        if not strong:
+            lines.append(f"{side}へ {STEER_STRONG_DEG}° 以上切った記録がありません")
+            works = False
+            continue
+        gain = statistics.median((rates[s] - rates[0]) / s for s in strong)
+        # 切った側へ実際に曲がったかも見る（舵0での寄りが大きいと、効いていても曲がれない）
+        turned = statistics.median(rates[s] * sign for s in strong) > 0
+        ok = gain >= STEER_WORKS_DPS_PER_DEG
+        works = works and ok
+        text = "効いています" if ok else "効きが弱いです"
+        if not turned:
+            text += f"。{side}へ切っても{side}へ曲がっていません"
+        lines.append(f"{side}: 1° あたり {gain:+.2f}°/s、{text}")
+    stuck = sum(r["stuck"] for r in records)
+    if stuck:
+        lines.append(
+            f"{len(records)}回のうち {stuck}回に、前進の指令なのに画像が動かない時がありました"
+        )
+    if not works or stuck * 2 > len(records):
+        lines.append("舵の中心は提案しません。前輪の向きと回り、床の引っかかりを先に見てください")
+        return lines
+    slope, offset = np.polyfit(list(rates), list(rates.values()), 1)
+    delta = round(-offset / slope)
+    trim = records[-1]["calibration"]
+    if abs(delta) > TRIM_MAX_DEG:
+        lines.append(
+            f"まっすぐ走る舵が {delta:+d}° もずれています。前輪とサーボの取り付けを見てください"
+        )
+    elif delta == 0:
+        lines.append("舵の中心は合っています")
+    elif trim is None:
+        lines.append(
+            f"まっすぐ走る舵は {delta:+d}° です（補正の値の記録がないので、提案はしません）"
+        )
+    else:
+        now = trim["dir_servo_offset"]
+        lines.append(f"提案: DIR_SERVO_OFFSET を {now} から {now + delta} にする")
+    return lines
+
+
+def steering_report(directory: Path = OUTPUT_DIR) -> int:
+    records = steering_records(directory)
+    if not records:
+        print("使える記録がありません（run --scenario forward --steer 0 / 30 / -30 で計測する）")
+        return 1
+    # 補正を変えた前と後は、別の車として比べる
+    groups: Dict[str, List[Dict]] = {}
+    for r in records:
+        trim = r["calibration"]
+        day = f"{r['day'][:4]}-{r['day'][4:6]}-{r['day'][6:]}"
+        name = (
+            f"舵の中心 {trim['dir_servo_offset']}、左右の差 {trim['motor_balance']}"
+            if trim
+            else "補正の値の記録なし"
+        )
+        groups.setdefault(f"{day}（{name}）", []).append(r)
+    for title, today in groups.items():
+        print(f"\n{title} {len(today)}回")
+        for steer in sorted({r["steer"] for r in today}):
+            values = [r["rate"] for r in today if r["steer"] == steer]
+            print(f"  舵 {steer:+3d}°: {statistics.median(values):+6.1f}°/s（{len(values)}回）")
+        for line in judge_steering(today):
+            print(f"  {line}")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -365,9 +477,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     cal.add_argument("--straight", help="forward の記録（舵0での曲がり癖）")
     cal.add_argument("--wall", help="壁へ向かって forward した記録（速度の校正）")
 
+    sub.add_parser("steering", help="舵が効いているかを、記録から日ごとに比べる（車は動かない）")
+
     args = parser.parse_args(argv)
     if args.command == "calibrate":
         return calibrate(args)
+    if args.command == "steering":
+        return steering_report()
 
     if args.scenario in MOVING and not args.i_understand_the_car_will_move:
         parser.error(

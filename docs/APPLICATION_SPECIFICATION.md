@@ -490,7 +490,7 @@ GUIから以下の操作を実行できる。
 | POST | `/api/drive/emergency_stop/reset` | 緊急停止の解除 |
 | GET | `/api/sensor/ultrasonic` | 超音波距離取得。不明な時は 503。反射が戻らない時は 343.0 |
 | POST | `/api/safety/calibrate` | 今いる床で段差の閾値を校正する。走行中は 409、段差と区別できない値なら 422 |
-| GET | `/api/status` | 電池、センサー（古い値は `null`）、走行モード、走れない理由、反射ループ、カメラ、発話中か（`audio.speaking`）、ジャイロ（`gyro`。付いていなければ `present` が `false`） |
+| GET | `/api/status` | 電池、センサー（古い値は `null`）、走行モード、走れない理由、反射ループ、カメラ、発話中か（`audio.speaking`）、ジャイロ（`gyro`。付いていなければ `present` が `false`）、起動の時に読んだ補正の値（`calibration`。実機でなければ `null`）。補正の値が `configs/body.toml` の今の版と違えば、Control Center の接続の表示、自律走行の開始、`m3_check` で知らせる |
 | GET | `/api/events?after=<id>` | 安全イベント（直近256件）。反射ループの停止には検知から停止までの時間を含む |
 | GET | `/api/health` | Pi の自己診断: 走行を止めている理由（`fault`）、電池の段階（`battery`: `unknown`、`ok`、`low`、`empty`）、注意（`warnings`）、測った値（`sample`。測れない値は `null`）、PC からの最後の要求からの時間（§2.3） |
 | GET | `/api/sensor/grayscale` | グレースケール取得。不明な時は 503 |
