@@ -42,7 +42,9 @@ SIDES = {"左": 1, "右": -1}  # 右へ切ると左が外側になり、左の�
 def image_motion(records: List[Dict]) -> float:
     flows = [r["motion"]["edge_flow_px_s"] for r in records if r["t"] > SETTLE_S]
     if len(flows) < MIN_FRAMES:
-        raise RuntimeError("画像が足りず、測れませんでした。PC の重い処理が終わってからやり直してください")
+        raise RuntimeError(
+            "画像が足りず、測れませんでした。PC の重い処理が終わってからやり直してください"
+        )
     return round(float(np.percentile(flows, 75)), 1)
 
 
