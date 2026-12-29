@@ -14,6 +14,7 @@ import statistics
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from typing import Dict, List, Optional
 
 import httpx
@@ -22,18 +23,19 @@ import numpy as np
 from src.e2e.deploy.pi import resolve_host, resolve_pi_bin
 from src.e2e.deploy.pi_server import ssh_command, start_script, stop_script
 from src.e2e.m3_check import run_scenario, save_result
-from src.models import DriveDirection
+from src.models import REASON_TEXT, DriveDirection
 from src.picarx_client.client import PicarxClient
 
 SPEED = 60
 STEER_DEG = 35  # 前輪の舵の上限。この舵で、外側は100%、内側はほぼ0になる
 SECONDS = 1.5
 ROUNDS = 2
+CAMERA_START_S = 8.0  # カメラの最初の画像を待つ時間の上限
 # 舵を切った時の揺れと、比べる前のコマがそろうまでの時間は数えない
 SETTLE_S = 0.9
 MIN_FRAMES = 6  # これより少ないコマでは判断しない（PC が忙しい時など）
 # 画像の動きの、上側4分の1の値。動いた後にすぐ止まることがあるので、真ん中の値では見落とす。
-# 実機（2026-12-29、6回ずつ）では、押せる輪が 7.9px/s 以上、押せない輪が 1.5px/s 以下
+# 実機（2026-12-29、30）では、押せる輪（7回）が 7.9px/s 以上、押せない輪（11回）が 1.5px/s 以下
 MOVED_PX_S = 5.0
 ONE_WHEEL = ("TURN_INNER_SLOWDOWN=250", "TURN_OUTER_BOOST=250")
 SIDES = {"左": 1, "右": -1}  # 右へ切ると左が外側になり、左の後輪だけが回る
@@ -91,10 +93,28 @@ def restart(host: str, pi_bin: str, settings=()) -> None:
             raise RuntimeError(done.stderr.decode("utf-8", "replace").strip()[-400:])
 
 
+@contextmanager
+def camera_running(client):
+    """カメラを先に動かしておく。起動し直した直後は最初の画像まで約1秒かかり、1回目が測れない"""
+    stream = client.open_camera_stream().start()
+    try:
+        if stream.wait_for_frame(timeout=CAMERA_START_S) is None:
+            raise RuntimeError(f"カメラの画像が届きません: {stream.last_error or '理由は不明'}")
+        yield
+    finally:
+        stream.stop()
+
+
 def measure(client, side: str) -> float:
     steer = SIDES[side]
     result = run_scenario(client, "forward", SPEED, steer * STEER_DEG, SECONDS)
     save_result(result, "wheel", f"{side}の後輪だけ")
+    refused = result["summary"]["refused"]
+    if refused:
+        reason = REASON_TEXT.get(getattr(refused, "value", refused), refused)
+        raise RuntimeError(
+            f"途中で前に進めなくなりました（{reason}）。前を 1m ほど空けてやり直してください"
+        )
     # 同じ輪で、少し短く下がって戻る
     client.steer_sync(steer * STEER_DEG)
     time.sleep(0.3)
@@ -132,9 +152,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             if client.get_status_sync().calibration.turn_inner_slowdown != 250:
                 raise RuntimeError("Pi の走行サーバーが古く、1輪ずつ回せません")
             client.calibrate_floor_sync()
-            for _ in range(ROUNDS):
-                for side in SIDES:
-                    motion[side].append(measure(client, side))
+            with camera_running(client):
+                for _ in range(ROUNDS):
+                    for side in SIDES:
+                        motion[side].append(measure(client, side))
         finally:
             restart(host, pi_bin)
             print("\n普段の設定に戻しました")

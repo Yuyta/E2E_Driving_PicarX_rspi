@@ -55,9 +55,29 @@ def test_it_does_not_start_when_the_car_is_not_ready(changes):
     assert wheel_check.refusal(status)
 
 
+class FakeStream:
+    last_error = "camera is off"
+
+    def __init__(self, frame):
+        self.frame, self.stopped = frame, False
+
+    def start(self):
+        return self
+
+    def wait_for_frame(self, timeout):
+        return self.frame
+
+    def stop(self):
+        self.stopped = True
+
+
 class FakeClient:
-    def __init__(self, inner=250):
+    def __init__(self, inner=250, frame="jpeg"):
         self.inner = inner
+        self.stream = FakeStream(frame)
+
+    def open_camera_stream(self):
+        return self.stream
 
     def get_status_sync(self):
         return SimpleNamespace(
@@ -70,6 +90,25 @@ class FakeClient:
 
     def calibrate_floor_sync(self):
         return True
+
+
+def test_the_camera_runs_before_the_first_measurement_and_is_released():
+    client = FakeClient()
+    with wheel_check.camera_running(client):
+        assert not client.stream.stopped
+    assert client.stream.stopped
+    dark = FakeClient(frame=None)
+    with pytest.raises(RuntimeError, match="camera is off"), wheel_check.camera_running(dark):
+        raise AssertionError("measured without a camera")
+    assert dark.stream.stopped
+
+
+def test_an_obstacle_during_the_run_is_named(monkeypatch):
+    result = {"summary": {"refused": "obstacle"}, "records": []}
+    monkeypatch.setattr(wheel_check, "run_scenario", lambda *args: result)
+    monkeypatch.setattr(wheel_check, "save_result", lambda *args: None)
+    with pytest.raises(RuntimeError, match="障害物が近い"):
+        wheel_check.measure(None, "右")
 
 
 @pytest.mark.parametrize("problem", [None, "old", "crash"])
