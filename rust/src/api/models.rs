@@ -199,6 +199,10 @@ pub struct CalibrationStatus {
     pub dir_servo_offset: i32,
     /// 左右の後輪の速さの差の補正（%、正なら右輪を遅くする）
     pub motor_balance: i32,
+    /// 曲がる時に内側の後輪を遅くする強さ（%、既定100）
+    pub turn_inner_slowdown: i32,
+    /// 曲がる時に外側の後輪を速くする強さ（%、既定0）
+    pub turn_outer_boost: i32,
 }
 
 #[derive(Debug, Clone, Serialize)]

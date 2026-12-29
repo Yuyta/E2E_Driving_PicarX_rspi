@@ -242,6 +242,8 @@ mod tests {
     const CALIBRATION: CalibrationStatus = CalibrationStatus {
         dir_servo_offset: 6,
         motor_balance: -10,
+        turn_inner_slowdown: 100,
+        turn_outer_boost: 0,
     };
 
     impl RobotHardware for MockHardware {
@@ -563,6 +565,7 @@ mod tests {
         assert!(status["blocked"]["forward"].is_null());
         assert_eq!(status["calibration"]["dir_servo_offset"], 6);
         assert_eq!(status["calibration"]["motor_balance"], -10);
+        assert_eq!(status["calibration"]["turn_inner_slowdown"], 100);
 
         app.send_move(FORWARD).await;
         let status = app.status().await;

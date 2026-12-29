@@ -133,6 +133,8 @@ def current(versions: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 CALIBRATION_NAMES = {
     "dir_servo_offset": "前輪の舵の中心（DIR_SERVO_OFFSET）",
     "motor_balance": "後輪の左右の差（MOTOR_BALANCE）",
+    "turn_inner_slowdown": "曲がる時の内側の減速（TURN_INNER_SLOWDOWN）",
+    "turn_outer_boost": "曲がる時の外側の増速（TURN_OUTER_BOOST）",
 }
 
 

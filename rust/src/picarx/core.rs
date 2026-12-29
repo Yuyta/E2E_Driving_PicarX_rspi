@@ -75,13 +75,58 @@ const WARMUP_TONE_VOLUME: f32 = 0.0;
 
 /// 舵角から左右の車輪の速度を決める。正の舵角は右折で、前進でも後退でも右が内側になる。
 /// 後輪にデフがないので、左右が同じ速さだと車体が曲がりにくい。
-/// 減速の割合は公式の picarx と同じ `(100 - |舵角|) / 100`。
-fn wheel_speeds(speed: i32, steer_angle: i32) -> (i32, i32) {
-    let inner = speed * (100 - steer_angle.abs().min(100)) / 100;
+/// 既定（`TurnPower::default`）の減速の割合は、公式の picarx と同じ `(100 - |舵角|) / 100`。
+fn wheel_speeds(speed: i32, steer_angle: i32, turn: TurnPower) -> (i32, i32) {
+    let angle = steer_angle.abs().min(100);
+    let inner = speed * (10_000 - angle * turn.inner_slowdown) / 10_000;
+    let outer = speed * (10_000 + angle * turn.outer_boost) / 10_000;
+    let outer = outer.clamp(-MOTOR_SPEED_MAX, MOTOR_SPEED_MAX);
     match steer_angle {
-        a if a > 0 => (speed, inner),
-        a if a < 0 => (inner, speed),
+        a if a > 0 => (outer, inner),
+        a if a < 0 => (inner, outer),
         _ => (speed, speed),
+    }
+}
+
+/// 曲がる時の、後輪の動力の配分。前輪の抵抗が大きい車では、内側を遅くするだけだと力が足りず、
+/// 曲がる前に止まる（2026-12-29、舵30°・速さ60 で、内側を29まで遅くすると動かなかった）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TurnPower {
+    /// 内側を遅くする強さ（%）。100 で舵角と同じ割合だけ遅くし、0 なら遅くしない
+    pub inner_slowdown: i32,
+    /// 外側を速くする強さ（%）。100 で舵角と同じ割合だけ速くし、0 なら速くしない
+    pub outer_boost: i32,
+}
+
+impl Default for TurnPower {
+    fn default() -> Self {
+        Self {
+            inner_slowdown: 100,
+            outer_boost: 0,
+        }
+    }
+}
+
+impl TurnPower {
+    /// 環境変数 (.env) の `TURN_INNER_SLOWDOWN` と `TURN_OUTER_BOOST`。数でなければ既定の値
+    fn load() -> Self {
+        let read = |name: &str, default: i32, max: i32| {
+            std::env::var(name)
+                .ok()
+                .and_then(|val| val.parse::<i32>().ok())
+                .unwrap_or(default)
+                .clamp(0, max)
+        };
+        let default = Self::default();
+        let turn = Self {
+            inner_slowdown: read("TURN_INNER_SLOWDOWN", default.inner_slowdown, 250),
+            outer_boost: read("TURN_OUTER_BOOST", default.outer_boost, 250),
+        };
+        println!(
+            "✓ Turn power: inner slowdown {}%, outer boost {}%",
+            turn.inner_slowdown, turn.outer_boost
+        );
+        turn
     }
 }
 
@@ -134,6 +179,7 @@ pub struct Picarx {
     right_reverse: bool,
     /// 左右の後輪の速さの差の補正（%）。`MOTOR_BALANCE` で設定する
     pub motor_balance: i32,
+    pub turn_power: TurnPower,
 
     // GPIOのみを使う。測定中にI2C(モーター)を止めないようロックを分ける
     ultrasonic: Arc<Mutex<Ultrasonic>>,
@@ -199,6 +245,7 @@ impl Picarx {
             left_reverse: false,
             right_reverse: true,
             motor_balance: Self::load_motor_balance(),
+            turn_power: TurnPower::load(),
             // Picarx::new()側で既にMCUリセット済みのため、ここでは再リセットしない
             ultrasonic: Arc::new(Mutex::new(Ultrasonic::new(false)?)),
             _audio_sink: audio_sink,
@@ -374,7 +421,7 @@ impl Picarx {
 
     /// `speed` が負なら後退する。現在の舵角に応じて内側の車輪を遅くする。失敗を呼び出し元へ返す。
     pub fn try_drive(&mut self, speed: i32) -> Result<(), Box<dyn std::error::Error>> {
-        let (left, right) = wheel_speeds(speed, self.dir_angle);
+        let (left, right) = wheel_speeds(speed, self.dir_angle, self.turn_power);
         let (left, right) = balance_wheels(left, right, self.motor_balance);
         self.try_set_wheels(left, right)
     }
@@ -631,7 +678,7 @@ impl Drop for Picarx {
 mod tests {
     use super::{
         MOTOR_TIMER_INDEX, MOTOR_TIMER_PRESCALER, REG_MOTOR1_PWM, REG_MOTOR2_PWM, REG_PWM_CH0,
-        REG_PWM_CH2, TIMER_PRESCALER, balance_wheels, pan_servo_angle, timer_prescaler,
+        REG_PWM_CH2, TIMER_PRESCALER, TurnPower, balance_wheels, pan_servo_angle, timer_prescaler,
         wheel_speeds,
     };
 
@@ -642,20 +689,47 @@ mod tests {
 
     #[test]
     fn straight_driving_keeps_both_wheels_equal() {
-        assert_eq!(wheel_speeds(50, 0), (50, 50));
-        assert_eq!(wheel_speeds(-50, 0), (-50, -50));
+        assert_eq!(wheel_speeds(50, 0, TurnPower::default()), (50, 50));
+        assert_eq!(wheel_speeds(-50, 0, TurnPower::default()), (-50, -50));
     }
 
     #[test]
     fn the_inner_wheel_slows_down_when_steering() {
-        assert_eq!(wheel_speeds(50, 30), (50, 35));
-        assert_eq!(wheel_speeds(50, -30), (35, 50));
+        assert_eq!(wheel_speeds(50, 30, TurnPower::default()), (50, 35));
+        assert_eq!(wheel_speeds(50, -30, TurnPower::default()), (35, 50));
     }
 
     #[test]
     fn the_inner_wheel_is_the_same_side_when_reversing() {
-        assert_eq!(wheel_speeds(-50, 30), (-50, -35));
-        assert_eq!(wheel_speeds(-50, -30), (-35, -50));
+        assert_eq!(wheel_speeds(-50, 30, TurnPower::default()), (-50, -35));
+        assert_eq!(wheel_speeds(-50, -30, TurnPower::default()), (-35, -50));
+    }
+
+    #[test]
+    fn the_outer_wheel_can_be_made_stronger_only_while_turning() {
+        let turn = TurnPower {
+            inner_slowdown: 0,
+            outer_boost: 150,
+        };
+        assert_eq!(wheel_speeds(60, 30, turn), (87, 60));
+        assert_eq!(wheel_speeds(60, -30, turn), (60, 87));
+        assert_eq!(wheel_speeds(-60, 30, turn), (-87, -60));
+        assert_eq!(wheel_speeds(60, 0, turn), (60, 60));
+        assert_eq!(wheel_speeds(0, 30, turn), (0, 0));
+    }
+
+    #[test]
+    fn turn_power_never_exceeds_the_motor_range_or_reverses_a_wheel_by_default() {
+        let strong = TurnPower {
+            inner_slowdown: 100,
+            outer_boost: 250,
+        };
+        assert_eq!(wheel_speeds(100, 35, strong), (100, 65));
+        assert_eq!(wheel_speeds(-100, 35, strong), (-100, -65));
+        for angle in 0..=35 {
+            let (outer, inner) = wheel_speeds(50, angle, TurnPower::default());
+            assert!(inner > 0 && outer == 50);
+        }
     }
 
     /// 2026-12-29 に実機で、右へ20°の指示でカメラが左へ約20°動いた。中心の補正は −20
