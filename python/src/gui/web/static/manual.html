@@ -333,7 +333,7 @@
       <li>「全部測り終わりました」と話したら、PC の近くへ戻します。<code>run</code> の画面を開いたままなら、つながり次第、自動で受け取ります。閉じた時は <code>fetch</code> を実行します。</li>
     </ol>
     <p>受け取った画像は1枚ずつ照合し、PC に保存した物が Pi の物と同じと確かめられた部屋だけ、Pi の一時データを消します。途中で切れたり、照合に合わなかったりした部屋は Pi に残るので、もう一度 <code>fetch</code> できます。画像は PC の <code>data/places/images</code> に入り、<a href="#/manual?s=gui-places">場所の画像集め</a>と同じように検証できます。</p>
-    <p>測っている間は車の電源を切らないでください。切れても、写し終えた場所の分は残ります。</p>
+    <p>先に電池を充電し、測っている間は車の電源を切らないでください。切れても、写し終えた場所の分は残ります。その時は、PC の近くで電源を入れ、走行サーバーを起動してから <code>fetch</code> を実行します（<code>run</code> の画面は、そのままでも受け取ります）。</p>
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>run &lt;部屋の名前&gt; …</code></td><td>測り始めて、戻るのを待って受け取る。名前を並べると、続けて測る（5部屋まで）</td><td>—</td></tr>
       <tr><td><code>fetch</code> / <code>status</code> / <code>stop</code></td><td>受け取るだけ / 様子を見る / 途中でやめる（写した分は残る）</td><td><code>fetch</code></td></tr>
