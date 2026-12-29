@@ -1,4 +1,5 @@
 use crate::picarx::ultrasonic::Ultrasonic;
+use rodio::cpal::BufferSize;
 use rodio::cpal::traits::HostTrait;
 use rodio::source::{SineWave, Source};
 use rodio::{Decoder, Device, DeviceSinkBuilder, DeviceTrait, MixerDeviceSink, Player};
@@ -215,7 +216,10 @@ impl Picarx {
 
         let audio_device = Self::find_audio_device()?;
 
-        let builder = DeviceSinkBuilder::from_device(audio_device)?;
+        // rodio は 2048 に固定して頼むが、車の音の部品が受け付けるのは 1114〜1115 だけなので、
+        // 大きさは機器に任せる（cpal 0.18 からは、範囲の外だと開けない。2026-12-29 に実機で確認）
+        let builder =
+            DeviceSinkBuilder::from_device(audio_device)?.with_buffer_size(BufferSize::Default);
         // rodio の表示だけでは「OS の理由で開けない」としか出ないので、元の理由も出す
         let mut audio_sink = builder
             .open_stream()
