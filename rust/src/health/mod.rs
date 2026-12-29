@@ -152,7 +152,11 @@ pub fn tick(
         verdict,
     };
     state.safety().set_body_fault(verdict.fault);
-    let (silent, seen) = state.health.pc_silent(now);
+    let (mut silent, seen) = state.health.pc_silent(now);
+    // 離れた部屋を測っている間は、PC とつながらないのが普通なので、合図の声に重ねて知らせない
+    if state.survey.is_running() {
+        silent = Duration::ZERO;
+    }
     notices.step(now, verdict, silent, seen)
 }
 

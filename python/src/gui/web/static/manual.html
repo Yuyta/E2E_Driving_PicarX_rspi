@@ -323,6 +323,28 @@
     </tbody></table>
   </div>
 
+  <div class="tool" id="tool-place_survey">
+    <h4>離れた部屋を測る <code>src.e2e.places.survey</code></h4>
+    <p class="when"><b>使う場面</b>: PC と通信が届かない部屋の、画像と床の値を集める。車だけで測って SD カードにため、PC の近くへ戻った時に受け取ります。車輪は動きません（カメラが左右に動きます）。</p>
+    <ol>
+      <li>PC の近くで <code>run 寝室 --teach</code> を実行します（<code>--teach</code> は初めての部屋だけ）。車が「寝室を6か所測ります」と話します。聞こえない時は、離れる前に止めて音を確かめてください。</li>
+      <li>60秒のうちに部屋へ運び、床に置きます。「写します。動かさないでください」の後、カメラが左・正面・右を向いて3枚写します。</li>
+      <li>「次の場所へ動かしてください」で、20秒のうちに1〜2m 動かして置き直します。持ち上げたままだと、最長30秒待ってから写します。「暗くてよく写りません」と話したら、明かりをつけてください。</li>
+      <li>「全部測り終わりました」と話したら、PC の近くへ戻します。<code>run</code> の画面を開いたままなら、つながり次第、自動で受け取ります。閉じた時は <code>fetch</code> を実行します。</li>
+    </ol>
+    <p>受け取った画像は1枚ずつ照合し、PC に保存した物が Pi の物と同じと確かめられた部屋だけ、Pi の一時データを消します。途中で切れたり、照合に合わなかったりした部屋は Pi に残るので、もう一度 <code>fetch</code> できます。画像は PC の <code>data/places/images</code> に入り、<a href="#/manual?s=gui-places">場所の画像集め</a>と同じように検証できます。</p>
+    <p>先に電池を充電し、測っている間は車の電源を切らないでください。切れても、写し終えた場所の分は残ります。その時は、PC の近くで電源を入れ、走行サーバーを起動してから <code>fetch</code> を実行します（<code>run</code> の画面は、そのままでも受け取ります）。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>run &lt;部屋の名前&gt; …</code></td><td>測り始めて、戻るのを待って受け取る。名前を並べると、続けて測る（5部屋まで）</td><td>—</td></tr>
+      <tr><td><code>fetch</code> / <code>status</code> / <code>stop</code></td><td>受け取るだけ / 様子を見る / 途中でやめる（写した分は残る）</td><td><code>fetch</code></td></tr>
+      <tr><td><code>--teach</code></td><td>まだ教えていない名前を、新しい部屋として覚える（<code>run</code>）</td><td>覚えない</td></tr>
+      <tr><td><code>--unknown</code></td><td>教えない部屋として写す（見分けの試験用。<code>run</code>）</td><td>なし</td></tr>
+      <tr><td><code>--spots</code></td><td>1部屋で写す場所の数（1〜20）</td><td><code>6</code></td></tr>
+      <tr><td><code>--first_wait</code></td><td>部屋へ運ぶ時間（秒、5〜600）</td><td><code>60</code></td></tr>
+      <tr><td><code>--next_wait</code></td><td>次の場所へ動かす時間（秒、5〜120）</td><td><code>20</code></td></tr>
+    </tbody></table>
+  </div>
+
   <div class="tool" id="tool-body_show">
     <h4>車体の版の一覧 <code>src.e2e.registry.body show</code></h4>
     <p class="when"><b>使う場面</b>: 登録した車体の版（装備と校正）と、今使っている版を確かめる。Control Center の「車体」の画面と同じ内容です。引数は <code>show</code> だけです。</p>

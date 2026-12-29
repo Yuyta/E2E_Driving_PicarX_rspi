@@ -36,6 +36,10 @@ class CameraPanError(RuntimeError):
     """Pi がカメラを振る要求を受け付けなかった（理由は Pi の説明）"""
 
 
+class SurveyError(RuntimeError):
+    """Pi だけで部屋を測る機能の要求を、Pi が受け付けなかった（理由は Pi の説明）"""
+
+
 class PicarxClient:
     """Raspberry Pi (Rust APIサーバー) と通信する非同期クライアント"""
 
@@ -274,6 +278,40 @@ class PicarxClient:
         resp = self._sync().get(f"{self.base_url}/api/health")
         resp.raise_for_status()
         return HealthReport.model_validate(resp.json())
+
+    # --- PC から離れた部屋を Pi だけで測る（src/e2e/places/survey.py） ---
+
+    def _survey_sync(self, method: str, path: str = "", **kwargs) -> httpx.Response:
+        resp = self._sync().request(method, f"{self.base_url}/api/survey{path}", **kwargs)
+        if resp.status_code == 200:
+            return resp
+        try:
+            message = resp.json().get("message")
+        except (ValueError, AttributeError):
+            message = None  # 窓口がない古いサーバーは、空の 404 を返す
+        if resp.status_code == 404 and message is None:
+            raise SurveyError("Pi のサーバーが古く、離れた部屋を測れません。入れ替えてください")
+        raise SurveyError(message or f"HTTP {resp.status_code}")
+
+    def survey_status_sync(self) -> dict:
+        """測っている様子（`active`）と、PC がまだ受け取っていない記録（`stored`）"""
+        return self._survey_sync("GET").json()
+
+    def start_survey_sync(self, plan: dict) -> dict:
+        return self._survey_sync("POST", "/start", json=plan).json()
+
+    def stop_survey_sync(self) -> dict:
+        """途中でやめる。写した分は Pi に残る"""
+        return self._survey_sync("POST", "/stop").json()
+
+    def survey_file_sync(self, survey_id: str, file: Optional[str] = None) -> bytes:
+        """記録の `survey.json`（`file` を省いた時）か、画像"""
+        path = f"/{survey_id}" + (f"/{file}" if file else "")
+        return self._survey_sync("GET", path).content
+
+    def remove_survey_sync(self, survey_id: str, sha256: str) -> None:
+        """受け取った記録を Pi から消す。`survey.json` のハッシュが違えば Pi が断る"""
+        self._survey_sync("DELETE", f"/{survey_id}", params={"sha256": sha256})
 
     def get_events_sync(self, after: int = 0) -> EventsResponse:
         resp = self._sync().get(f"{self.base_url}/api/events", params={"after": after})

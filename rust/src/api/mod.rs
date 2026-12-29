@@ -2,6 +2,7 @@ pub mod autopilot;
 pub mod handlers;
 pub mod hardware;
 pub mod models;
+pub mod survey;
 
 use crate::api::handlers::{
     AppState, RobotHardware, calibrate_floor, calibrate_handler, emergency_stop_handler,
@@ -17,6 +18,7 @@ use crate::rpi_camera::{CameraHub, spawn_camera_supervisor};
 use crate::safety::SafetyController;
 use crate::safety::reflex::spawn_reflex_loop;
 use crate::sensor_monitor::{SensorSnapshot, Timed};
+use crate::survey::Survey;
 use axum::{
     Router, middleware,
     routing::{get, post},
@@ -57,6 +59,14 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/autopilot/intent", post(autopilot::intent_handler))
         .route("/api/autopilot/status", get(autopilot::status_handler))
         .route("/api/autopilot/model", get(autopilot::model_handler))
+        .route("/api/survey", get(survey::status_handler))
+        .route("/api/survey/start", post(survey::start_handler))
+        .route("/api/survey/stop", post(survey::stop_handler))
+        .route(
+            "/api/survey/{id}",
+            get(survey::manifest_handler).delete(survey::remove_handler),
+        )
+        .route("/api/survey/{id}/{file}", get(survey::image_handler))
         .layer(middleware::from_fn_with_state(state.clone(), require_token))
         .with_state(state)
 }
@@ -147,6 +157,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
         health: Health::default(),
         recorder: Recorder::from_env(),
         gyro: Gyro::default(),
+        survey: Survey::from_env(),
     });
     spawn_reflex_loop(Arc::clone(&state))?;
     if is_real {
@@ -186,6 +197,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
             if let Err(error) = state.stop_motors() {
                 eprintln!("⚠ 終了時の停止に失敗しました: {error}");
             }
+            state.survey.stop();
             state.recorder.finish(&state);
         }
     }
@@ -302,6 +314,7 @@ mod tests {
         router: Router,
         sensors: Arc<Mutex<MockSensors>>,
         counters: Arc<Counters>,
+        surveys: tempfile::TempDir,
     }
 
     impl TestApp {
@@ -311,6 +324,7 @@ mod tests {
                 floor: Some(FLOOR),
             }));
             let counters = Arc::new(Counters::default());
+            let surveys = tempfile::tempdir().unwrap();
             let mut safety = SafetyController::new(true);
             safety
                 .set_cliff(CliffCalibration::from_samples(&[FLOOR; CALIBRATION_SAMPLES]).unwrap());
@@ -329,8 +343,13 @@ mod tests {
                 health: Health::default(),
                 recorder: Recorder::new(std::env::temp_dir().join("picarx-test-clips")),
                 gyro: Gyro::default(),
+                survey: Survey::with_second(
+                    surveys.path().to_path_buf(),
+                    Duration::from_millis(20),
+                ),
             });
             Self {
+                surveys,
                 router: create_router(Arc::clone(&state)),
                 state,
                 sensors,
@@ -1064,5 +1083,250 @@ mod tests {
         read_gyro(&app, &mut gyro, &mut t, -12.0, 60);
         assert!(app.counters.steers.lock().unwrap().is_empty());
         assert_eq!(app.state.gyro.status().turn_rate_dps, Some(-14.0));
+    }
+
+    // ---------------------------------------------------------------- 離れた部屋を測る
+
+    /// 5ミリ秒ごとに違う画像を出し続ける。捨てると止まる
+    struct FakeCamera(Arc<AtomicBool>);
+
+    impl FakeCamera {
+        fn start(app: &TestApp) -> Self {
+            Self::showing(app, |n| format!("jpeg {n}").into_bytes())
+        }
+
+        fn showing(app: &TestApp, jpeg: impl Fn(u32) -> Vec<u8> + Send + 'static) -> Self {
+            let on = Arc::new(AtomicBool::new(true));
+            let (camera, running) = (Arc::clone(&app.state.camera), Arc::clone(&on));
+            std::thread::spawn(move || {
+                let mut n = 0;
+                while running.load(Ordering::SeqCst) {
+                    n += 1;
+                    camera.publish(jpeg(n));
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            Self(on)
+        }
+    }
+
+    impl Drop for FakeCamera {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+
+    impl TestApp {
+        async fn start_survey(&self, places: &str, spots: u32) -> (StatusCode, serde_json::Value) {
+            let body = format!(
+                r#"{{"places":{places},"spots":{spots},"first_wait_sec":5,"next_wait_sec":5}}"#
+            );
+            self.request("POST", "/api/survey/start", Some(&body)).await
+        }
+
+        async fn survey_until(
+            &self,
+            done: impl Fn(&serde_json::Value) -> bool,
+        ) -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let status = self.request("GET", "/api/survey", None).await.1;
+                if done(&status) {
+                    return status;
+                }
+                assert!(Instant::now() < deadline, "{status}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+
+        async fn bytes(&self, uri: &str) -> (StatusCode, Vec<u8>) {
+            let request = Request::builder()
+                .uri(uri)
+                .header("authorization", format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap();
+            let response = self.router.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            (status, bytes.to_vec())
+        }
+    }
+
+    fn sha256(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    fn idle(status: &serde_json::Value) -> bool {
+        status["active"].is_null()
+    }
+
+    const TWO_ROOMS: &str = r#"[{"id":"p001","name":"部屋1"},{"name":"部屋2"}]"#;
+    const ONE_ROOM: &str = r#"[{"id":"p001","name":"部屋1"}]"#;
+
+    #[tokio::test]
+    async fn rooms_are_surveyed_without_the_pc_and_kept_until_the_pc_has_the_same_files() {
+        let app = TestApp::new(30.0);
+        let _camera = FakeCamera::start(&app);
+        let cliff = app.state.safety().cliff();
+        let (status, body) = app.start_survey(TWO_ROOMS, 1).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["active"]["place_name"], "部屋1");
+        // 2つ目は受け付けない
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::CONFLICT);
+
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["last_error"], serde_json::Value::Null);
+        let stored = done["stored"].as_array().unwrap();
+        let names: Vec<_> = stored.iter().map(|s| s["place_name"].clone()).collect();
+        assert_eq!(names, ["部屋1", "部屋2"]);
+        assert!(
+            stored
+                .iter()
+                .all(|s| s["finished"] == true && s["spots"] == 1 && s["images"] == 3)
+        );
+        // 車輪は動かさず、部屋ごとに左、正面、右を写して正面へ戻す。段差の閾値も変えない
+        assert_eq!(app.drives(), 0);
+        let pans = app.counters.pans.lock().unwrap().clone();
+        assert_eq!(pans, [-50, 0, 50, 0, -50, 0, 50, 0]);
+        assert_eq!(app.state.safety().cliff(), cliff);
+
+        let id = stored[0]["id"].as_str().unwrap();
+        let (_, manifest) = app.bytes(&format!("/api/survey/{id}")).await;
+        let record: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+        assert_eq!(record["place"]["id"], "p001");
+        assert_eq!(record["spots"][0]["floor"], serde_json::json!(FLOOR));
+        let images = record["spots"][0]["images"].as_array().unwrap();
+        let mut seen = Vec::new();
+        for image in images {
+            let file = image["file"].as_str().unwrap();
+            let (status, jpeg) = app.bytes(&format!("/api/survey/{id}/{file}")).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(image["sha256"], sha256(&jpeg));
+            assert!(!seen.contains(&jpeg), "同じ画像を2回使わない");
+            seen.push(jpeg);
+        }
+
+        // 記録にない物は渡さず、PC の見た中身と違えば消さない
+        for wrong in [
+            format!("/api/survey/{id}/survey.json"),
+            format!("/api/survey/{id}/..%2F..%2Fsecret"),
+            "/api/survey/..".to_string(),
+            "/api/survey/.".to_string(),
+        ] {
+            assert_eq!(app.bytes(&wrong).await.0, StatusCode::NOT_FOUND, "{wrong}");
+        }
+        let remove = |sha: String| format!("/api/survey/{id}?sha256={sha}");
+        let wrong = app.send("DELETE", &remove(sha256(b"other")), None).await;
+        assert_eq!(wrong, StatusCode::CONFLICT);
+        assert!(app.surveys.path().join(id).is_dir());
+        let right = app.send("DELETE", &remove(sha256(&manifest)), None).await;
+        assert_eq!(right, StatusCode::OK);
+        assert!(!app.surveys.path().join(id).exists());
+        let left = app.survey_until(idle).await;
+        assert_eq!(left["stored"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_survey_keeps_the_spots_it_finished() {
+        let app = TestApp::new(30.0);
+        let _camera = FakeCamera::start(&app);
+        assert_eq!(app.start_survey(ONE_ROOM, 20).await.0, StatusCode::OK);
+        let active = app.survey_until(|s| s["active"]["spots_done"] == 1).await;
+        // 書いている途中の記録は、一覧に出さず、消させない
+        assert_eq!(active["stored"], serde_json::json!([]));
+        let id = active["active"]["id"].as_str().unwrap().to_string();
+        let (_, manifest) = app.bytes(&format!("/api/survey/{id}")).await;
+        let uri = format!("/api/survey/{id}?sha256={}", sha256(&manifest));
+        assert_eq!(app.send("DELETE", &uri, None).await, StatusCode::CONFLICT);
+
+        let (_, stopped) = app.request("POST", "/api/survey/stop", None).await;
+        assert!(idle(&stopped));
+        assert_eq!(stopped["stored"][0]["finished"], false);
+        assert!(stopped["stored"][0]["spots"].as_u64().unwrap() >= 1);
+        assert_eq!(app.state.safety().pan().angle, 0);
+    }
+
+    #[tokio::test]
+    async fn a_floor_too_dark_to_measure_is_pictured_without_floor_values() {
+        let app = TestApp::new(30.0);
+        let _camera = FakeCamera::start(&app);
+        app.set_floor(Some([5, 5, 5]));
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::OK);
+        app.survey_until(|s| s["active"]["phase"] == "floor").await;
+        let done = app.survey_until(idle).await;
+        let id = done["stored"][0]["id"].as_str().unwrap();
+        let (_, record) = app.request("GET", &format!("/api/survey/{id}"), None).await;
+        assert_eq!(record["spots"][0]["floor"], serde_json::Value::Null);
+        assert!(record["spots"][0]["floor_error"].is_string());
+        assert_eq!(record["spots"][0]["images"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_dark_room_asks_for_light_twice_and_then_keeps_dark_pictures() {
+        let app = TestApp::new(30.0);
+        let dark = include_bytes!("../../tests/fixtures/dark.jpg").to_vec();
+        let _camera = FakeCamera::showing(&app, move |_| dark.clone());
+        assert_eq!(app.start_survey(ONE_ROOM, 2).await.0, StatusCode::OK);
+        app.survey_until(|s| s["active"]["phase"] == "dark").await;
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["stored"][0]["images"], 6);
+        // 1か所目は3回写し、2か所目では頼まない
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4 * 4);
+        let id = done["stored"][0]["id"].as_str().unwrap();
+        let (_, record) = app.request("GET", &format!("/api/survey/{id}"), None).await;
+        assert!(
+            record["spots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["dark"] == true)
+        );
+        assert!(
+            record["spots"][0]["images"][0]["brightness"]
+                .as_f64()
+                .unwrap()
+                < 40.0
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bright_room_is_pictured_once() {
+        let app = TestApp::new(30.0);
+        let bright = include_bytes!("../../tests/fixtures/bright.jpg").to_vec();
+        let _camera = FakeCamera::showing(&app, move |_| bright.clone());
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::OK);
+        let done = app.survey_until(idle).await;
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4);
+        let id = done["stored"][0]["id"].as_str().unwrap();
+        let (_, record) = app.request("GET", &format!("/api/survey/{id}"), None).await;
+        assert_eq!(record["spots"][0]["dark"], false);
+    }
+
+    #[tokio::test]
+    async fn a_survey_ends_with_a_reason_when_the_camera_is_silent() {
+        let app = TestApp::new(30.0);
+        assert_eq!(app.start_survey(ONE_ROOM, 2).await.0, StatusCode::OK);
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["last_error"], "カメラの画像が届きません");
+        assert_eq!(done["stored"], serde_json::json!([]));
+        assert_eq!(app.state.safety().pan().angle, 0);
+    }
+
+    #[tokio::test]
+    async fn a_survey_is_refused_when_it_cannot_run() {
+        let app = TestApp::new(30.0);
+        for (places, spots) in [("[]", 1), (ONE_ROOM, 0), (r#"[{"name":" "}]"#, 1)] {
+            let (status, _) = app.start_survey(places, spots).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{places} {spots}");
+        }
+        assert_eq!(app.send_move(FORWARD).await, StatusCode::OK);
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::CONFLICT);
+        app.send("POST", "/api/drive/emergency_stop", None).await;
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::CONFLICT);
+        assert!(!app.state.survey.is_running());
     }
 }

@@ -200,6 +200,21 @@ WORKFLOWS = (
         kind="window",
         id="place_carry",
     ),
+    Workflow(
+        "離れた部屋を測る",
+        "PC と通信が届かない部屋を車だけで写し、戻った時に受け取る",
+        "src.e2e.places.survey",
+        "collect",
+        arguments="fetch",
+        examples=(
+            ("1部屋を測る", "run 寝室 --teach"),
+            ("2部屋を続けて測る", "run 寝室 台所 --teach"),
+            ("受け取るだけ", "fetch"),
+            ("車の様子を見る", "status"),
+            ("途中でやめる", "stop"),
+        ),
+        id="place_survey",
+    ),
     # ---------------------------------------------------------------- 2 データ整備
     Workflow(
         "データ確認・ラベル",

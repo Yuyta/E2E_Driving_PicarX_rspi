@@ -68,7 +68,7 @@ class FloorCheck:
         )
 
 
-def _gap(a: Sequence[int], b: Sequence[int]) -> float:
+def floor_gap(a: Sequence[int], b: Sequence[int]) -> float:
     """左・中央・右で一番大きい違い（倍率。同じなら 1）"""
     return max(max(x, y) / max(min(x, y), 1) for x, y in zip(a, b))
 
@@ -80,8 +80,8 @@ def compare(place: Place, baseline: Sequence[int]) -> FloorCheck:
         raise PlaceError("床の値は左・中央・右の3つが必要です")
     if not place.floors:
         return FloorCheck(FIRST, values)
-    known = min((f["baseline"] for f in place.floors), key=lambda f: _gap(f, values))
-    if _gap(known, values) <= SAME_FLOOR_RATIO:
+    known = min((f["baseline"] for f in place.floors), key=lambda f: floor_gap(f, values))
+    if floor_gap(known, values) <= SAME_FLOOR_RATIO:
         return FloorCheck(SAME, values, known)
     darker = any(v * SAME_FLOOR_RATIO < k for v, k in zip(values, known))
     return FloorCheck(DIFFERENT, values, known, darker)

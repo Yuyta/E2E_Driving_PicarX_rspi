@@ -8,6 +8,7 @@ pub mod recorder;
 mod rpi_camera;
 pub mod safety;
 mod sensor_monitor;
+pub mod survey;
 pub mod tts;
 
 /// 走行サーバーのビルド。`PICARX_BUILD_COMMIT` をビルド時に渡すとコミットが入る
