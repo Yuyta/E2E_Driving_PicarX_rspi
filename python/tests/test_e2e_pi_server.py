@@ -227,6 +227,9 @@ def test_an_older_server_can_be_chosen_and_versions_lists_them(fake_pi):
     assert any(line.startswith(f"  {first}") for line in lines[1:])
     assert fake_pi.sh(pi_server.rollback_script("~/picar-x-rust", first[:6]))[0] == 0
     assert fake_pi.current() == "first"
+    # 戻した後は、今の版の写しが残した方にもある。戻せる版としては出さない
+    lines = fake_pi.sh(pi_server.versions_script("~/picar-x-rust"))[1].splitlines()
+    assert len(lines) == 3 and sum(first in line for line in lines) == 1
 
 
 def test_only_the_newest_old_servers_are_kept_and_other_files_stay(fake_pi, monkeypatch):

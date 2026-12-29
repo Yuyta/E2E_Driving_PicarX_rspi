@@ -196,6 +196,7 @@ pub async fn run_server(port: u16) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use crate::api::handlers::refusal_reason;
+    use crate::api::models::CalibrationStatus;
     use crate::gyro::{GyroLoop, GyroStatus};
     use crate::picarx::ultrasonic::FAR_DISTANCE_CM;
     use crate::safety::reflex::reflex_tick;
@@ -238,7 +239,15 @@ mod tests {
         counters: Arc<Counters>,
     }
 
+    const CALIBRATION: CalibrationStatus = CalibrationStatus {
+        dir_servo_offset: 6,
+        motor_balance: -10,
+    };
+
     impl RobotHardware for MockHardware {
+        fn calibration(&self) -> Option<CalibrationStatus> {
+            Some(CALIBRATION)
+        }
         fn drive(&self, _direction: DriveDirection, speed: i32) -> Result<(), String> {
             self.counters.drive.fetch_add(1, Ordering::SeqCst);
             self.counters
@@ -552,6 +561,8 @@ mod tests {
         assert_eq!(status["sensors"]["battery"]["percent"], 50);
         assert_eq!(status["sensors"]["floor"]["values"][0], 500);
         assert!(status["blocked"]["forward"].is_null());
+        assert_eq!(status["calibration"]["dir_servo_offset"], 6);
+        assert_eq!(status["calibration"]["motor_balance"], -10);
 
         app.send_move(FORWARD).await;
         let status = app.status().await;

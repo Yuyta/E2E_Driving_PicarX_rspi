@@ -36,6 +36,7 @@ from urllib.parse import parse_qs, urlparse
 
 from src import local_settings
 from src.e2e.registry import lineage, stages
+from src.e2e.registry.body import calibration_note
 from src.e2e.training.provenance import git_state
 from src.facts.overview import Overview
 from src.gui import components
@@ -252,7 +253,8 @@ class App:
         except Exception as exc:
             return {"online": False, "error": type(exc).__name__}
         data = status.model_dump() if hasattr(status, "model_dump") else dict(status)
-        return {"online": True, "status": data}
+        note = calibration_note(getattr(status, "calibration", None))
+        return {"online": True, "status": data, "calibration_note": note}
 
     # ---------------------------------------------------------------- 統合チャット
 

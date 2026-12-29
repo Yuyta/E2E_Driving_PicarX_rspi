@@ -112,7 +112,9 @@ def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
         'PID=$(pgrep -x "$NAME" | head -n 1); '
         'if [ -n "$PID" ]; then echo "走行サーバーを起動しました (pid $PID)"; cliff_state "$PID"; '
         'build_line; tail -n 5 "$LOG"; exit 0; fi; '
-        'echo "走行サーバーが起動しませんでした。出力:" >&2; tail -n 30 "$LOG" >&2; exit 1'
+        'echo "走行サーバーが起動しませんでした。出力:" >&2; tail -n 30 "$LOG" >&2; '
+        '[ -d "$BIN.old" ] && echo "入れ替えた直後なら、rollback で前の版に戻せます" >&2; '
+        "exit 1"
     )
 
 
@@ -213,10 +215,11 @@ def rollback_script(pi_bin: str, to: str = "") -> str:
 
 def versions_script(pi_bin: str) -> str:
     return _swap_common(pi_bin) + (
-        'if [ -f "$BIN" ]; then '
+        'CUR=none; if [ -f "$BIN" ]; then CUR=$(sha_of "$BIN"); '
         'echo "* $(sha_of "$BIN")  $(date -r "$BIN" \'+%Y-%m-%d %H:%M\') に入れた（今の版）"; '
         'else echo "走行サーバーがありません: $BIN"; fi; '
-        "olds | while read -r f; do "
+        # 戻した後は、今の版と同じ物が残した方にもある。戻せる版だけを出す
+        'olds | grep -vx "$CUR" | while read -r f; do '
         'echo "  $f  $(date -r "$OLD/$f" \'+%Y-%m-%d %H:%M\') まで使った"; done; exit 0'
     )
 

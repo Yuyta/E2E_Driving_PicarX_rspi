@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from src.e2e.registry import body, lineage
+from src.models import CalibrationStatus
 from src.workflows import PHASES, PHASES_BY_ID, WORKFLOWS
 
 BODY = """
@@ -279,6 +280,28 @@ def test_without_body_versions_nothing_is_flagged(tmp_path):
     make_model(tmp_path, "v001", ["20261112_100000", "20261112_110000"])
     model = build(tmp_path, tmp_path / "configs" / "none.toml")["models"][0]
     assert body_messages(model) == []
+
+
+def trim(dir_servo_offset=6, motor_balance=10):
+    return CalibrationStatus(dir_servo_offset=dir_servo_offset, motor_balance=motor_balance)
+
+
+def test_a_car_that_differs_from_the_recorded_trim_is_reported(tmp_path):
+    """記録は 0 なのに、車は MOTOR_BALANCE=20 で走っていた（2026-12-29 に見つけた）"""
+    path = write_body(tmp_path / "body.toml")
+    assert body.calibration_note(trim(motor_balance=10), path) is None
+    note = body.calibration_note(trim(motor_balance=20), path)
+    assert "b2" in note and "MOTOR_BALANCE" in note and "記録が 10、車は 20" in note
+    # 記録にない項目（dir_servo_offset）は比べない
+    assert "DIR_SERVO_OFFSET" not in note
+
+
+def test_the_trim_is_not_compared_when_either_side_is_missing(tmp_path):
+    path = write_body(tmp_path / "body.toml")
+    assert body.calibration_note(None, path) is None  # 古い走行サーバーは返さない
+    assert body.calibration_note(trim(), tmp_path / "none.toml") is None
+    broken = write_body(tmp_path / "broken.toml", "[[versions")
+    assert "読めません" in body.calibration_note(trim(), broken)
 
 
 # ---------------------------------------------------------------- phases

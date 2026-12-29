@@ -192,6 +192,15 @@ pub struct AudioStatus {
     pub speaking: bool,
 }
 
+/// 起動した時に `~/.env` と校正ファイルから読んだ補正の値。PC が `configs/body.toml` の記録と比べる
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CalibrationStatus {
+    /// 前輪の舵の中心の補正（度、正が右）
+    pub dir_servo_offset: i32,
+    /// 左右の後輪の速さの差の補正（%、正なら右輪を遅くする）
+    pub motor_balance: i32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct StatusResponse {
     /// `idle` / `forward` / `backward` / `emergency_stop`
@@ -206,6 +215,8 @@ pub struct StatusResponse {
     pub camera: CameraStatus,
     pub audio: AudioStatus,
     pub gyro: GyroStatus,
+    /// 実機でなければ `null`
+    pub calibration: Option<CalibrationStatus>,
     pub latest_event_id: u64,
 }
 

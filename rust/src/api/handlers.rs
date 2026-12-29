@@ -1,8 +1,9 @@
 use crate::api::models::{
-    ApiResponse, AudioStatus, BatteryStatus, BlockedStatus, CameraSnapshotResponse, CameraStatus,
-    CliffStatus, DistanceStatus, DriveDirection, EventsQuery, EventsResponse, FloorStatus,
-    GrayscaleResponse, MotionStatus, MoveCommand, PanCommand, PanResponse, ReflexStatus,
-    SensorsStatus, SpeakCommand, StatusResponse, SteerCommand, UltrasonicResponse,
+    ApiResponse, AudioStatus, BatteryStatus, BlockedStatus, CalibrationStatus,
+    CameraSnapshotResponse, CameraStatus, CliffStatus, DistanceStatus, DriveDirection, EventsQuery,
+    EventsResponse, FloorStatus, GrayscaleResponse, MotionStatus, MoveCommand, PanCommand,
+    PanResponse, ReflexStatus, SensorsStatus, SpeakCommand, StatusResponse, SteerCommand,
+    UltrasonicResponse,
 };
 use crate::autopilot::Autopilot;
 use crate::gyro::Gyro;
@@ -57,6 +58,10 @@ pub trait RobotHardware: Send + Sync {
     /// 再生中と生成中の発話をすべて止める
     fn stop_speech(&self) -> Result<(), String>;
     fn is_speaking(&self) -> bool;
+    /// 起動した時に読んだ補正の値。実機でなければない
+    fn calibration(&self) -> Option<CalibrationStatus> {
+        None
+    }
 }
 
 /// 共有アプリケーション状態
@@ -481,6 +486,7 @@ fn build_status(state: &AppState, now: Instant) -> StatusResponse {
         },
         audio: AudioStatus { speaking },
         gyro: state.gyro.status(),
+        calibration: state.hardware.calibration(),
         latest_event_id: safety.latest_event_id(),
     }
 }
