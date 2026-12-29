@@ -40,7 +40,7 @@ class FakePi:
         if self.calls in self.drops:
             raise httpx.ConnectError("out of reach")
 
-    def add(self, survey_id, place, spots=2, floors=None, finished=True):
+    def add(self, survey_id, place, spots=2, floors=None, finished=True, dark=False):
         entries = []
         for n in range(spots):
             images = []
@@ -51,7 +51,8 @@ class FakePi:
                     {"file": name, "angle": angle, "bytes": len(data), "sha256": sha(data)}
                 )
             floor = (floors or [FLOOR] * spots)[n]
-            entries.append({"spot": n, "floor": floor, "wifi_dbm": -60.0 - n, "images": images})
+            entry = {"spot": n, "floor": floor, "wifi_dbm": -60.0 - n, "dark": dark}
+            entries.append({**entry, "images": images})
         record = {
             "format": 1,
             "id": survey_id,
@@ -205,6 +206,12 @@ def test_uneven_or_dark_floors_are_not_remembered(home, floors, message):
     pi.add(ID, home.place, floors=floors)
     assert home.fetch(pi) == 0
     assert home.floors() == [] and message in home.text()
+
+
+def test_dark_pictures_are_pointed_out(home):
+    pi = FakePi()
+    pi.add(ID, home.place, dark=True)
+    assert home.fetch(pi) == 0 and "2か所は暗くて" in home.text()
 
 
 def test_pictures_of_a_room_you_do_not_teach_have_no_place(home):

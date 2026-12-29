@@ -85,6 +85,7 @@ def progress_text(active: Optional[dict]) -> str:
         "waiting": "次の合図を待っています",
         "floor": "床に置かれるのを待っています",
         "shooting": "写しています",
+        "dark": "暗いので、明かりがつくのを待っています",
     }.get(active["phase"], active["phase"])
     rooms = f"（{active['place_number']}/{active['places']}部屋目）" if active["places"] > 1 else ""
     done = f"{active['spots_done']}/{active['spots']}か所"
@@ -210,6 +211,9 @@ def fetch_one(client, survey_id: str, store: PlaceStore, images_dir: Path, out, 
         signal = [spot["wifi_dbm"] for spot in record["spots"] if spot["wifi_dbm"] is not None]
         if signal:
             out(f"  電波の強さ: {min(signal):.0f}〜{max(signal):.0f}dBm（-75 より小さいと弱い）")
+        dark = sum(spot["dark"] for spot in record["spots"])
+        if dark:
+            out(f"  {dark}か所は暗くてよく写っていません。明るい時に測り直してください")
         record_floor(store, record, out)
     try:
         client.remove_survey_sync(survey_id, _sha256(raw))

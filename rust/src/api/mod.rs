@@ -1092,13 +1092,17 @@ mod tests {
 
     impl FakeCamera {
         fn start(app: &TestApp) -> Self {
+            Self::showing(app, |n| format!("jpeg {n}").into_bytes())
+        }
+
+        fn showing(app: &TestApp, jpeg: impl Fn(u32) -> Vec<u8> + Send + 'static) -> Self {
             let on = Arc::new(AtomicBool::new(true));
             let (camera, running) = (Arc::clone(&app.state.camera), Arc::clone(&on));
             std::thread::spawn(move || {
                 let mut n = 0;
                 while running.load(Ordering::SeqCst) {
                     n += 1;
-                    camera.publish(format!("jpeg {n}").into_bytes());
+                    camera.publish(jpeg(n));
                     std::thread::sleep(Duration::from_millis(5));
                 }
             });
@@ -1259,6 +1263,47 @@ mod tests {
         assert_eq!(record["spots"][0]["floor"], serde_json::Value::Null);
         assert!(record["spots"][0]["floor_error"].is_string());
         assert_eq!(record["spots"][0]["images"].as_array().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_dark_room_asks_for_light_twice_and_then_keeps_dark_pictures() {
+        let app = TestApp::new(30.0);
+        let dark = include_bytes!("../../tests/fixtures/dark.jpg").to_vec();
+        let _camera = FakeCamera::showing(&app, move |_| dark.clone());
+        assert_eq!(app.start_survey(ONE_ROOM, 2).await.0, StatusCode::OK);
+        app.survey_until(|s| s["active"]["phase"] == "dark").await;
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["stored"][0]["images"], 6);
+        // 1か所目は3回写し、2か所目では頼まない
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4 * 4);
+        let id = done["stored"][0]["id"].as_str().unwrap();
+        let (_, record) = app.request("GET", &format!("/api/survey/{id}"), None).await;
+        assert!(
+            record["spots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|s| s["dark"] == true)
+        );
+        assert!(
+            record["spots"][0]["images"][0]["brightness"]
+                .as_f64()
+                .unwrap()
+                < 40.0
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bright_room_is_pictured_once() {
+        let app = TestApp::new(30.0);
+        let bright = include_bytes!("../../tests/fixtures/bright.jpg").to_vec();
+        let _camera = FakeCamera::showing(&app, move |_| bright.clone());
+        assert_eq!(app.start_survey(ONE_ROOM, 1).await.0, StatusCode::OK);
+        let done = app.survey_until(idle).await;
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4);
+        let id = done["stored"][0]["id"].as_str().unwrap();
+        let (_, record) = app.request("GET", &format!("/api/survey/{id}"), None).await;
+        assert_eq!(record["spots"][0]["dark"], false);
     }
 
     #[tokio::test]

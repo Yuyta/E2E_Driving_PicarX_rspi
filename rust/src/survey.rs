@@ -9,6 +9,7 @@
 
 use crate::api::handlers::{AppState, PanError};
 use crate::autopilot::model::sha256_file;
+use crate::autopilot::preprocess::decode_jpeg;
 use crate::health::DISK_LOW_MB;
 use crate::safety::{
     CALIBRATION_SAMPLES, CliffCalibration, DISTANCE_MAX_AGE, FLOOR_MAX_AGE, PAN_SETTLE,
@@ -50,6 +51,12 @@ const HANDS_OFF_SEC: u32 = 2;
 const SPEECH_WAIT_SEC: u32 = 8;
 const TRIES: u32 = 3;
 const RETRY_WAIT_SEC: u32 = 5;
+/// 画像の明るさ（0〜255 の平均）がこれより低ければ、暗くて使えない。明かりのある部屋の画像は
+/// 一番暗い向きで 47、明かりを消した夜の部屋は 20 だった（2026-12-30）
+const DARK_BRIGHTNESS: f64 = 40.0;
+/// 明かりをつけてもらって写し直す回数
+const DARK_TRIES: u32 = 2;
+const DARK_WAIT_SEC: u32 = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurveyPlace {
@@ -115,6 +122,8 @@ pub struct SurveyImage {
     pub file: String,
     /// カメラの向き（正が右）
     pub angle: i32,
+    /// 明るさ（0〜255 の平均）。読めない画像ではない
+    pub brightness: Option<f64>,
     pub bytes: u64,
     pub sha256: String,
 }
@@ -129,6 +138,8 @@ pub struct SurveySpot {
     pub distance_cm: Option<f64>,
     pub battery_v: Option<f64>,
     pub wifi_dbm: Option<f64>,
+    /// 明かりを頼んでも暗いままだった
+    pub dark: bool,
     pub images: Vec<SurveyImage>,
 }
 
@@ -154,7 +165,8 @@ pub struct Progress {
     pub places: usize,
     pub spots_done: u32,
     pub spots: u32,
-    /// `waiting`（次の合図を待つ）、`floor`（床に置かれるのを待つ）、`shooting`（写している）
+    /// `waiting`（次の合図を待つ）、`floor`（床に置かれるのを待つ）、`shooting`（写している）、
+    /// `dark`（明かりがつくのを待つ）
     pub phase: &'static str,
     /// 今書いている記録
     pub id: Option<String>,
@@ -196,6 +208,24 @@ pub struct Survey {
     progress: Mutex<Option<Progress>>,
     last_error: Mutex<Option<String>>,
     worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct Shot {
+    angle: i32,
+    jpeg: Vec<u8>,
+    brightness: Option<f64>,
+}
+
+fn brightness(jpeg: &[u8]) -> Option<f64> {
+    let image = decode_jpeg(jpeg).ok()?;
+    let sum: u64 = image.data.iter().map(|&v| u64::from(v)).sum();
+    Some(sum as f64 / image.data.len().max(1) as f64)
+}
+
+/// 半分より多くの向きが暗いか。1方向だけなら、物の陰のこともある
+fn is_dark(shots: &[Shot]) -> bool {
+    let dark = |shot: &&Shot| shot.brightness.is_some_and(|b| b < DARK_BRIGHTNESS);
+    shots.iter().filter(dark).count() * 2 > shots.len()
 }
 
 /// 途中で終える理由
@@ -445,6 +475,7 @@ impl Survey {
             ),
         );
         let mut record = None;
+        let mut accept_dark = false;
         for spot in 0..plan.spots {
             self.update(|p| p.phase = "waiting");
             self.count_down(
@@ -457,14 +488,13 @@ impl Survey {
             )?;
             self.update(|p| p.phase = "floor");
             let floor = self.wait_for_floor(state)?;
-            self.update(|p| p.phase = "shooting");
-            let frames = self.shoot(state)?;
+            let shots = self.shoot(state, &mut accept_dark)?;
 
             let record = match &mut record {
                 Some(record) => record,
                 None => record.insert(self.create(place, plan.spots).map_err(cannot_write)?),
             };
-            self.add_spot(state, record, spot, floor, &frames)
+            self.add_spot(state, record, spot, floor, &shots)
                 .map_err(cannot_write)?;
             self.update(|p| p.spots_done = spot + 1);
 
@@ -537,11 +567,7 @@ impl Survey {
             match self.read_floor(state)? {
                 // 置いた直後は手で動いているので、少し待ってからもう一度読む
                 Ok(_) => {
-                    let settled = Instant::now() + self.second * HANDS_OFF_SEC;
-                    while Instant::now() < settled {
-                        state.camera.note_request();
-                        self.pause(state)?;
-                    }
+                    self.wait_with_camera(state, HANDS_OFF_SEC)?;
                     if let Ok(floor) = self.read_floor(state)? {
                         return Ok(Ok(floor));
                     }
@@ -575,7 +601,44 @@ impl Survey {
         Ok(CliffCalibration::from_samples(&samples).map(|c| c.baseline))
     }
 
-    fn shoot(&self, state: &AppState) -> Result<Vec<(i32, Vec<u8>)>, End> {
+    /// 離れていて人が画像を見られないので、暗い時はその場で知らせて写し直す。`accept_dark` は、
+    /// 頼んでも暗いままだった部屋で、何度も頼まないための印
+    fn shoot(&self, state: &AppState, accept_dark: &mut bool) -> Result<Vec<Shot>, End> {
+        let mut asked = 0;
+        loop {
+            self.update(|p| p.phase = "shooting");
+            let shots = self.shoot_once(state)?;
+            if !is_dark(&shots) || *accept_dark {
+                return Ok(shots);
+            }
+            if asked == DARK_TRIES {
+                *accept_dark = true;
+                self.say(state, "暗いままですが、続けます。");
+                return Ok(shots);
+            }
+            asked += 1;
+            self.update(|p| p.phase = "dark");
+            self.say(
+                state,
+                &format!(
+                    "暗くてよく写りません。明かりをつけてください。{DARK_WAIT_SEC}秒後に写し直します。"
+                ),
+            );
+            self.wait_with_camera(state, DARK_WAIT_SEC)?;
+        }
+    }
+
+    /// カメラを動かしたまま待つ
+    fn wait_with_camera(&self, state: &AppState, seconds: u32) -> Result<(), End> {
+        let until = Instant::now() + self.second * seconds;
+        while Instant::now() < until {
+            state.camera.note_request();
+            self.pause(state)?;
+        }
+        Ok(())
+    }
+
+    fn shoot_once(&self, state: &AppState) -> Result<Vec<Shot>, End> {
         let mut attempt = 1;
         loop {
             self.say(state, "写します。動かさないでください。");
@@ -588,7 +651,7 @@ impl Survey {
             // 途中で失敗しても、やめる時も正面へ戻す
             let front = state.face_front();
             match result.map_err(|end| (end, front.err())) {
-                Ok(frames) => return Ok(frames),
+                Ok(shots) => return Ok(shots),
                 Err((End::Stopped, _)) => return Err(End::Stopped),
                 Err((End::Failed(error), _)) if attempt >= TRIES => {
                     return Err(End::Failed(error));
@@ -596,19 +659,15 @@ impl Survey {
                 Err((End::Failed(error), _)) => {
                     eprintln!("⚠ 写せませんでした（{attempt}回目）: {error}");
                     self.say(state, "写せませんでした。もう一度写します。");
-                    let again = Instant::now() + self.second * RETRY_WAIT_SEC;
-                    while Instant::now() < again {
-                        state.camera.note_request();
-                        self.pause(state)?;
-                    }
+                    self.wait_with_camera(state, RETRY_WAIT_SEC)?;
                     attempt += 1;
                 }
             }
         }
     }
 
-    fn look_around(&self, state: &AppState) -> Result<Vec<(i32, Vec<u8>)>, End> {
-        let mut frames = Vec::with_capacity(ANGLES.len());
+    fn look_around(&self, state: &AppState) -> Result<Vec<Shot>, End> {
+        let mut shots = Vec::with_capacity(ANGLES.len());
         for angle in ANGLES {
             state
                 .command_pan(angle, PAN_HOLD)
@@ -620,9 +679,14 @@ impl Survey {
                 })?;
             let settled = Instant::now() + PAN_SETTLE;
             let deadline = settled + self.second * FRAME_WAIT_SEC;
-            frames.push((angle, self.frame_after(state, settled, deadline)?));
+            let jpeg = self.frame_after(state, settled, deadline)?;
+            shots.push(Shot {
+                angle,
+                brightness: brightness(&jpeg),
+                jpeg,
+            });
         }
-        Ok(frames)
+        Ok(shots)
     }
 
     /// 動いている間に写ったフレームを使わない
@@ -681,21 +745,22 @@ impl Survey {
         record: &mut SurveyRecord,
         spot: u32,
         floor: Result<[u16; 3], String>,
-        frames: &[(i32, Vec<u8>)],
+        shots: &[Shot],
     ) -> std::io::Result<()> {
         let dir = self.dir.join(&record.id);
         let taken: usize = record.spots.iter().map(|s| s.images.len()).sum();
-        let mut images = Vec::with_capacity(frames.len());
-        for (index, (angle, jpeg)) in frames.iter().enumerate() {
+        let mut images = Vec::with_capacity(shots.len());
+        for (index, shot) in shots.iter().enumerate() {
             let file = format!("{:04}.jpg", taken + index);
             let path = dir.join(&file);
             let mut out = File::create(&path)?;
-            out.write_all(jpeg)?;
+            out.write_all(&shot.jpeg)?;
             out.sync_all()?;
             images.push(SurveyImage {
                 file,
-                angle: *angle,
-                bytes: jpeg.len() as u64,
+                angle: shot.angle,
+                brightness: shot.brightness.map(|b| (b * 10.0).round() / 10.0),
+                bytes: shot.jpeg.len() as u64,
                 sha256: sha256_file(&path).map_err(std::io::Error::other)?,
             });
         }
@@ -715,6 +780,7 @@ impl Survey {
                 .and_then(|r| r.fresh(now, DISTANCE_MAX_AGE)),
             battery_v: sensors.battery.map(|r| r.value.0),
             wifi_dbm: state.health.report(now).sample.and_then(|s| s.wifi_dbm),
+            dark: is_dark(shots),
             images,
         });
         self.save(record)
