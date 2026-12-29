@@ -457,8 +457,30 @@ WORKFLOWS = (
         "src.e2e.deploy.pi_server",
         "common",
         arguments="status",
-        examples=(("状態", "status"), ("出力の記録", "log --lines 50")),
+        examples=(
+            ("状態", "status"),
+            ("出力の記録", "log --lines 50"),
+            ("今の版と、残してある前の版", "versions"),
+        ),
         id="pi_server_status",
+    ),
+    Workflow(
+        "Pi の走行サーバーを入れ替える",
+        "PC にある新しい実行ファイルへ入れ替える。今までの版は Pi に残す",
+        "src.e2e.deploy.pi_server",
+        "common",
+        arguments="install",
+        confirm="Pi の走行サーバーが新しい版になります。今までの版は残るので、元に戻せます。",
+        id="pi_server_install",
+    ),
+    Workflow(
+        "Pi の走行サーバーを前の版に戻す",
+        "入れ替える前の実行ファイルへ戻す",
+        "src.e2e.deploy.pi_server",
+        "common",
+        arguments="rollback",
+        confirm="Pi の走行サーバーが1つ前の版に戻ります。",
+        id="pi_server_rollback",
     ),
 )
 
