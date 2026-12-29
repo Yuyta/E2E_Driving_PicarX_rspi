@@ -646,6 +646,7 @@ picar-x-rust model install /tmp/v006 --activate  # 確かめてから版とし�
 picar-x-rust model list                          # * が使用中
 picar-x-rust model rollback                      # 1つ前に使っていた版へ戻す
 picar-x-rust model verify                        # 使用中の版のハッシュを確かめる
+picar-x-rust model bench                         # 使用中の版の推論の速さを測る（車は動かない。2026-12-29 から）
 ```
 
 ### 10.2 PC
