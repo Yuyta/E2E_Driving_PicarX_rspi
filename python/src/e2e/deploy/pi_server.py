@@ -113,7 +113,7 @@ def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
         'if [ -n "$PID" ]; then echo "走行サーバーを起動しました (pid $PID)"; cliff_state "$PID"; '
         'build_line; tail -n 5 "$LOG"; exit 0; fi; '
         'echo "走行サーバーが起動しませんでした。出力:" >&2; tail -n 30 "$LOG" >&2; '
-        '[ -d "$BIN.old" ] && echo "入れ替えた直後なら、pi_server rollback で前の版に戻せます" >&2; '
+        '[ -d "$BIN.old" ] && echo "入れ替えた直後なら、rollback で前の版に戻せます" >&2; '
         "exit 1"
     )
 
