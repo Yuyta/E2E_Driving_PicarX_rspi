@@ -370,7 +370,7 @@ PiCar-X実機のサーボモーターギア個体差（数度の傾き）と、�
   - `CAM_PAN_OFFSET`, `CAM_TILT_OFFSET`, `DIR_SERVO_OFFSET` での上書きに対応。
 - **駆動時の自動オフセット加算**:
   ```rust
-  set_cam_pan_angle(angle + pan_offset);
+  set_cam_pan_angle(pan_offset - angle);  // サーボは正の値で左へ回るので、正が右になるよう逆にする
   set_cam_tilt_angle(angle + tilt_offset);
   set_dir_servo_angle(angle + dir_offset);
   ```
@@ -379,7 +379,7 @@ PiCar-X実機のサーボモーターギア個体差（数度の傾き）と、�
   - 舵を切っている時は内側の車輪を遅くする（`wheel_speeds`。舵角 θ の時、内側は速度 ×(100−|θ|)/100）。
   - その後に `MOTOR_BALANCE`（%、±30まで、既定0）で左右の差を補正する（`balance_wheels`、2026-11-11 から）。正なら右輪を、負なら左輪をその分だけ遅くする。正は右へ寄せる向きで `DIR_SERVO_OFFSET` と同じ。前進と後退の両方に効く。
   - 起動時に `✓ Servo offsets applied: Dir=…` と `✓ Motor balance applied: …%` を表示する。
-- **今の実機の値**（Pi の `~/.env` にだけあり、リポジトリには含まれない）: `DIR_SERVO_OFFSET=6`。`MOTOR_BALANCE` は 2026-11-11 に 10 にして直進3秒で −0.8° だったが、2026-11-16 には同じ値で3秒 −23.8°（毎秒約 −14°）まで左へ寄った。前輪は舵0で左を向かず、手で回した回り方も左右同じ。調整は M6（前輪の点検、ジャイロ）まで行わず、0 に戻すと決めた（利用者の判断）。
+- **今の実機の値**（Pi の `~/.env` にだけあり、リポジトリには含まれない）: `DIR_SERVO_OFFSET=6`。`MOTOR_BALANCE` は 2026-11-11 に 10 にして直進3秒で −0.8° だったが、2026-11-16 には同じ値で3秒 −23.8°（毎秒約 −14°）まで左へ寄った。0 に戻すと決めたが、2026-12-29 に見ると 20 になっていた（12-16 の起動の時も 20。理由は分からない。この間に走行データは集めていない）。20 でも曲がる速さの中央値は毎秒 −14.1°（`forward --seconds 3`、測れた約1.6秒で −20.2°、1回）で、10 の時（中央値 −13.8°）と変わらない。同じ日に 0 へ戻して同じ条件で測ると、中央値 −16.0°、−18.9° で、やはり変わらない（その前の1回は、PC との通信が途切れて途中で止まったので使わない）。左寄りは後輪の速さの差の補正では直らないので、M6 の前輪の点検とジャイロで直す。前輪は舵0で左を向かず、手で回した回り方も左右同じ。調整は M6（前輪の点検、ジャイロ）まで行わず、0 に戻すと決めた（利用者の判断）。
 
 ### 4.6.1 機体の構成表 (`configs/machine.toml`、`registry/machine.py`)
 
@@ -543,6 +543,7 @@ PiCarX/
 | **Control Center（来歴・採否・比較・配置・ジョブ・構成の画面）** | `uv run python -m src.gui.web`（ブラウザで開く。来歴の要約だけなら `uv run python -m src.e2e.registry.lineage --summary`。「構成」は役割ごとの部品、安全との関わり、Pi の安全機能の今の状態、Pi の走行サーバー・使用中のモデル・車体・PC のコードの版を並べる。部品の一覧は `python/src/gui/components.py`） |
 | **Pi へモデルを送る** | `uv run python -m src.e2e.deploy.pi --host pi@<ホスト> push --model_dir models/<version>`（送る前にゲート試験をし、不合格なら送らない。試験なしで送るのは `--skip_gate "<理由>"`。戻すのは `rollback`、Pi の版の一覧は `list`、走行の記録を持ってくるのは `pull-runs`、止まった前後の画像とセンサー値は `pull-clips`。`--host` の代わりに `PICARX_SSH_HOST` でもよい） |
 | **Pi の走行サーバーの起動と停止** | `uv run python -m src.e2e.deploy.pi_server start`（床で走らせる時は `start --no_cliff_guard`、止めるのは `stop`、確かめるのは `status`。ssh で入り、Pi の上で後ろで動かす。出力は Pi の `~/picarx/server.log`。パスワードを聞かないので、鍵で入れるようにしておく。接続先は `--host`、`PICARX_SSH_HOST`（環境変数か `python/.env`）） |
+| **Pi の走行サーバーの入れ替えと戻し** | `uv run python -m src.e2e.deploy.pi_server install`（先に `stop`。送った中身と、その Pi で動くことを確かめてから入れ替える。別のファイルは `--binary`）。前の版は Pi の `~/picar-x-rust.old/` に5つまで残り、`rollback` で戻す（版を選ぶなら `--to <版>`、一覧は `versions`） |
 | **Pi 上の自律走行** | `uv run python -m src.e2e.pi_autopilot --speed 50`（`--intent left` / `right`、パッドで引き継いで修正操作を記録するなら `--gamepad`。Ctrl+C で止める） |
 | **場所ごとの床の確認** | `uv run python -m src.e2e.places.floor check リビング`（車は動かない。違う床を覚えるなら `--accept`、一覧は `list`、忘れるなら `forget リビング`） |
 | **Pi の余力の計測** | `uv run python -m src.e2e.pi_headroom --seconds 60`（車は動かさない。走行ループの余力は、別の画面で自律走行を始めてから測る。10Hz を下回ると終了コード 1） |
@@ -555,7 +556,8 @@ PiCarX/
 | **場所の画像の人の写り込みを調べる** | `uv run python -m src.e2e.places.people --sheet`（`recognize` が自動で調べるので、目で確かめる一覧が欲しい時だけ） |
 | **場所の認識の正答率** | `uv run python -m src.e2e.places.recognize`（1つの方法だけなら `--method match`、数字を残すなら `--json <ファイル>`） |
 | **Rustクロスコンパイル** | `cd rust/build; make build MODEL=5` (ローカルPC Docker上。基準機種は Pi 5) |
-| **Rustラズパイ送信** | `cd rust/build; make deploy RPI_HOST=pi@<IP> RPI_DIR=/home/pi/` |
+| **CI が作った Pi 用の実行ファイルを使う** | `gh run list -w rust-ci.yml -b main -s success -L 1` で番号を見て、リポジトリの一番上で `gh run download <番号> -n picar-x-rust-pi5 -D rust/target/aarch64-unknown-linux-gnu/release`（Docker のビルドの代わり。main の最新と同じ中身） |
+| **Rustラズパイ送信** | `uv run python -m src.e2e.deploy.pi_server install`（`cd rust/build; make deploy RPI_HOST=<接続先>` も同じことをする） |
 | **静的解析（ローカル）** | `uv run ruff check --config pyproject.toml src tests` |
 | **テスト実行（ローカル）** | `uv run pytest tests` |
 
@@ -564,7 +566,7 @@ PiCarX/
 ## 8. 開発プロセス & 品質ルール
 
 - **Python実行ルール**: 常に `uv` を前提とする（`uv run python -m ...`、`uv pip install ...`）。
-- **Rustビルド & デプロイルール**: 実機でのコンパイルは行わず、常にローカルPC上でDockerクロスコンパイル（`rust/build/Makefile`）を行い、`scp`（`make deploy`）でRaspberry Piへバイナリを送信する。
+- **Rustビルド & デプロイルール**: 実機でのコンパイルは行わず、常にローカルPC上でDockerクロスコンパイル（`rust/build/Makefile`）を行い、`src.e2e.deploy.pi_server install`（`make deploy`）でRaspberry Piへ送る。前の版を残さない `scp` での上書きはしない。
 - **コード品質**:
   - リンター/フォーマッタ: `uv run ruff check --config pyproject.toml src tests`
   - ユニットテスト: `uv run pytest tests`
@@ -620,6 +622,33 @@ ROADMAP の完了条件を実機で確かめる手順。PC の `python/` で実�
 | 8 | 校正 | `m3_check calibrate --still ... --moving ... --push ... --turn ... --straight ... --wall ...` | 提案値を `configs/motion.toml` へ | `moving_px_s` 5.1、`uncommanded_px_s` 6.7、`speed_cm_s_per_unit` 0.227 |
 
 直進の記録（手順4）: 2026-11-09 は舵0で毎秒約20°左へ曲がり、`DIR_SERVO_OFFSET=6` で3秒 −0.4°。2026-11-11 は左右の後輪の差として `MOTOR_BALANCE=10` を足し3秒 −0.8°。2026-11-16 は同じ設定で3秒 −23.8°（§4.6）。
+
+---
+
+### 9.3 新しい走行サーバーを入れた日の確認（2026-12-29〜、途中）
+
+2026年12月に作った物（自己診断、記録装置、カメラを振る動作、「こっちを見て」、床の値）を、車の電源を入れて上から順に確かめる。PC の `python/` で実行する（`uv run python -m` は省く）。途中でやめても、次はその続きから行える。
+
+準備: 電池を充電する。手順1〜3、5、7 は車輪が回らない。手順4、6、8 は車が動くので、広くて落ちる所のない床で、すぐ緊急停止できるようにして行う。
+
+| 順 | 確認 | 手順 | 合格基準 | 結果 |
+|---|---|---|---|---|
+| 1 | 入れ替え | `src.e2e.deploy.pi_server stop` → `install` → `start` | `Build:` のかっこの中が、入れた版のコミット。`versions` に前の版が残っている | 合格（12-29、`946ff21`。前の版も残っている） |
+| 1b | 戻せるか | `stop` → `rollback` → `start`、確かめたらもう一度 `stop` → `rollback` → `start` | 1回目で前の版、2回目で新しい版の `Build:` が出る | |
+| 2 | 基本の動き | `src.e2e.m1_check status`、`src.e2e.m1_check camera` | 前と同じ（20Hz 以上、10fps 以上） | 合格（12-29、反射 39.9Hz、カメラ 14.6fps） |
+| 2b | 自己診断 | `src.e2e.pi_headroom --seconds 60` | 止まった理由が出ない。温度、電源、空きがどれも測れている | 合格（12-29、止まっている時。CPU 2.9%、最高 33.7℃、電源 5.19V 以上、空きメモリ 7.5GB、SD カード 47GB、Wi-Fi −47.5dBm、注意なし） |
+| 2c | PC がない時の声 | PC の画面を全部閉じて60秒待つ | 「PC とつながっていません」と1回だけ話す。聞こえる大きさ | |
+| 3 | systemd | §4.5.3 の設置（利用者）→ `src.e2e.deploy.pi_server start` | 手順2 がもう一度通り、読み上げの音が出る | |
+| 4 | 走行中の余力 | `src.e2e.pi_autopilot --speed 50` で走らせながら、別の画面で `src.e2e.pi_headroom --seconds 60` | 走行ループが 10Hz 以上 | |
+| 4b | 止まった前後の記録 | 走行中に壁の前で止まらせ、`src.e2e.deploy.pi pull-clips` | `data/clips` に、止まる前20秒と後5秒の画像とセンサー値がある | |
+| 5 | 見回し | 会話の画面で「周りの様子どう？」 | 左・正面・右の順に振る。どこにも当たらず、最後は正面へ戻る。答えの左右が合っている | 不合格（12-29、`946ff21`）。左右が逆: 右へ20°の指示で、画像では左へ約20°（5か所で 18.7〜22.4°）。舵を右へ切った走行では画像も右回りなので、画像の反転ではなくサーボの向き。Pi のコードを直した（`pan_servo_angle`）。入れ替え後にもう一度行う。写す前に待つ 0.6 秒は足りている（1.2 秒後とのずれ 0.0°） |
+| 5b | 部屋の画像 | ランチャーの「場所の画像集め」（1部屋6か所が目安。残りは ROADMAP の M4） | `src.e2e.places.images list` に出る | |
+| 5c | 床の値 | 部屋ごとに `src.e2e.places.floor check <場所>`、次に敷物の上でもう一度 | 同じ床は「普段の床」、敷物は「違う」と出る | |
+| 6 | ▲▼ | 会話・手動操作の画面で ▲ と ▼ を1回ずつ | 動いて、自分で止まる。進んだ長さ（cm）を記録する | |
+| 7 | 「こっちを見て」 | 手順5が合格してから、車の左、正面、右に立って1回ずつ言う | 人の方を向き、10秒で正面へ戻る | |
+| 8 | 舵の戻り | 「右に曲がりながら少し進んで」と言う | 走り終わると前輪がまっすぐに戻る | |
+
+どこかで不合格なら、`stop` → `rollback` → `start` で前の版に戻せる。`src.e2e.deploy.pi_server log` の出力と、`src.e2e.deploy.pi pull-runs` で取った記録があれば、後から原因を調べられる。
 
 ---
 

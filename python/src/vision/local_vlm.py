@@ -4,21 +4,22 @@
 - CPU で1枚あたり約8秒かかる。聞かれた時だけ使う
 - モデルの読み込みに約5.6秒かかるので、空きメモリが足りれば起動時に読み、30分は残す（`warm_up`）
 - Gemini が look を使うと決める前に、見始めておく（`prefetch`）。Gemini の1往復分が縮む
-- 「周りの様子どう？」では、カメラを左・正面・右に振って写し、横に並べた1枚を見せる（`look_around`）
+- 「周りの様子どう？」では、カメラを左・正面・右に振って写し、1枚ずつ見せる（`look_around`）。
+  並べた1枚を見せると、聞くたびに答えが変わった（2026-12-29 実機）。左右の名前はここで付ける
 - 生成した画像の試験では、床に置いた細い棒を見落とした。走行の安全の判断には使わない
 """
 
 import asyncio
 import re
 import time
-from typing import NamedTuple, Optional
+from typing import List, NamedTuple, Optional
 
 import httpx
 
 from src.config import settings
 from src.llm_factory import OLLAMA_NUM_CTX, OLLAMA_NUM_THREAD, LLMFactory
 from src.picarx_client.client import CameraPanError, PicarxClient
-from src.vision.look_around import look_around, side_by_side
+from src.vision.look_around import Shot, look_around, side_by_side
 from src.vision.pc_memory import free_memory_gb
 
 # 画像処理部を持つ元のモデル。会話用のテキスト専用モデルとは別に読み込まれる
@@ -42,13 +43,14 @@ LOOK_PROMPT = (
     "画像に写っている物だけを答え、はっきりしない物は「よく分からない」と言ってください。\n"
     "質問: {question}"
 )
+UNSURE = "よく分からない"
+# 見回す時に、1枚ごとに聞く。車の話をすると、写っていない「ロボットカー」を答えることがあった
 AROUND_PROMPT = (
-    "これは PiCar-X（床を走る小型ロボットカー）が、止まったままカメラを左右に振って写した画像を、"
-    "横に並べたものです。左の部分が左、中央が正面、右の部分が右です。"
-    "左・正面・右に何があるかを、日本語の1〜3文で答えてください。"
-    "画像に写っている物だけを答え、はっきりしない物は「よく分からない」と言ってください。\n"
-    "質問: {question}"
+    "床に近い高さのカメラで写した室内の画像です。はっきり写っている物の名前だけを、大きい物から3つまで、"
+    "日本語で「、」で区切って答えてください。説明は要りません。"
+    f"何か分からなければ「{UNSURE}」とだけ答えてください。"
 )
+MAX_THINGS = 3
 # 今見えている物を聞く発言。過去の話は記憶で答えるので含めない
 LOOK_QUESTION = re.compile(
     r"(何|なに)(が|か)(見え|写|映|ある|置)|見えるもの|見えてる|見えますか|"
@@ -68,6 +70,19 @@ ACKNOWLEDGEMENT = "見てみます。"
 CAMERA_FAILED = "カメラの画像を取得できませんでした。"
 VLM_FAILED = "画像を認識できませんでした。"
 FRONT_ONLY = "カメラを振れなかったので、正面だけ見ました。"
+
+
+def _direction(angle: int) -> str:
+    return "正面" if angle == 0 else ("左" if angle < 0 else "右")
+
+
+def _seen(angle: int, answer: str) -> str:
+    """1枚の答え（物の名前の並び）に、写した向きを付けた文"""
+    names = [name.strip() for name in re.split(r"[、,\n]", answer.split("。")[0])]
+    names = list(dict.fromkeys(name for name in names if name and UNSURE not in name))[:MAX_THINGS]
+    if not names:
+        return f"{_direction(angle)}はよく分かりません。"
+    return f"{_direction(angle)}には{'、'.join(names)}が見えます。"
 
 
 def is_look_question(text: str) -> bool:
@@ -169,44 +184,52 @@ class LocalVision:
 
     async def _look_now(self, question: str) -> Look:
         started = self._clock()
-        image, prompt, preface = None, AROUND_PROMPT, ""
-        if AROUND.search(question):
-            image = await self.image_around()
-            preface = "" if image else FRONT_ONLY
-        if image is None:
-            prompt = LOOK_PROMPT
+        around = bool(AROUND.search(question))
+        shots = await self._shots_around() if around else None
+        try:
+            if shots:
+                seen = ""
+                for shot in shots:
+                    seen += _seen(shot.angle, await self._ask(AROUND_PROMPT, shot.image_base64))
+                return Look(seen, True, self._clock() - started)
             try:
                 async with self._camera_lock:
                     image = (await self._camera().get_camera_snapshot()).image_base64
             except (httpx.HTTPError, ValueError) as error:
                 return Look(CAMERA_FAILED, False, detail=str(error))
+            text = await self._ask(LOOK_PROMPT.format(question=question.strip()), image)
+        except (httpx.HTTPError, ConnectionError, TimeoutError, ValueError) as error:
+            return Look(VLM_FAILED, False, detail=str(error))
+        return Look((FRONT_ONLY if around else "") + text, True, self._clock() - started)
 
+    async def _ask(self, prompt: str, image: str) -> str:
+        """画像を1枚見せて聞く。空の応答は `ValueError`"""
         # 読むと約0.7秒かかる。モデルの名前だけを使う画面では読まない
         from langchain_core.messages import HumanMessage
 
         message = HumanMessage(
             content=[
-                {"type": "text", "text": prompt.format(question=question.strip())},
+                {"type": "text", "text": prompt},
                 {"type": "image_url", "image_url": f"data:image/jpeg;base64,{image}"},
             ]
         )
-        try:
-            response = await self._model().ainvoke([message])
-        except (httpx.HTTPError, ConnectionError, TimeoutError, ValueError) as error:
-            return Look(VLM_FAILED, False, detail=str(error))
-        text = str(response.content).strip()
+        text = str((await self._model().ainvoke([message])).content).strip()
         if not text:
-            return Look(VLM_FAILED, False, detail="空の応答")
-        return Look(preface + text, True, self._clock() - started)
+            raise ValueError("空の応答")
+        return text
 
-    async def image_around(self) -> Optional[str]:
-        """左・正面・右を写して1枚に並べる。走行中などで振れない時は None（正面だけ見る）"""
+    async def _shots_around(self) -> Optional[List[Shot]]:
+        """左・正面・右の画像。走行中などで振れない時は None"""
         try:
             async with self._camera_lock:
-                shots = await look_around(self._camera())
+                return await look_around(self._camera())
         except (httpx.HTTPError, ValueError, CameraPanError):
             return None
-        return side_by_side(shots)
+
+    async def image_around(self) -> Optional[str]:
+        """左・正面・右を写して1枚に並べる。走行中などで振れない時は None"""
+        shots = await self._shots_around()
+        return side_by_side(shots) if shots else None
 
     async def turn_camera(self, angle: int, hold_ms: int) -> None:
         """カメラをその向きへ向ける。`hold_ms` がたつと、Pi が正面へ戻す"""

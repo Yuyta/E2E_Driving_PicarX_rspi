@@ -99,6 +99,12 @@ fn balance_wheels(left: i32, right: i32, balance: i32) -> (i32, i32) {
     }
 }
 
+/// カメラを左右に向けるサーボへ渡す角度。`angle` は正が右だが、このサーボは正の値で左へ回るので
+/// 符号を逆にする。`offset`（校正ファイルの `CAM_PAN_OFFSET`）は中心の位置なので、逆にしない
+fn pan_servo_angle(angle: i32, offset: i32) -> i32 {
+    offset - angle
+}
+
 fn timer_prescaler(timer_index: u8) -> u16 {
     if timer_index == MOTOR_TIMER_INDEX {
         MOTOR_TIMER_PRESCALER
@@ -387,16 +393,17 @@ impl Picarx {
 
     /// カメラを左右に向ける（正が右）。失敗を呼び出し元へ返す。
     pub fn try_set_cam_pan_angle(&mut self, angle: i32) -> Result<(), Box<dyn std::error::Error>> {
-        self.try_set_servo_angle(REG_PWM_CH0, angle + self.pan_offset)?;
+        self.try_set_servo_angle(REG_PWM_CH0, pan_servo_angle(angle, self.pan_offset))?;
         self.pan_angle = angle;
         Ok(())
     }
 
     pub fn set_cam_pan_angle(&mut self, angle: i32) {
         self.pan_angle = angle;
-        self.set_servo_angle(REG_PWM_CH0, angle + self.pan_offset);
+        self.set_servo_angle(REG_PWM_CH0, pan_servo_angle(angle, self.pan_offset));
     }
 
+    /// 今は 0（中心）でしか使わない。正の値で上と下のどちらを向くかは、実機で確かめていない
     pub fn set_cam_tilt_angle(&mut self, angle: i32) {
         self.tilt_angle = angle;
         self.set_servo_angle(REG_PWM_CH1, angle + self.tilt_offset);
@@ -621,7 +628,8 @@ impl Drop for Picarx {
 mod tests {
     use super::{
         MOTOR_TIMER_INDEX, MOTOR_TIMER_PRESCALER, REG_MOTOR1_PWM, REG_MOTOR2_PWM, REG_PWM_CH0,
-        REG_PWM_CH2, TIMER_PRESCALER, balance_wheels, timer_prescaler, wheel_speeds,
+        REG_PWM_CH2, TIMER_PRESCALER, balance_wheels, pan_servo_angle, timer_prescaler,
+        wheel_speeds,
     };
 
     /// robot-hat の割り当てと同じく、チャンネルを4で割った値がタイマー番号になる
@@ -645,6 +653,14 @@ mod tests {
     fn the_inner_wheel_is_the_same_side_when_reversing() {
         assert_eq!(wheel_speeds(-50, 30), (-50, -35));
         assert_eq!(wheel_speeds(-50, -30), (-35, -50));
+    }
+
+    /// 2026-12-29 に実機で、右へ20°の指示でカメラが左へ約20°動いた。中心の補正は −20
+    #[test]
+    fn the_pan_servo_turns_the_opposite_way_around_the_same_center() {
+        assert_eq!(pan_servo_angle(0, -20), -20);
+        assert_eq!(pan_servo_angle(50, -20), -70);
+        assert_eq!(pan_servo_angle(-50, -20), 30);
     }
 
     #[test]

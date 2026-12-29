@@ -40,7 +40,9 @@ class Camera:
 
 def vlm(reply="青い箱が見えます。", error=None):
     llm = AsyncMock()
-    llm.ainvoke = AsyncMock(return_value=AIMessage(content=reply), side_effect=error)
+    if isinstance(reply, list):  # 1回ごとに違う答え
+        error = [AIMessage(content=text) for text in reply]
+    llm.ainvoke = AsyncMock(return_value=AIMessage(content=str(reply)), side_effect=error)
     return llm
 
 
@@ -134,16 +136,38 @@ def jpeg(angle, size=(32, 24)):
 
 
 @pytest.mark.asyncio
-async def test_looking_around_shows_left_front_and_right_in_one_picture():
-    camera, llm = PanningCamera(), vlm("左に赤い物があります。")
+async def test_looking_around_asks_about_each_direction_and_names_the_side_itself():
+    camera = PanningCamera()
+    llm = vlm(["赤い箱、椅子", "よく分からない", "青い箱、青い箱、棚、床、壁。暗いです。"])
     result = await LocalVision(client=camera, llm=llm).describe("周りの様子どう？")
 
-    assert (result.ok, result.text) == (True, "左に赤い物があります。")
+    assert result.ok
+    assert result.text == (
+        "左には赤い箱、椅子が見えます。正面はよく分かりません。右には青い箱、棚、床が見えます。"
+    )
     assert camera.steps == [-50, "photo", 0, "photo", 50, "photo", 0]
-    content = llm.ainvoke.await_args.args[0][0].content
-    assert len(content) == 2 and "左の部分が左" in content[0]["text"]
-    data = base64.b64decode(content[1]["image_url"].split(",")[1])
-    wide = Image.open(io.BytesIO(data)).convert("RGB")
+    contents = [call.args[0][0].content for call in llm.ainvoke.await_args_list]
+    images = [content[1]["image_url"].split(",")[1] for content in contents]
+    assert images == [jpeg(-50), jpeg(0), jpeg(50)]
+    assert all("ロボット" not in content[0]["text"] for content in contents)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("replies", [["棚", "  ", "箱"], [httpx.ConnectError("down")] * 3])
+async def test_looking_around_fails_as_a_whole_when_the_model_does_not_answer(replies):
+    llm = vlm()
+    llm.ainvoke.side_effect = [
+        reply if isinstance(reply, Exception) else AIMessage(content=reply) for reply in replies
+    ]
+    result = await LocalVision(client=PanningCamera(), llm=llm).describe("周りの様子どう？")
+    assert (result.ok, result.text) == (False, VLM_FAILED)
+
+
+@pytest.mark.asyncio
+async def test_the_joined_picture_puts_left_front_and_right_in_order():
+    """「こっちを見て」が、人のいる向きを探すのに使う"""
+    joined = await LocalVision(client=PanningCamera(), llm=vlm()).image_around()
+    wide = Image.open(io.BytesIO(base64.b64decode(joined))).convert("RGB")
     colors = [wide.getpixel((int(wide.width * x), wide.height // 2)) for x in (0.15, 0.5, 0.85)]
     assert [color.index(max(color)) for color in colors] == [0, 1, 2]  # 赤・緑・青
 

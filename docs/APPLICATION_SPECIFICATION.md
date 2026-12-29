@@ -283,7 +283,7 @@ LLM呼び出し失敗時は、未完了のユーザー発話を会話履歴か�
 4. Pi から画像を1枚取り（320×240、JPEG）、PC の Ollama で動く VLM（`qwen3.5:4b`）に渡す。指示は「日本語の1〜2文で、写っている物だけを答え、はっきりしない物は『よく分からない』と言う」
 5. Gemini の場合は、`look` ツールの結果として説明の文章だけを渡し、Gemini が返事を作る。ローカル LLM の場合は、LLM を通さず VLM の文をそのまま返事にする
 
-「周り」「見回して」「左右」を含む質問では、車輪を動かさずにカメラを左50°、正面、右50°に振って1枚ずつ写し（`look_around`）、左から順に横へ並べた1枚を VLM に渡す。画像は向きが落ち着いた後に写ったものだけを使い、最後は必ず正面へ戻す。走行中などで Pi に断られた時や、Pi のサーバーが古い時は、「カメラを振れなかったので、正面だけ見ました。」と伝えて正面だけを見る。合成した画像では、左・正面・右の物を正しく答え、約13秒かかった（PC の CPU、2026-12-15）。実機のサーボと実際の部屋ではまだ確かめていない。「見回ってきて」は走る見回り（M5）なので、ここには含めない。
+「周り」「見回して」「左右」を含む質問では、車輪を動かさずにカメラを左50°、正面、右50°に振って1枚ずつ写し（`look_around`）、1枚ずつ VLM に渡して、物の名前を3つまで聞く。「左には〜が見えます。」の左右は、VLM ではなく PC が付ける（並べた1枚で左右を答えさせると、聞くたびに答えが変わった）。画像は向きが落ち着いた後に写ったものだけを使い、最後は必ず正面へ戻す。走行中などで Pi に断られた時や、Pi のサーバーが古い時は、「カメラを振れなかったので、正面だけ見ました。」と伝えて正面だけを見る。実際の部屋で約22〜27秒かかった（PC の CPU、2026-12-29）。大きい物は2回とも同じ答えだったが、小さい物と暗い向きの答えは変わる。「見回ってきて」は走る見回り（M5）なので、ここには含めない。
 
 VLM は読み込みに約5.6秒かかるので、空きメモリが 6.5GB 以上ある時は GUI の起動時に読み込み、30分残す（`LocalVision.warm_up`）。メモリを約3.2GB 使う。空きが足りない時は、先に読んでも最初の1枚は速くならず、会話の AI が遅くなるので、見る時に読み込む。読み込みは見る時と同じ `num_ctx` で行う。違う値だと、見る時に Ollama が読み込み直す。Gemini の `look`、ローカル LLM の Agent、GUI の先読みは、同じ `LocalVision` を使う。
 
@@ -622,17 +622,18 @@ make build MODEL=5
 ```
 ※ 初回のみ `make image` でビルド用Dockerイメージを作成してください。
 
+Docker を動かさずに、CI が作った同じ実行ファイル（成果物 `picar-x-rust-pi5`）を使うこともできます（[E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §7）。
+
 #### Step 2: Raspberry Pi へバイナリを送信
+PC の `python/` で実行します。前の版を Pi に残すので、動きがおかしければ `rollback` で戻せます。
 ```bash
-make deploy RPI_HOST=pi@<ラズパイのIP> RPI_DIR=/home/pi/
+uv run python -m src.e2e.deploy.pi_server stop
+uv run python -m src.e2e.deploy.pi_server install
 ```
-または手動で直接 `scp` 送信:
-```bash
-scp rust/target/aarch64-unknown-linux-gnu/release/picar-x-rust pi@<ラズパイのIP>:~/
-```
+`cd rust/build; make deploy RPI_HOST=pi@<ラズパイのIP>` も同じことをします。`scp` での上書きは、前の版が残らないので使いません。
 
 #### Step 3: Raspberry Pi 上で起動
-Raspberry Pi に SSH 接続し、送信されたバイナリを実行します：
+PC から `uv run python -m src.e2e.deploy.pi_server start` で起動します。`Build:` の行で、入れた版が動いているか確かめます。Raspberry Pi に SSH 接続して、直接実行することもできます：
 ```bash
 ./picar-x-rust
 ```

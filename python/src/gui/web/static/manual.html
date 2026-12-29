@@ -45,6 +45,7 @@
       <tr><td>モデルを採用するか決める</td><td><a href="#/manual?s=cc-models">モデル</a> 画面の「採否を変える」</td><td>—</td></tr>
       <tr><td>新しいモデルが、前にぶつかった場面で避けるか確かめる</td><td><a href="#/manual?s=gui-viewer">データ確認・ラベル</a> でゲート試験のタグを付ける → <a href="#/manual?s=tool-gate">ゲート試験</a></td><td>—</td></tr>
       <tr><td>Pi の走行サーバーを起動・停止する（ssh で入らずに）</td><td><a href="#/manual?s=tool-pi_server_start">Pi の走行サーバーを起動</a>（床で走らせる時は <a href="#/manual?s=tool-pi_server_start_floor">床用</a>）、<a href="#/manual?s=tool-pi_server_stop">停止</a></td><td>—</td></tr>
+      <tr><td>走行サーバーを新しい版にする</td><td><a href="#/manual?s=tool-pi_server_install">Pi の走行サーバーを入れ替える</a>（だめなら <a href="#/manual?s=tool-pi_server_rollback">前の版に戻す</a>）</td><td>—</td></tr>
       <tr><td>モデルを Pi に入れて使う</td><td><a href="#/manual?s=tool-deploy_push">Pi へデプロイ</a>（失敗したら <a href="#/manual?s=tool-deploy_rollback">Pi のモデルを戻す</a>）</td><td>—</td></tr>
       <tr><td>Pi で自律走行させる</td><td><a href="#/manual?s=tool-pi_autopilot">Pi 自律走行</a></td><td class="moves-cell">動く</td></tr>
       <tr><td>走りの良し悪しをモデルごとに比べる</td><td><a href="#/manual?s=tool-deploy_pull_runs">走行記録の取り込み</a> → <a href="#/manual?s=cc-runs">走行記録</a> 画面</td><td>—</td></tr>
@@ -197,7 +198,7 @@
       <tr><td>手動操作</td><td>▲（上のボタン）を押すと 0.4 秒だけ前に進み、▼（下のボタン）を押すと 0.4 秒だけ後ろに下がります。手で動かす時の速さは 40 です（これより遅いと車輪が回りません）。◀ ▶（左右のボタン）で舵を左右へ、● で中央へ。押した結果と、動けない時の理由は、ボタンの下に出ます。「緊急停止を解除」は、緊急停止している間だけ青くなります。「床を校正」は、車体を床に置いた状態で段差の基準を測ります</td></tr>
       <tr><td>会話</td><td>文字を入れて <kbd>Enter</kbd> か「送信」。</td></tr>
       <tr><td>声で話す（音声入力）</td><td>「🎤 押して話す」を1回押して話すと、話し終わった時に自動で送ります（黙ってから約1秒）。もう一度押すと、そこまでをすぐ送ります。押し続けて話し、離した時に送ることもできます。PC のマイクを使います（音声の追加パッケージが必要）</td></tr>
-      <tr><td>周りを見てもらう</td><td>会話で「周りの様子どう？」「見回して」と言うと、車輪は動かさずにカメラを左・正面・右に振って見て、何があるかを答えます（約15秒）。その間は走れません。走っている間は振れないので、正面だけを見て答えます。「前に何がある？」では正面だけを見ます</td></tr>
+      <tr><td>周りを見てもらう</td><td>会話で「周りの様子どう？」「見回して」と言うと、車輪は動かさずにカメラを左・正面・右に振って見て、それぞれの向きにある大きな物を3つまで答えます（約25秒）。小さい物や暗い所は間違えることがあります。その間は走れません。走っている間は振れないので、正面だけを見て答えます。「前に何がある？」では正面だけを見ます</td></tr>
       <tr><td>こっちを見てもらう</td><td>会話で「こっちを見て」「カメラをこっちに向けて」と言うと、車輪は動かさずにカメラを左・正面・右に振って人を探し、その方へ向けます（10〜15秒ほど）。10秒たつと正面に戻ります。見つからない時は、前か斜め前に来てください。走っている間はできません</td></tr>
       <tr><td>学習状況を聞く</td><td>会話で「今どのモデルで走ってるの？」「苦手な動きは？」「上達した？」「学習状況を教えて」と聞くと、走行モデルの記録から答えます。Control Center と同じ記録を使い、Gemini を選んでいても外へは送りません。モデルの比較や採否は、Control Center の「モデル」の画面で見ます。</td></tr>
       <tr><td>ほかの画面や記録、仕様のことを聞いた時</td><td>「それは、Control Center のチャットで聞いてください。」と案内します。ほかの画面の使い方、モデルとデータの管理、走行の記録、今の仕様は、Control Center の「チャット」が答えます。NeuraCPU では、言い方によって案内できず、間違った答えを返すことがあります</td></tr>
@@ -654,7 +655,24 @@
 
   <div class="tool" id="tool-pi_server_status">
     <h4>Pi の走行サーバーの状態 <code>src.e2e.deploy.pi_server status</code></h4>
-    <p class="when"><b>使う場面</b>: 「Pi 未接続」の時に、走行サーバーが動いているか、段差の検知が有効か、出力の最後の行を見る。<code>log --lines 50</code> で出力の記録をもっと見られます。</p>
+    <p class="when"><b>使う場面</b>: 「Pi 未接続」の時に、走行サーバーが動いているか、段差の検知が有効か、出力の最後の行を見る。<code>log --lines 50</code> で出力の記録をもっと見られます。<code>Build:</code> の行のかっこの中が、動いている版のコミットです。<code>versions</code> で、今の版と、Pi に残してある前の版の一覧が出ます。</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_install">
+    <h4>Pi の走行サーバーを入れ替える <code>src.e2e.deploy.pi_server install</code> <span class="badge confirm-badge">Pi を変更</span></h4>
+    <p class="when"><b>使う場面</b>: 走行サーバー（Rust）を新しくした時。先に<a href="#/manual?s=tool-pi_server_stop">停止</a>してから入れ替え、終わったら<a href="#/manual?s=tool-pi_server_start">起動</a>します。動いている間は断ります。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--binary</code></td><td>送る実行ファイル（Pi 用のビルド）</td><td><code>rust/target/aarch64-unknown-linux-gnu/release/picar-x-rust</code></td></tr>
+    </tbody></table>
+    <p>送った中身が途中で変わっていないことと、その Pi で動くことを確かめてから入れ替えます。だめなら今の版のままです。今までの版は Pi の <code>~/picar-x-rust.old/</code> に新しい順で5つまで残ります。起動した時に出る <code>Build:</code> の行で、新しい版が動いているか確かめてください。</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_rollback">
+    <h4>Pi の走行サーバーを前の版に戻す <code>src.e2e.deploy.pi_server rollback</code> <span class="badge confirm-badge">Pi を変更</span></h4>
+    <p class="when"><b>使う場面</b>: 入れ替えた後の動きがおかしい時。停止してから戻し、起動します。もう一度行うと、戻す前の版になります。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--to</code></td><td>戻す版。<code>versions</code> に出る名前（先頭の4文字以上）</td><td>1つ前の版</td></tr>
+    </tbody></table>
   </div>
 
 </section>

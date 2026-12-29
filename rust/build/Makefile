@@ -24,7 +24,7 @@ BUILD_COMMIT := $(shell git describe --always --dirty 2>/dev/null || echo unknow
 
 # deploy
 RPI_HOST   ?= pi@raspberrypi.local
-RPI_DIR    ?= /home/pi/
+RPI_DIR    ?= ~/
 
 # ==============================================================================
 # Commands
@@ -66,7 +66,9 @@ deploy:
 		exit 1; \
 	fi
 	@echo "Deploying $(APP_NAME) to $(RPI_HOST):$(RPI_DIR)..."
-	scp ../target/$(TARGET)/release/$(APP_NAME) $(RPI_HOST):$(RPI_DIR)
+	# 前の版を Pi に残して入れ替える。戻すのは同じツールの rollback
+	cd ../../python && uv run python -m src.e2e.deploy.pi_server --host "$(RPI_HOST)" \
+		--pi_bin "$(patsubst %/,%,$(RPI_DIR))/$(APP_NAME)" install
 
 clean:
 	@echo "Cleaning build artifacts..."
