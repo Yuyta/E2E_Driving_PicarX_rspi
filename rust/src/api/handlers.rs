@@ -16,6 +16,7 @@ use crate::safety::{
     PAN_SETTLE, SafetyController, is_far, limit_speed,
 };
 use crate::sensor_monitor::SensorSnapshot;
+use crate::survey::Survey;
 use axum::{
     Json,
     body::Body,
@@ -80,6 +81,8 @@ pub struct AppState {
     pub recorder: Recorder,
     /// ジャイロの最新の値（付いていなければ空）
     pub gyro: Gyro,
+    /// PC から離れた部屋を、Pi だけで測る
+    pub survey: Survey,
 }
 
 /// 走行の指令が通らなかった理由

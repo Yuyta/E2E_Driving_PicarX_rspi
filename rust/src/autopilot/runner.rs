@@ -864,6 +864,7 @@ mod tests {
                 health: Default::default(),
                 recorder: crate::recorder::Recorder::new(tmp.path().join("clips")),
                 gyro: Default::default(),
+                survey: crate::survey::Survey::new(tmp.path().join("surveys")),
             });
             let running = Arc::new(AtomicBool::new(true));
             // 反射ループとカメラの代わり
