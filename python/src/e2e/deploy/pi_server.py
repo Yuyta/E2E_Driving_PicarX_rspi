@@ -39,7 +39,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 try:
     from .bundle import sha256_file
@@ -92,8 +92,11 @@ def _common(pi_bin: str) -> str:
     )
 
 
-def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
-    env = f"{CLIFF_ENV}=1 " if no_cliff_guard else ""
+def start_script(pi_bin: str, no_cliff_guard: bool, settings: Sequence[str] = ()) -> str:
+    """`settings` は、今回の起動だけに渡す環境変数（`名前=値`）。Pi の `.env` は変えない"""
+    values = [*([f"{CLIFF_ENV}=1"] if no_cliff_guard else []), *settings]
+    env = "".join(f"{value} " for value in values)
+    env_file = "\n".join(values)
     return _common(pi_bin) + (
         'PID=$(pgrep -x "$NAME" | head -n 1); '
         'if [ -n "$PID" ]; then echo "走行サーバーはもう動いています (pid $PID)"; '
@@ -102,7 +105,7 @@ def start_script(pi_bin: str, no_cliff_guard: bool) -> str:
         'if [ ! -x "$BIN" ]; then echo "走行サーバーがありません: $BIN" >&2; exit 1; fi; '
         'mkdir -p "$LOG_DIR"; [ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"; '
         # 毎回書き直す。前に床用で起動した設定を、次の起動へ持ち越さない
-        f"if has_service; then echo '{env.strip()}' > \"$LOG_DIR\"/server.env; "
+        f"if has_service; then echo '{env_file}' > \"$LOG_DIR\"/server.env; "
         f"sudo -n systemctl start {SERVICE}; else "
         # .env（PICARX_API_TOKEN）は実行ファイルと同じフォルダから読むので、そこへ移ってから起動する
         'cd "$(dirname "$BIN")" || exit 1; '

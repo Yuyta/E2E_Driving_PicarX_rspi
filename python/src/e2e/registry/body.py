@@ -138,6 +138,10 @@ CALIBRATION_NAMES = {
 }
 
 
+# 版に書いていない時に、車が使っているはずの値（走行サーバーの既定）
+CALIBRATION_DEFAULTS = {"turn_inner_slowdown": 100, "turn_outer_boost": 0}
+
+
 def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
     """車が使っている補正の値（`/api/status` の `calibration`）が、今の版の記録と違えば、その説明。
 
@@ -152,10 +156,11 @@ def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
         return f"車体の版の記録を読めません: {exc}"
     if version is None:
         return None
+    recorded = {**CALIBRATION_DEFAULTS, **version["calibration"]}
     wrong = [
-        f"{name}は記録が {version['calibration'][key]}、車は {getattr(actual, key)}"
+        f"{name}は記録が {recorded[key]}、車は {getattr(actual, key)}"
         for key, name in CALIBRATION_NAMES.items()
-        if key in version["calibration"] and version["calibration"][key] != getattr(actual, key)
+        if key in recorded and recorded[key] != getattr(actual, key)
     ]
     if not wrong:
         return None

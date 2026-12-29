@@ -315,6 +315,14 @@
     </tbody></table>
   </div>
 
+  <div class="tool" id="tool-wheel_check">
+    <h4>後輪の点検 <code>src.e2e.wheel_check</code> <span class="badge moves">車体が動く</span></h4>
+    <p class="when"><b>使う場面</b>: 舵を切っても曲がらない時や、後輪を直した後に、左右の後輪が1輪ずつ床を押せるかを確かめる。1輪ずつ1.5秒前へ動いて戻り、終わったら普段の設定に戻します。前後に 50cm ほど空けて置き、<em>ほかの重い処理が動いていない時に</em>起動します。走行サーバーを2回起動し直すので、約40秒かかります。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--i-understand-the-car-will-move</code> <span class="req">必須</span></td><td>車体が動くことの了承</td><td>—</td></tr>
+    </tbody></table>
+  </div>
+
   <div class="tool" id="tool-body_show">
     <h4>車体の版の一覧 <code>src.e2e.registry.body show</code></h4>
     <p class="when"><b>使う場面</b>: 登録した車体の版（装備と校正）と、今使っている版を確かめる。Control Center の「車体」の画面と同じ内容です。引数は <code>show</code> だけです。</p>
