@@ -464,7 +464,6 @@ impl Survey {
                 Some(record) => record,
                 None => record.insert(self.create(place, plan.spots).map_err(cannot_write)?),
             };
-            self.update(|p| p.id = Some(record.id.clone()));
             self.add_spot(state, record, spot, floor, &frames)
                 .map_err(cannot_write)?;
             self.update(|p| p.spots_done = spot + 1);
@@ -659,6 +658,8 @@ impl Survey {
             n += 1;
             id = format!("{stamp}_{n}");
         }
+        // 先に「書いている途中」の印を付ける。後だと、その間に来た PC が空の記録として消せてしまう
+        self.update(|p| p.id = Some(id.clone()));
         fs::create_dir_all(self.dir.join(&id))?;
         let record = SurveyRecord {
             format: FORMAT,
