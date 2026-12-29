@@ -227,15 +227,36 @@ fn spawn_camera_process(program: &str, fallback: &str) -> std::io::Result<Child>
         "-".to_string(),
     ];
     let spawn = |program: &str| {
-        Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        end_with_this_server(&mut command);
+        command.spawn()
     };
     spawn(program).or_else(|_| spawn(fallback))
 }
+
+/// 走行サーバーが止められても落ちても、カメラのプログラムを残さない（OS が止める）。
+/// 残るとカメラをつかんだままになり、次に起動したサーバーが画像を撮れない（2026-12-29 に実機で発生）。
+#[cfg(target_os = "linux")]
+fn end_with_this_server(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: fork と exec の間に呼ぶのは、メモリを確保しない prctl だけ
+    unsafe {
+        command.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn end_with_this_server(_command: &mut Command) {}
 
 fn read_frames(mut stdout: impl Read, hub: &CameraHub) {
     let mut splitter = MjpegSplitter::default();
@@ -453,6 +474,26 @@ mod tests {
 
         assert!(!run_camera_once(&hub, [program, program]));
         assert!(hub.last_error().unwrap().contains("終了"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn camera_does_not_outlive_the_server() {
+        let script = fake_camera("orphan", "exec sleep 60");
+        let program = script.to_str().unwrap().to_string();
+        // OS は、カメラを起動したスレッドが終わった時に止める。ここではスレッドだけを終わらせる
+        let mut child = thread::spawn(move || spawn_camera_process(&program, &program).unwrap())
+            .join()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while child.try_wait().unwrap().is_none() {
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("the camera program is still running");
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

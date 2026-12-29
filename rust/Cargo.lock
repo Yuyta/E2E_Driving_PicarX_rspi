@@ -1395,6 +1395,7 @@ dependencies = [
  "dotenvy",
  "futures-util",
  "jpeg-decoder",
+ "libc",
  "rodio",
  "rppal",
  "serde",
