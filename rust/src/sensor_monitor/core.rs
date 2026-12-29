@@ -1,5 +1,5 @@
 use crate::picarx::Picarx;
-use crate::picarx::ultrasonic::Ultrasonic;
+use crate::picarx::ultrasonic::{FAR_DISTANCE_CM, Ultrasonic};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,6 +16,14 @@ const BATTERY_PERIOD: Duration = Duration::from_secs(1);
 // 出やすいため、直近の測定の中央値を採用する。古い測定は混ぜない。
 const DISTANCE_WINDOW: usize = 3;
 const DISTANCE_WINDOW_MAX_AGE: Duration = Duration::from_millis(200);
+
+// 物があっても反射が戻らない回がある。2026-12-29 の実機では、約2m先の物で71%の回が「反射なし」に
+// なり、2026年11月の走行では 64cm → 反射なし → 9.5cm と、近い物が消えてから急に現れた。
+// 直前に続けて見えた物は、この時間だけ「まだある」とみなす。
+const ECHO_HOLD: Duration = Duration::from_millis(500);
+/// 続けて見えたとみなす、2回の距離の差の上限（割合と cm の大きい方）
+const ECHO_AGREE_RATIO: f64 = 0.15;
+const ECHO_AGREE_CM: f64 = 10.0;
 
 /// 起動直後の床センサーで観測された、測定値ではない連番のデータ（A0 から順に 0A 0B 0C 0D 0E 0F）。
 /// 原因は未特定。高い値なので、段差を見逃さないよう捨てて「読めなかった」として扱う。
@@ -164,6 +172,8 @@ fn is_valid_floor_reading(values: [u16; 3]) -> bool {
 #[derive(Debug, Default)]
 struct DistanceFilter {
     samples: VecDeque<(Instant, f64)>,
+    /// 反射が戻った測定だけ（最新の2回）
+    echoes: VecDeque<(Instant, f64)>,
 }
 
 impl DistanceFilter {
@@ -173,13 +183,32 @@ impl DistanceFilter {
             if self.samples.len() > DISTANCE_WINDOW {
                 self.samples.pop_front();
             }
+            if distance < FAR_DISTANCE_CM {
+                self.echoes.push_back((now, distance));
+                if self.echoes.len() > 2 {
+                    self.echoes.pop_front();
+                }
+            }
         }
         self.samples
             .retain(|(at, _)| now.saturating_duration_since(*at) <= DISTANCE_WINDOW_MAX_AGE);
         // 今回の測定に失敗した時は時刻を更新しない。古い値が新しく見えるのを防ぐ。
         measured?;
         let mut values: Vec<f64> = self.samples.iter().map(|(_, d)| *d).collect();
-        median_distance(&mut values)
+        let median = median_distance(&mut values)?;
+        if median < FAR_DISTANCE_CM {
+            return Some(median);
+        }
+        Some(self.held_echo(now).unwrap_or(median))
+    }
+
+    /// 反射が途切れる直前に、ほぼ同じ距離で2回見えていた物の距離（近い方）。
+    /// 単発の外れ値（モーターのノイズ）では止まらないよう、1回だけの値は使わない。
+    fn held_echo(&self, now: Instant) -> Option<f64> {
+        let (&(before_at, before), &(_, last)) = (self.echoes.front()?, self.echoes.get(1)?);
+        let recent = now.saturating_duration_since(before_at) <= ECHO_HOLD;
+        let agree = (before - last).abs() <= (last * ECHO_AGREE_RATIO).max(ECHO_AGREE_CM);
+        (recent && agree).then_some(before.min(last))
     }
 }
 
@@ -207,7 +236,8 @@ impl Drop for SensorMonitor {
 #[cfg(test)]
 mod tests {
     use super::{
-        DISTANCE_WINDOW_MAX_AGE, DistanceFilter, Timed, is_valid_floor_reading, median_distance,
+        DISTANCE_WINDOW_MAX_AGE, DistanceFilter, ECHO_HOLD, FAR_DISTANCE_CM, Timed,
+        is_valid_floor_reading, median_distance,
     };
     use std::time::{Duration, Instant};
 
@@ -259,6 +289,60 @@ mod tests {
         filter.update(Some(10.0), t0 + Duration::from_millis(10));
         let later = t0 + DISTANCE_WINDOW_MAX_AGE + Duration::from_millis(50);
         assert_eq!(filter.update(Some(80.0), later), Some(80.0));
+    }
+
+    /// 40ms ごとの測定を順に入れ、最後の結果を返す
+    fn feed(filter: &mut DistanceFilter, t0: Instant, readings: &[f64]) -> Option<f64> {
+        let mut result = None;
+        for (i, &cm) in readings.iter().enumerate() {
+            result = filter.update(Some(cm), t0 + Duration::from_millis(40 * i as u64));
+        }
+        result
+    }
+
+    /// 2026-11-15 の走行: 63.7cm → 反射なし → 9.5cm
+    #[test]
+    fn an_obstacle_does_not_vanish_when_the_echo_drops_out() {
+        let far = FAR_DISTANCE_CM;
+        let mut filter = DistanceFilter::default();
+        let t0 = Instant::now();
+        assert_eq!(
+            feed(&mut filter, t0, &[66.0, 64.0, far, far, far]),
+            Some(64.0)
+        );
+        // いつまでも覚えてはいない
+        let later = t0 + ECHO_HOLD + Duration::from_millis(50);
+        assert_eq!(filter.update(Some(far), later), Some(far));
+    }
+
+    #[test]
+    fn a_single_spike_or_two_unrelated_echoes_are_not_held() {
+        let far = FAR_DISTANCE_CM;
+        let t0 = Instant::now();
+        for readings in [
+            [far, 12.0, far, far, far],
+            [12.0, far, 200.0, far, far],
+            [far, far, far, far, far],
+        ] {
+            let mut filter = DistanceFilter::default();
+            assert_eq!(feed(&mut filter, t0, &readings), Some(far));
+        }
+    }
+
+    #[test]
+    fn a_closer_echo_replaces_the_held_one_at_once() {
+        let far = FAR_DISTANCE_CM;
+        let mut filter = DistanceFilter::default();
+        let readings = [66.0, 64.0, far, far, 20.0, 20.0];
+        assert_eq!(feed(&mut filter, Instant::now(), &readings), Some(20.0));
+    }
+
+    #[test]
+    fn a_failed_measurement_does_not_refresh_a_held_echo() {
+        let mut filter = DistanceFilter::default();
+        let t0 = Instant::now();
+        feed(&mut filter, t0, &[66.0, 64.0, FAR_DISTANCE_CM]);
+        assert_eq!(filter.update(None, t0 + Duration::from_millis(120)), None);
     }
 
     #[test]
