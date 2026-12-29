@@ -170,7 +170,10 @@ impl Picarx {
         let audio_device = Self::find_audio_device()?;
 
         let builder = DeviceSinkBuilder::from_device(audio_device)?;
-        let mut audio_sink = builder.open_stream()?;
+        // rodio の表示だけでは「OS の理由で開けない」としか出ないので、元の理由も出す
+        let mut audio_sink = builder
+            .open_stream()
+            .map_err(|e| format!("音の出力を開けません: {e} ({e:?})"))?;
         audio_sink.log_on_drop(false);
         let audio_player = Player::connect_new(audio_sink.mixer());
 
