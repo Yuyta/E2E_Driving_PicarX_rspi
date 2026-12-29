@@ -133,7 +133,13 @@ def current(versions: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
 CALIBRATION_NAMES = {
     "dir_servo_offset": "前輪の舵の中心（DIR_SERVO_OFFSET）",
     "motor_balance": "後輪の左右の差（MOTOR_BALANCE）",
+    "turn_inner_slowdown": "曲がる時の内側の減速（TURN_INNER_SLOWDOWN）",
+    "turn_outer_boost": "曲がる時の外側の増速（TURN_OUTER_BOOST）",
 }
+
+
+# 版に書いていない時に、車が使っているはずの値（走行サーバーの既定）
+CALIBRATION_DEFAULTS = {"turn_inner_slowdown": 100, "turn_outer_boost": 0}
 
 
 def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
@@ -150,10 +156,11 @@ def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
         return f"車体の版の記録を読めません: {exc}"
     if version is None:
         return None
+    recorded = {**CALIBRATION_DEFAULTS, **version["calibration"]}
     wrong = [
-        f"{name}は記録が {version['calibration'][key]}、車は {getattr(actual, key)}"
+        f"{name}は記録が {recorded[key]}、車は {getattr(actual, key)}"
         for key, name in CALIBRATION_NAMES.items()
-        if key in version["calibration"] and version["calibration"][key] != getattr(actual, key)
+        if key in recorded and recorded[key] != getattr(actual, key)
     ]
     if not wrong:
         return None

@@ -590,6 +590,7 @@ Raspberry Pi側の環境変数（実行時のカレントディレクトリの `
 | `PORT` | 任意 | 待受ポート。既定は `8080` |
 | `DIR_SERVO_OFFSET` | 任意 | 前輪の舵の中心の補正（度、正が右）。`CAM_PAN_OFFSET` と `CAM_TILT_OFFSET` も同様に、校正ファイルの値を上書きする |
 | `MOTOR_BALANCE` | 任意 | 左右の後輪の速さの差の補正（%、±30まで、既定0）。正なら右輪を、負なら左輪を遅くする。舵0でも左へ寄る車は正にする（2026-11-11 から） |
+| `TURN_INNER_SLOWDOWN`、`TURN_OUTER_BOOST` | 任意 | 曲がる時の後輪の動力の配分（%、0〜250、既定 100 と 0）。内側をどれだけ遅くし、外側をどれだけ速くするか。式は E2E_SPECIFICATION の §4.6（2026-12-29 から） |
 | `PICARX_MODELS_DIR` | 任意 | 自律走行のモデルのフォルダ（`versions/<版>` と `current`）。既定は `~/picarx/models` |
 | `PICARX_RUNS_DIR` | 任意 | 自律走行の記録のフォルダ。既定は `~/picarx/runs` |
 | `PICARX_CLIPS_DIR` | 任意 | 安全停止と介入の前後の記録のフォルダ。既定は `~/picarx/clips` |

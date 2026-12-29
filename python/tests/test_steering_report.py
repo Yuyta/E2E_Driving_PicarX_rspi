@@ -70,12 +70,14 @@ def test_only_usable_records_are_read_and_trims_are_kept_apart(tmp_path, capsys)
 
     write("20261229_100000_forward")
     write("20261229_110000_forward", calibration={**TRIM, "motor_balance": 20})
+    write("20261229_113000_forward", calibration={**TRIM, "turn_outer_boost": 150})
     write("20261229_120000_still", scenario="still", speed=0)
     write("20261229_130000_forward", speed=35)  # この速さでは這うだけで、比べられない
     write("20261229_140000_forward", yaw_rate_dps={"p50": None})
     (tmp_path / "20261229_150000_speed.json").write_text("[]", encoding="utf-8")
-    assert len(m3_check.steering_records(tmp_path)) == 2
+    assert len(m3_check.steering_records(tmp_path)) == 3
     assert m3_check.steering_report(tmp_path) == 0
     out = capsys.readouterr().out
     assert "左右の差 0）" in out and "左右の差 20）" in out
+    assert "外側の増速 150%）" in out
     assert m3_check.steering_report(tmp_path / "none") == 1

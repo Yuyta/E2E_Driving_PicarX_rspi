@@ -212,6 +212,9 @@ class CalibrationStatus(BaseModel):
 
     dir_servo_offset: int
     motor_balance: int
+    # 曲がる時の後輪の動力の配分（%）。返さない Pi は、今までの配分で走る
+    turn_inner_slowdown: int = 100
+    turn_outer_boost: int = 0
 
 
 class RobotStatus(BaseModel):

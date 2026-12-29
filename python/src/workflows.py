@@ -132,6 +132,15 @@ WORKFLOWS = (
         id="speed_check",
     ),
     Workflow(
+        "後輪の点検",
+        "左右の後輪が1輪ずつ床を押せるかを確認",
+        "src.e2e.wheel_check",
+        "prepare",
+        True,
+        "--i-understand-the-car-will-move",
+        id="wheel_check",
+    ),
+    Workflow(
         "車体の版の一覧",
         "登録した車体の版と今の版を表示",
         "src.e2e.registry.body",

@@ -23,6 +23,8 @@ impl PiCarHardware {
         let calibration = CalibrationStatus {
             dir_servo_offset: px.dir_offset,
             motor_balance: px.motor_balance,
+            turn_inner_slowdown: px.turn_power.inner_slowdown,
+            turn_outer_boost: px.turn_power.outer_boost,
         };
         let px = Arc::new(Mutex::new(px));
         let sensor_monitor = SensorMonitor::spawn(Arc::clone(&px));

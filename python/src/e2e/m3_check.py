@@ -433,11 +433,12 @@ def steering_report(directory: Path = OUTPUT_DIR) -> int:
     for r in records:
         trim = r["calibration"]
         day = f"{r['day'][:4]}-{r['day'][4:6]}-{r['day'][6:]}"
-        name = (
-            f"舵の中心 {trim['dir_servo_offset']}、左右の差 {trim['motor_balance']}"
-            if trim
-            else "補正の値の記録なし"
-        )
+        name = "補正の値の記録なし"
+        if trim:
+            name = f"舵の中心 {trim['dir_servo_offset']}、左右の差 {trim['motor_balance']}"
+            inner, outer = trim.get("turn_inner_slowdown", 100), trim.get("turn_outer_boost", 0)
+            if (inner, outer) != (100, 0):
+                name += f"、曲がる時の内側の減速 {inner}%・外側の増速 {outer}%"
         groups.setdefault(f"{day}（{name}）", []).append(r)
     for title, today in groups.items():
         print(f"\n{title} {len(today)}回")
