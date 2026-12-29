@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::sync::Arc;
 use tract_onnx::prelude::*;
 use tract_onnx::tract_hir::infer::Factoid;
 
@@ -157,7 +158,7 @@ pub trait Steering: Send {
 
 pub struct TractModel {
     manifest: Manifest,
-    plan: TypedRunnableModel<TypedModel>,
+    plan: Arc<TypedRunnableModel>,
     blocked_index: Option<usize>,
 }
 
@@ -239,7 +240,7 @@ impl Steering for TractModel {
             .map_err(|e| format!("推論に失敗しました: {e}"))?;
         let first = |index: usize| -> Result<f64, String> {
             let view = outputs[index]
-                .to_array_view::<f32>()
+                .to_plain_array_view::<f32>()
                 .map_err(|e| e.to_string())?;
             view.iter()
                 .next()
