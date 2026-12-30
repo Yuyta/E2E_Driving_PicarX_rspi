@@ -6,9 +6,10 @@ pub mod survey;
 
 use crate::api::handlers::{
     AppState, RobotHardware, calibrate_floor, calibrate_handler, emergency_stop_handler,
-    emergency_stop_reset_handler, events_handler, grayscale_handler, health_handler, move_handler,
-    pan_handler, require_token, snapshot_handler, speak_handler, status_handler, steer_handler,
-    stop_handler, stop_speech_handler, stream_handler, ultrasonic_handler,
+    emergency_stop_reset_handler, events_handler, goodbye_handler, grayscale_handler,
+    health_handler, move_handler, pan_handler, require_token, snapshot_handler, speak_handler,
+    status_handler, steer_handler, stop_handler, stop_speech_handler, stream_handler,
+    ultrasonic_handler,
 };
 use crate::api::models::DriveDirection;
 use crate::gyro::{Gyro, spawn_gyro_loop};
@@ -47,6 +48,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/api/status", get(status_handler))
         .route("/api/events", get(events_handler))
         .route("/api/health", get(health_handler))
+        .route("/api/health/goodbye", post(goodbye_handler))
         .route("/api/sensor/ultrasonic", get(ultrasonic_handler))
         .route("/api/sensor/grayscale", get(grayscale_handler))
         .route("/api/audio/speak", post(speak_handler))
@@ -209,6 +211,7 @@ mod tests {
     use super::*;
     use crate::api::handlers::refusal_reason;
     use crate::api::models::CalibrationStatus;
+    use crate::ears::{Ears, Heard, Hearing};
     use crate::gyro::{GyroLoop, GyroStatus};
     use crate::picarx::ultrasonic::FAR_DISTANCE_CM;
     use crate::safety::reflex::reflex_tick;
@@ -309,12 +312,51 @@ mod tests {
         }
     }
 
+    /// マイクの代わり。`words` の順に聞こえ、なくなれば静か
+    #[derive(Default)]
+    struct FakeEars {
+        words: Mutex<std::collections::VecDeque<Result<Heard, String>>>,
+        missing: AtomicBool,
+        opened: AtomicUsize,
+    }
+
+    impl FakeEars {
+        fn hear(&self, word: Result<Heard, &str>) {
+            let word = word.map_err(String::from);
+            self.words.lock().unwrap().push_back(word);
+        }
+    }
+
+    impl Ears for Arc<FakeEars> {
+        fn open(&self) -> Result<Box<dyn Hearing>, String> {
+            if self.missing.load(Ordering::SeqCst) {
+                return Err("マイクが見つかりません".to_string());
+            }
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(FakeHearing(Arc::clone(self), false)))
+        }
+    }
+
+    struct FakeHearing(Arc<FakeEars>, bool);
+
+    impl Hearing for FakeHearing {
+        fn listen(&mut self) -> Result<(), String> {
+            self.1 = true;
+            Ok(())
+        }
+        fn heard(&mut self) -> Result<Option<Heard>, String> {
+            assert!(self.1, "聞き始める前に読んだ");
+            self.0.words.lock().unwrap().pop_front().transpose()
+        }
+    }
+
     struct TestApp {
         state: Arc<AppState>,
         router: Router,
         sensors: Arc<Mutex<MockSensors>>,
         counters: Arc<Counters>,
         surveys: tempfile::TempDir,
+        ears: Arc<FakeEars>,
     }
 
     impl TestApp {
@@ -325,6 +367,7 @@ mod tests {
             }));
             let counters = Arc::new(Counters::default());
             let surveys = tempfile::tempdir().unwrap();
+            let ears = Arc::new(FakeEars::default());
             let mut safety = SafetyController::new(true);
             safety
                 .set_cliff(CliffCalibration::from_samples(&[FLOOR; CALIBRATION_SAMPLES]).unwrap());
@@ -345,11 +388,13 @@ mod tests {
                 gyro: Gyro::default(),
                 survey: Survey::with_second(
                     surveys.path().to_path_buf(),
+                    Box::new(Arc::clone(&ears)),
                     Duration::from_millis(20),
                 ),
             });
             Self {
                 surveys,
+                ears,
                 router: create_router(Arc::clone(&state)),
                 state,
                 sensors,
@@ -1119,8 +1164,14 @@ mod tests {
     impl TestApp {
         async fn start_survey(&self, places: &str, spots: u32) -> (StatusCode, serde_json::Value) {
             let body = format!(
-                r#"{{"places":{places},"spots":{spots},"first_wait_sec":5,"next_wait_sec":5}}"#
+                r#"{{"places":{places},"spots":{spots},"start_by":"timer","first_wait_sec":5,"next_wait_sec":5}}"#
             );
+            self.request("POST", "/api/survey/start", Some(&body)).await
+        }
+
+        /// 人の合図で写す測り方
+        async fn start_survey_by_voice(&self, spots: u32) -> (StatusCode, serde_json::Value) {
+            let body = format!(r#"{{"places":{ONE_ROOM},"spots":{spots}}}"#);
             self.request("POST", "/api/survey/start", Some(&body)).await
         }
 
@@ -1228,6 +1279,81 @@ mod tests {
         assert!(!app.surveys.path().join(id).exists());
         let left = app.survey_until(idle).await;
         assert_eq!(left["stored"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn every_spot_waits_for_a_person_to_say_go() {
+        let app = TestApp::new(30.0);
+        let _camera = FakeCamera::start(&app);
+        assert_eq!(app.start_survey_by_voice(2).await.0, StatusCode::OK);
+        let waits = |s: &serde_json::Value| s["active"]["phase"] == "signal";
+        app.survey_until(waits).await;
+        // 関係のない話と、はっきりしない声では始めない。はっきりしなければ、聞き直す
+        app.ears.hear(Ok(Heard::Other));
+        app.ears.hear(Ok(Heard::Unclear));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.ears.opened.load(Ordering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(app.counters.pans.lock().unwrap().is_empty());
+
+        app.ears.hear(Ok(Heard::Start));
+        let second = |s: &serde_json::Value| s["active"]["spots_done"] == 1 && waits(s);
+        app.survey_until(second).await;
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4);
+        app.ears.hear(Ok(Heard::Start));
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["last_error"], serde_json::Value::Null);
+        assert_eq!(done["stored"][0]["images"], 6);
+    }
+
+    #[tokio::test]
+    async fn a_dark_room_waits_for_a_person_to_turn_on_the_light() {
+        let app = TestApp::new(30.0);
+        let dark = include_bytes!("../../tests/fixtures/dark.jpg").to_vec();
+        let _camera = FakeCamera::showing(&app, move |_| dark.clone());
+        app.ears.hear(Ok(Heard::Start));
+        assert_eq!(app.start_survey_by_voice(1).await.0, StatusCode::OK);
+        app.survey_until(|s| s["active"]["phase"] == "dark").await;
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4);
+        app.ears.hear(Ok(Heard::Start));
+        app.ears.hear(Ok(Heard::Start));
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["stored"][0]["images"], 3);
+        assert_eq!(app.counters.pans.lock().unwrap().len(), 4 * 3);
+    }
+
+    #[tokio::test]
+    async fn a_survey_by_voice_needs_a_working_microphone() {
+        let app = TestApp::new(30.0);
+        let _camera = FakeCamera::start(&app);
+        app.ears.missing.store(true, Ordering::SeqCst);
+        let (status, body) = app.start_survey_by_voice(1).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["message"], "マイクが見つかりません");
+        assert!(!app.state.survey.is_running());
+
+        // 途中で抜けた時は、写した分を残して終わる
+        app.ears.missing.store(false, Ordering::SeqCst);
+        app.ears.hear(Ok(Heard::Start));
+        app.ears.hear(Err("マイクの音が届きません"));
+        assert_eq!(app.start_survey_by_voice(2).await.0, StatusCode::OK);
+        let done = app.survey_until(idle).await;
+        assert_eq!(done["last_error"], "マイクの音が届きません");
+        assert_eq!(done["stored"][0]["spots"], 1);
+        assert_eq!(done["stored"][0]["finished"], false);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_says_goodbye_is_not_a_lost_pc() {
+        let app = TestApp::new(30.0);
+        app.request("GET", "/api/status", None).await;
+        let later = Instant::now() + Duration::from_secs(120);
+        assert!(app.state.health.report(later).pc_silent_ms.unwrap() > 60_000);
+        let goodbye = app.send("POST", "/api/health/goodbye", None).await;
+        assert_eq!(goodbye, StatusCode::OK);
+        assert_eq!(app.state.health.report(later).pc_silent_ms, Some(0));
     }
 
     #[tokio::test]

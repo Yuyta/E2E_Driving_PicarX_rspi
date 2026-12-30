@@ -139,7 +139,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not args.i_understand_the_car_will_move:
         parser.error("車が前後に動きます。--i-understand-the-car-will-move が必要です")
     host, pi_bin = resolve_host(args.host), resolve_pi_bin(args.pi_bin)
-    client = PicarxClient(timeout=3.0)
+    client = PicarxClient.for_command(timeout=3.0)
     try:
         reason = refusal(client.get_status_sync())
         if reason:

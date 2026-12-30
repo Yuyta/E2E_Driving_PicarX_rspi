@@ -116,7 +116,9 @@ def test_the_normal_settings_always_come_back(monkeypatch, problem):
     restarts = []
     monkeypatch.setattr(wheel_check, "restart", lambda host, pi, s=(): restarts.append(tuple(s)))
     monkeypatch.setattr(
-        wheel_check, "PicarxClient", lambda timeout: FakeClient(100 if problem == "old" else 250)
+        wheel_check.PicarxClient,
+        "for_command",
+        lambda timeout: FakeClient(100 if problem == "old" else 250),
     )
 
     def measure(client, side):

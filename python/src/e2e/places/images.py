@@ -278,7 +278,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if bool(args.place) == args.unknown:
             raise CollectError("場所の名前か --unknown のどちらか1つを指定してください")
         place = None if args.unknown else graph.get(args.place).id
-        client = PicarxClient(timeout=CAMERA_TIMEOUT_SEC)
+        client = PicarxClient.for_command(timeout=CAMERA_TIMEOUT_SEC)
         check_connection(client)
         writer = VisitWriter(args.images, place, args.command)
         try:

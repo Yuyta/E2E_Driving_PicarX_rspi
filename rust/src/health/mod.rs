@@ -34,10 +34,19 @@ struct Shared {
     verdict: Verdict,
 }
 
+/// PC との最後の通信
+#[derive(Debug, Clone, Copy)]
+enum PcContact {
+    Never,
+    At(Instant),
+    /// 用事が済んだと言って終わった。切れたのではない
+    Left,
+}
+
 /// 診断の結果と、PC との最後の通信。ハンドラと診断のスレッドで共有する
 pub struct Health {
     started: Instant,
-    pc_contact: Mutex<Option<Instant>>,
+    pc_contact: Mutex<PcContact>,
     shared: Mutex<Shared>,
 }
 
@@ -45,7 +54,7 @@ impl Default for Health {
     fn default() -> Self {
         Self {
             started: Instant::now(),
-            pc_contact: Mutex::new(None),
+            pc_contact: Mutex::new(PcContact::Never),
             shared: Mutex::new(Shared::default()),
         }
     }
@@ -98,13 +107,20 @@ pub fn warnings(sample: &HealthSample) -> Vec<&'static str> {
 impl Health {
     /// 認証を通った要求が来た（PC とつながっている）
     pub fn note_pc(&self, now: Instant) {
-        *lock(&self.pc_contact) = Some(now);
+        *lock(&self.pc_contact) = PcContact::At(now);
+    }
+
+    /// PC のコマンドが用事を終えた。ほかの画面が開いていれば、次の要求でまたつながる
+    pub fn note_pc_left(&self) {
+        *lock(&self.pc_contact) = PcContact::Left;
     }
 
     fn pc_silent(&self, now: Instant) -> (Duration, bool) {
-        let contact = *lock(&self.pc_contact);
-        let since = contact.unwrap_or(self.started);
-        (now.saturating_duration_since(since), contact.is_some())
+        match *lock(&self.pc_contact) {
+            PcContact::Never => (now.saturating_duration_since(self.started), false),
+            PcContact::At(at) => (now.saturating_duration_since(at), true),
+            PcContact::Left => (Duration::ZERO, true),
+        }
     }
 
     pub fn disk_free_mb(&self) -> Option<u64> {
@@ -179,6 +195,9 @@ pub fn spawn_health_loop(
                 let sample = sampler.sample(&disk);
                 let now = Instant::now();
                 let notice = tick(&state, &mut guard, &mut notices, sample, now, stop_driving);
+                if let Some(text) = notice {
+                    println!("[health] {text}");
+                }
                 if let Some(text) = notice
                     && let Err(error) = state.hardware.speak(text)
                 {
@@ -216,5 +235,8 @@ mod tests {
         health.note_pc(t0 + Duration::from_secs(30));
         assert_eq!(health.pc_silent(later), (Duration::from_secs(10), true));
         assert_eq!(health.report(later).pc_silent_ms, Some(10_000));
+        // 用事を終えて切ったなら、いくら待っても切れたとは言わない
+        health.note_pc_left();
+        assert_eq!(health.pc_silent(later), (Duration::ZERO, true));
     }
 }

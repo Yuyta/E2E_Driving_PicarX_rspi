@@ -209,6 +209,7 @@ WORKFLOWS = (
         examples=(
             ("1部屋を測る", "run 寝室 --teach"),
             ("2部屋を続けて測る", "run 寝室 台所 --teach"),
+            ("声の代わりに時間で進める", "run 寝室 --timer"),
             ("受け取るだけ", "fetch"),
             ("車の様子を見る", "status"),
             ("途中でやめる", "stop"),

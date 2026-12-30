@@ -490,7 +490,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error(
             f"{args.scenario} は車両が前進します。--i-understand-the-car-will-move が必要です"
         )
-    client = PicarxClient(timeout=CONTROL_TIMEOUT_SEC)
+    client = PicarxClient.for_command(timeout=CONTROL_TIMEOUT_SEC)
     try:
         result = run_scenario(client, args.scenario, args.speed, args.steer, args.seconds)
     except RuntimeError as exc:

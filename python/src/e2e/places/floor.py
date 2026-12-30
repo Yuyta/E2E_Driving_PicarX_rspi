@@ -133,7 +133,7 @@ def main(argv: Optional[List[str]] = None, client=None) -> int:
             print(f"「{place.name}」の床の値を忘れました")
             return 0
         name = store.load().get(args.place).name  # 知らない場所なら、測る前に断る
-        client = client or PicarxClient()
+        client = client or PicarxClient.for_command()
         client.calibrate_floor_sync()
         baseline = calibrated_baseline(client)
         if baseline is None:

@@ -16,6 +16,7 @@ enum Topic {
     Fault(SafetyReason),
     BatteryLow,
     PcLost,
+    PcWaiting,
 }
 
 impl Topic {
@@ -30,6 +31,7 @@ impl Topic {
             Self::Fault(_) => "熱くなりすぎたので、冷めるまで休みます。",
             Self::BatteryLow => "電池が少なくなってきました。充電してください。",
             Self::PcLost => "PCとつながっていません。つながるまで待っています。",
+            Self::PcWaiting => "起動しました。PCからの操作を待っています。",
         }
     }
 
@@ -38,7 +40,7 @@ impl Topic {
         match self {
             Self::Fault(_) => Some(REPEAT_FAULT),
             Self::BatteryLow => Some(REPEAT_LOW),
-            Self::PcLost => None,
+            Self::PcLost | Self::PcWaiting => None,
         }
     }
 }
@@ -57,10 +59,11 @@ impl Notices {
         pc_silent: Duration,
         pc_seen: bool,
     ) -> Option<&'static str> {
-        let wait = if pc_seen {
-            PC_LOST_AFTER
+        let (wait, pc) = if pc_seen {
+            (PC_LOST_AFTER, Topic::PcLost)
         } else {
-            PC_FIRST_WAIT
+            // まだ一度もつながっていないので、切れたとは言わない
+            (PC_FIRST_WAIT, Topic::PcWaiting)
         };
         // 大事な順。同時に起きたら1つずつ話す
         let current = [
@@ -69,7 +72,7 @@ impl Notices {
             (verdict.fault.is_none()
                 && matches!(verdict.battery, BatteryLevel::Low | BatteryLevel::Empty))
             .then_some(Topic::BatteryLow),
-            (pc_silent >= wait).then_some(Topic::PcLost),
+            (pc_silent >= wait).then_some(pc),
         ];
         self.said
             .retain(|(topic, _)| current.contains(&Some(*topic)));
@@ -123,7 +126,8 @@ mod tests {
         let mut notices = Notices::default();
         let now = Instant::now();
         assert_eq!(notices.step(now, OK, PC_LOST_AFTER, false), None);
-        assert!(notices.step(now, OK, PC_FIRST_WAIT, false).is_some());
+        let text = notices.step(now, OK, PC_FIRST_WAIT, false).unwrap();
+        assert!(!text.contains("つながっていません"), "{text}");
     }
 
     #[test]

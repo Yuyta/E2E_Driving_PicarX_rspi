@@ -502,6 +502,12 @@ pub async fn health_handler(State(state): State<Arc<AppState>>) -> impl IntoResp
     Json(state.health.report(Instant::now()))
 }
 
+/// PC のコマンドが、用事を終えてつながりを切る前に呼ぶ
+pub async fn goodbye_handler(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    state.health.note_pc_left();
+    Json(ApiResponse::ok())
+}
+
 pub async fn events_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<EventsQuery>,
