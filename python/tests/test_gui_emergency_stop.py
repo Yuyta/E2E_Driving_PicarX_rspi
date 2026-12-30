@@ -416,9 +416,20 @@ def test_stop_with_more_instructions_stops_and_continues_with_the_llm(window):
 def test_other_words_go_to_the_llm_without_stopping(window):
     win, client, _ = window
     with patch.object(win, "_start_agent_turn") as agent:
-        send_chat(win, "危ないからやめて")
+        send_chat(win, "そのへんでもういいよ")
     client.stop_sync.assert_not_called()
-    agent.assert_called_once_with("危ないからやめて")
+    agent.assert_called_once_with("そのへんでもういいよ")
+
+
+def test_stop_misheard_as_wait_does_not_wait_for_the_llm(window):
+    """声の「止まって」が「待って」と書き起こされ、止まるまで約3秒かかった（2026-12-31）"""
+    win, client, app = window
+    client.stop_sync.return_value = True
+    with patch.object(win, "_start_agent_turn") as agent:
+        send_chat(win, "待って")
+        assert wait_until(lambda: "停止しました。" in win.chat_history.toPlainText(), app)
+    client.stop_sync.assert_called_once_with()
+    agent.assert_not_called()
 
 
 def test_failed_emergency_stop_is_reported(window):
