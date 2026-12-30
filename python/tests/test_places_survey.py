@@ -238,6 +238,7 @@ def test_run_waits_through_the_gap_and_fetches_when_the_car_is_back(home):
 PLAN = {
     "places": [{"id": "p001", "name": "寝室"}],
     "spots": 2,
+    "start_by": "voice",
     "first_wait_sec": 60,
     "next_wait_sec": 20,
 }
@@ -265,8 +266,33 @@ def test_new_rooms_are_added_only_when_asked(home, monkeypatch, capsys):
     (plan,) = pi.plans
     added = home.store.load().get("書斎").id
     assert plan["places"] == [home.place, {"id": added, "name": "書斎"}] and plan["spots"] == 4
+    # 運ぶ時間は部屋によって違うので、頼まれなければ人の声を待つ
+    assert plan["start_by"] == "voice"
+    assert "「始めていいよ」と話しかけて" in capsys.readouterr().out
+    assert main(home, pi, "run", "寝室", "--timer") == 0
+    assert pi.plans[-1]["start_by"] == "timer"
+    assert "60秒後に1か所目を写し" in capsys.readouterr().out
     assert main(home, pi, "run") == 1
     assert main(home, pi, "run", "寝室", "--unknown") == 1
+
+
+def test_a_finished_command_tells_the_car_that_it_is_done(monkeypatch):
+    ended, sent = [], []
+    monkeypatch.setattr("src.picarx_client.client.atexit.register", ended.append)
+    monkeypatch.setattr(httpx, "post", lambda url, **kwargs: sent.append((url, kwargs)))
+    client = PicarxClient.for_command(timeout=2.0)
+    assert client.timeout == 2.0 and sent == []
+    (goodbye,) = ended
+    goodbye()
+    ((url, kwargs),) = sent
+    assert url == f"{client.base_url}/api/health/goodbye"
+    assert kwargs["headers"] == client._headers
+
+    def unreachable(url, **kwargs):
+        raise httpx.ConnectError("out of reach")
+
+    monkeypatch.setattr(httpx, "post", unreachable)
+    goodbye()  # 届かなくても、コマンドの終わりを邪魔しない
 
 
 def test_an_unknown_format_is_left_alone():

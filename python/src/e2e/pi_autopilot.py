@@ -298,7 +298,7 @@ def main(argv=None) -> int:
             print(f"[START REFUSED] {e}")
             return 1
 
-    client = PicarxClient(timeout=2.0)
+    client = PicarxClient.for_command(timeout=2.0)
     gamepad = Gamepad() if args.gamepad else None
     stream = client.open_camera_stream().start() if args.gamepad else None
     session = PiAutopilotSession(

@@ -1,8 +1,9 @@
 """PC と通信が届かない部屋を、Pi だけで測って後で受け取る（ROADMAP の M4）。
 
 1. `run`: PC の近くで、部屋の名前と回数を Pi に渡す。Pi が声で案内を始める
-2. 車を持って部屋へ行き、声に合わせて床に置く。Pi が1か所ごとに左・正面・右を写し、床の値と一緒に
-   SD カードへ残す。通信が切れていてよい。**車輪は動かない**
+2. 車を持って部屋へ行き、床に置いて「始めていいよ」と話しかける。Pi が車のマイクで聞き取り、
+   1か所ごとに左・正面・右を写し、床の値と一緒に SD カードへ残す。通信が切れていてよい。
+   **車輪は動かない**
 3. PC の近くへ戻ると、`run` が自動で受け取る。画像を1枚ずつハッシュで照合し、PC に保存した物を
    読み直しても同じ時だけ、Pi の一時データを消す
 
@@ -11,6 +12,7 @@
 
 使い方:
     uv run python -m src.e2e.places.survey run 寝室 台所 --teach
+    uv run python -m src.e2e.places.survey run 寝室 --timer   # 声の代わりに時間で進める
     uv run python -m src.e2e.places.survey fetch    # 受け取りだけ（run の画面を閉じた時）
     uv run python -m src.e2e.places.survey status
     uv run python -m src.e2e.places.survey stop     # 途中でやめる（写した分は残る）
@@ -82,7 +84,8 @@ def progress_text(active: Optional[dict]) -> str:
     if active is None:
         return "測り終わっています"
     phase = {
-        "waiting": "次の合図を待っています",
+        "signal": "「始めていいよ」の声を待っています",
+        "waiting": "始まる時間を待っています",
         "floor": "床に置かれるのを待っています",
         "shooting": "写しています",
         "dark": "暗いので、明かりがつくのを待っています",
@@ -267,6 +270,7 @@ def plan_for(store: PlaceStore, args) -> dict:
     return {
         "places": places,
         "spots": args.spots,
+        "start_by": "timer" if args.timer else "voice",
         "first_wait_sec": args.first_wait,
         "next_wait_sec": args.next_wait,
     }
@@ -277,10 +281,19 @@ def run(
 ) -> int:
     client.start_survey_sync(plan)
     names = "、".join(place["name"] for place in plan["places"])
+    if plan["start_by"] == "voice":
+        how = (
+            "車を持って部屋へ行き、床に置いて「始めていいよ」と話しかけてください。\n"
+            f"1か所写すたびに、次の場所へ置いて同じように話しかけます（{plan['spots']}か所ずつ）。"
+        )
+    else:
+        how = (
+            "車を持って部屋へ行き、声に合わせて床に置いてください。\n"
+            f"{plan['first_wait_sec']}秒後に1か所目を写し、その後は{plan['next_wait_sec']}秒ごとに"
+            f"次の場所を写します（{plan['spots']}か所ずつ）。"
+        )
     out(
-        f"{names} を測り始めました。車を持って部屋へ行き、声に合わせて床に置いてください。\n"
-        f"{plan['first_wait_sec']}秒後に1か所目を写し、その後は{plan['next_wait_sec']}秒ごとに"
-        f"次の場所を写します（{plan['spots']}か所ずつ）。車輪は動きません。\n"
+        f"{names} を測り始めました。{how}車輪は動きません。\n"
         "PC と通信できなくなっても測り続けます。この画面はそのままにしておくと、戻った時に"
         "自動で受け取ります"
     )
@@ -305,15 +318,16 @@ def main(argv: Optional[List[str]] = None, client=None) -> int:
     p.add_argument("--teach", action="store_true", help="Add names that are not known yet")
     p.add_argument("--unknown", action="store_true", help="A room you do not teach")
     p.add_argument("--spots", type=int, default=SPOTS, help="Spots per room")
-    p.add_argument("--first_wait", type=int, default=FIRST_WAIT_SEC, help="Seconds to carry it")
-    p.add_argument("--next_wait", type=int, default=NEXT_WAIT_SEC, help="Seconds between spots")
+    p.add_argument("--timer", action="store_true", help="Go on by time, not by your voice")
+    p.add_argument("--first_wait", type=int, default=FIRST_WAIT_SEC, help="With --timer")
+    p.add_argument("--next_wait", type=int, default=NEXT_WAIT_SEC, help="With --timer")
     sub.add_parser("fetch", help="Fetch what the car has, and remove it from the car")
     sub.add_parser("status", help="Show the progress and what the car has")
     sub.add_parser("stop", help="Stop surveying (the finished spots are kept)")
     args = parser.parse_args(argv)
 
     store = PlaceStore(args.file)
-    client = client or PicarxClient(timeout=TIMEOUT_SEC)
+    client = client or PicarxClient.for_command(timeout=TIMEOUT_SEC)
     try:
         check_connection(client)
         if args.command == "run":

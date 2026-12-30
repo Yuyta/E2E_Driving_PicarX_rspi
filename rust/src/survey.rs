@@ -1,7 +1,7 @@
 //! PC から離れた部屋を Pi だけで測る（ROADMAP の M4）。
 //!
 //! PC から部屋の名前と回数を先に受け取り、その後は通信が切れていても続ける。人は車を持って歩き、
-//! 車の声に合わせて床に置く。1か所ごとに、カメラを左・正面・右に振って写し、床と距離の値と一緒に
+//! 床に置いて「始めていいよ」と話しかける（`crate::ears`）。1か所ごとに、カメラを左・正面・右に振って写し、床と距離の値と一緒に
 //! SD カードへ残す。**車輪は動かさない**。
 //!
 //! `<surveys>/<日時>/` に `survey.json` と `NNNN.jpg` を書く。室内の写真なので、Pi と PC の外へは
@@ -10,6 +10,7 @@
 use crate::api::handlers::{AppState, PanError};
 use crate::autopilot::model::sha256_file;
 use crate::autopilot::preprocess::decode_jpeg;
+use crate::ears::{CarMicrophone, Ears, Heard, Hearing};
 use crate::health::DISK_LOW_MB;
 use crate::safety::{
     CALIBRATION_SAMPLES, CliffCalibration, DISTANCE_MAX_AGE, FLOOR_MAX_AGE, PAN_SETTLE,
@@ -40,6 +41,14 @@ const FIRST_WAIT_SEC: std::ops::RangeInclusive<u32> = 5..=600;
 const NEXT_WAIT_SEC: std::ops::RangeInclusive<u32> = 5..=120;
 const MAX_NAME_CHARS: usize = 40;
 
+/// 合図の言葉。`crate::ears` が聞き分ける言葉に入っていること
+const ASK_SIGNAL: &str = "準備ができたら、始めていいよ、と話しかけてください。";
+const ASK_AGAIN: &str = "もう一度、始めていいよ、と話しかけてください。";
+/// 合図がない時に、もう一度頼むまでの時間
+const REMIND_SEC: u32 = 90;
+/// 合図がないままこれだけたったら、忘れられたとみなしてやめる
+const SIGNAL_LIMIT_SEC: u32 = 15 * 60;
+
 /// 始まる前に「あと10秒」と知らせる
 const WARN_SEC: u32 = 10;
 /// カメラの起動を待たずに写せるよう、この秒数だけ前から動かす
@@ -49,6 +58,8 @@ const FLOOR_WAIT_SEC: u32 = 30;
 /// 置いた手が離れるのを待つ時間
 const HANDS_OFF_SEC: u32 = 2;
 const SPEECH_WAIT_SEC: u32 = 8;
+/// 部屋の名前を入れた案内は長い。途中で聞き始めると、自分の「始めていいよ」を合図と間違える
+const GUIDE_WAIT_SEC: u32 = 40;
 const TRIES: u32 = 3;
 const RETRY_WAIT_SEC: u32 = 5;
 /// 画像の明るさ（0〜255 の平均）がこれより低ければ、暗くて使えない。明かりのある部屋の画像は
@@ -67,15 +78,28 @@ pub struct SurveyPlace {
     pub name: String,
 }
 
+/// 1か所ごとに、何を待って写すか
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartBy {
+    /// 人の「始めていいよ」
+    #[default]
+    Voice,
+    /// 決まった秒数
+    Timer,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Plan {
     pub places: Vec<SurveyPlace>,
     #[serde(default = "default_spots")]
     pub spots: u32,
-    /// 部屋へ運ぶ時間
+    #[serde(default)]
+    pub start_by: StartBy,
+    /// 部屋へ運ぶ時間（`Timer` の時）
     #[serde(default = "default_first_wait")]
     pub first_wait_sec: u32,
-    /// 次の場所へ動かす時間
+    /// 次の場所へ動かす時間（`Timer` の時）
     #[serde(default = "default_next_wait")]
     pub next_wait_sec: u32,
 }
@@ -165,7 +189,7 @@ pub struct Progress {
     pub places: usize,
     pub spots_done: u32,
     pub spots: u32,
-    /// `waiting`（次の合図を待つ）、`floor`（床に置かれるのを待つ）、`shooting`（写している）、
+    /// `signal`（人の声を待つ）、`waiting`（決まった時間を待つ）、`floor`（床に置かれるのを待つ）、`shooting`（写している）、
     /// `dark`（明かりがつくのを待つ）
     pub phase: &'static str,
     /// 今書いている記録
@@ -204,6 +228,7 @@ pub struct Survey {
     dir: PathBuf,
     /// 待ち時間の1秒の長さ。試験で短くする
     second: Duration,
+    ears: Box<dyn Ears>,
     stop: AtomicBool,
     progress: Mutex<Option<Progress>>,
     last_error: Mutex<Option<String>>,
@@ -252,10 +277,11 @@ impl Drop for Running<'_> {
 }
 
 impl Survey {
-    pub fn new(dir: PathBuf) -> Self {
+    pub fn new(dir: PathBuf, ears: Box<dyn Ears>) -> Self {
         Self {
             dir,
             second: Duration::from_secs(1),
+            ears,
             stop: AtomicBool::new(false),
             progress: Mutex::new(None),
             last_error: Mutex::new(None),
@@ -267,14 +293,14 @@ impl Survey {
         let dir = std::env::var(SURVEYS_DIR_ENV)
             .map(PathBuf::from)
             .unwrap_or_else(|_| crate::autopilot::home_dir("surveys"));
-        Self::new(dir)
+        Self::new(dir, Box::new(CarMicrophone::from_env()))
     }
 
     #[cfg(test)]
-    pub fn with_second(dir: PathBuf, second: Duration) -> Self {
+    pub fn with_second(dir: PathBuf, ears: Box<dyn Ears>, second: Duration) -> Self {
         Self {
             second,
-            ..Self::new(dir)
+            ..Self::new(dir, ears)
         }
     }
 
@@ -303,6 +329,11 @@ impl Survey {
         }
         fs::create_dir_all(&self.dir)
             .map_err(|e| format!("{} を作れません: {e}", self.dir.display()))?;
+        // 部屋に着いてから聞こえないと分かっても直せないので、始める前に確かめる
+        let ear = match plan.start_by {
+            StartBy::Voice => Some(self.ears.open()?),
+            StartBy::Timer => None,
+        };
 
         self.stop.store(false, Ordering::SeqCst);
         *lock(&self.last_error) = None;
@@ -312,13 +343,16 @@ impl Survey {
             places: plan.places.len(),
             spots_done: 0,
             spots: plan.spots,
-            phase: "waiting",
+            phase: match plan.start_by {
+                StartBy::Voice => "signal",
+                StartBy::Timer => "waiting",
+            },
             id: None,
         });
         let state = Arc::clone(state);
         let spawned = thread::Builder::new()
             .name("survey".to_string())
-            .spawn(move || state.survey.run(&state, &plan));
+            .spawn(move || state.survey.run(&state, &plan, ear));
         match spawned {
             Ok(handle) => {
                 *worker = Some(handle);
@@ -425,11 +459,11 @@ impl Survey {
 
     // ------------------------------------------------------------------ 測るスレッド
 
-    fn run(&self, state: &AppState, plan: &Plan) {
+    fn run(&self, state: &AppState, plan: &Plan, mut ear: Option<Box<dyn Hearing>>) {
         let _running = Running(self);
         let mut end = None;
         for index in 0..plan.places.len() {
-            if let Err(stopped) = self.survey_place(state, plan, index) {
+            if let Err(stopped) = self.survey_place(state, plan, index, &mut ear) {
                 end = Some(stopped);
                 break;
             }
@@ -458,7 +492,13 @@ impl Survey {
         self.say(state, &text);
     }
 
-    fn survey_place(&self, state: &AppState, plan: &Plan, index: usize) -> Result<(), End> {
+    fn survey_place(
+        &self,
+        state: &AppState,
+        plan: &Plan,
+        index: usize,
+        ear: &mut Option<Box<dyn Hearing>>,
+    ) -> Result<(), End> {
         let place = &plan.places[index];
         self.update(|p| {
             p.place_name = place.name.clone();
@@ -467,28 +507,28 @@ impl Survey {
             p.id = None;
         });
         let next = if index == 0 { "" } else { "次は" };
+        let how = match plan.start_by {
+            StartBy::Voice => format!("部屋の床に置いて、{ASK_SIGNAL}"),
+            StartBy::Timer => format!(
+                "{}秒後に始めます。部屋の床に置いてください。",
+                plan.first_wait_sec
+            ),
+        };
         self.say(
             state,
-            &format!(
-                "{next}{}を{}か所測ります。{}秒後に始めます。部屋の床に置いてください。",
-                place.name, plan.spots, plan.first_wait_sec
-            ),
+            &format!("{next}{}を{}か所測ります。{how}", place.name, plan.spots),
         );
         let mut record = None;
         let mut accept_dark = false;
         for spot in 0..plan.spots {
-            self.update(|p| p.phase = "waiting");
-            self.count_down(
-                state,
-                if spot == 0 {
-                    plan.first_wait_sec
-                } else {
-                    plan.next_wait_sec
-                },
-            )?;
+            match plan.start_by {
+                StartBy::Voice => self.wait_for_signal(state, "signal", ear.take())?,
+                StartBy::Timer if spot == 0 => self.count_down(state, plan.first_wait_sec)?,
+                StartBy::Timer => self.count_down(state, plan.next_wait_sec)?,
+            }
             self.update(|p| p.phase = "floor");
             let floor = self.wait_for_floor(state)?;
-            let shots = self.shoot(state, &mut accept_dark)?;
+            let shots = self.shoot(state, plan.start_by, &mut accept_dark)?;
 
             let record = match &mut record {
                 Some(record) => record,
@@ -500,12 +540,13 @@ impl Survey {
 
             let left = plan.spots - spot - 1;
             if left > 0 {
+                let how = match plan.start_by {
+                    StartBy::Voice => format!("次の場所へ動かして、{ASK_SIGNAL}"),
+                    StartBy::Timer => "次の場所へ動かしてください。".to_string(),
+                };
                 self.say(
                     state,
-                    &format!(
-                        "{}か所目を写しました。あと{left}か所です。次の場所へ動かしてください。",
-                        spot + 1
-                    ),
+                    &format!("{}か所目を写しました。あと{left}か所です。{how}", spot + 1),
                 );
             } else {
                 record.finished_at = Some(now_text());
@@ -541,7 +582,57 @@ impl Survey {
         Ok(())
     }
 
+    /// 車の声が終わるのを待つ
+    fn wait_quiet(&self, state: &AppState) -> Result<(), End> {
+        let until = Instant::now() + self.second * GUIDE_WAIT_SEC;
+        while state.hardware.is_speaking() && Instant::now() < until {
+            self.pause(state)?;
+        }
+        Ok(())
+    }
+
+    /// 人が「始めていいよ」と言うまで待つ。車が話している間は聞かない
+    fn wait_for_signal(
+        &self,
+        state: &AppState,
+        phase: &'static str,
+        mut ear: Option<Box<dyn Hearing>>,
+    ) -> Result<(), End> {
+        self.update(|p| p.phase = phase);
+        let limit = Instant::now() + self.second * SIGNAL_LIMIT_SEC;
+        loop {
+            let mut hearing = match ear.take() {
+                Some(hearing) => hearing,
+                None => self.ears.open().map_err(End::Failed)?,
+            };
+            self.wait_quiet(state)?;
+            hearing.listen().map_err(End::Failed)?;
+            let remind = Instant::now() + self.second * REMIND_SEC;
+            let ask = loop {
+                match hearing.heard().map_err(End::Failed)? {
+                    Some(Heard::Start) => {
+                        self.say(state, "わかりました。");
+                        return Ok(());
+                    }
+                    Some(Heard::Unclear) => break ASK_AGAIN,
+                    Some(Heard::Other) | None => {}
+                }
+                let now = Instant::now();
+                if now >= limit {
+                    return Err(End::Failed("合図が聞こえません".to_string()));
+                }
+                if now >= remind {
+                    break ASK_SIGNAL;
+                }
+                self.pause(state)?;
+            };
+            drop(hearing);
+            self.say(state, ask);
+        }
+    }
+
     fn count_down(&self, state: &AppState, seconds: u32) -> Result<(), End> {
+        self.update(|p| p.phase = "waiting");
         let deadline = Instant::now() + self.second * seconds;
         // 前の案内が長いので、待ち時間が短い時は言わない
         let mut warned = seconds < WARN_SEC * 3 / 2;
@@ -603,7 +694,12 @@ impl Survey {
 
     /// 離れていて人が画像を見られないので、暗い時はその場で知らせて写し直す。`accept_dark` は、
     /// 頼んでも暗いままだった部屋で、何度も頼まないための印
-    fn shoot(&self, state: &AppState, accept_dark: &mut bool) -> Result<Vec<Shot>, End> {
+    fn shoot(
+        &self,
+        state: &AppState,
+        start_by: StartBy,
+        accept_dark: &mut bool,
+    ) -> Result<Vec<Shot>, End> {
         let mut asked = 0;
         loop {
             self.update(|p| p.phase = "shooting");
@@ -618,13 +714,26 @@ impl Survey {
             }
             asked += 1;
             self.update(|p| p.phase = "dark");
-            self.say(
-                state,
-                &format!(
-                    "暗くてよく写りません。明かりをつけてください。{DARK_WAIT_SEC}秒後に写し直します。"
-                ),
-            );
-            self.wait_with_camera(state, DARK_WAIT_SEC)?;
+            match start_by {
+                StartBy::Voice => {
+                    self.say(
+                        state,
+                        &format!("暗くてよく写りません。明かりをつけて、{ASK_SIGNAL}"),
+                    );
+                    self.wait_for_signal(state, "dark", None)?;
+                    // 声を待つ間に止まったカメラを、写す前に動かしておく
+                    self.wait_with_camera(state, HANDS_OFF_SEC)?;
+                }
+                StartBy::Timer => {
+                    self.say(
+                        state,
+                        &format!(
+                            "暗くてよく写りません。明かりをつけてください。{DARK_WAIT_SEC}秒後に写し直します。"
+                        ),
+                    );
+                    self.wait_with_camera(state, DARK_WAIT_SEC)?;
+                }
+            }
         }
     }
 

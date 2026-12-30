@@ -312,7 +312,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("--speeds は 1〜100 で指定してください")
     modes = ["start", "rolling"] if args.mode == "both" else [args.mode]
 
-    result = run(PicarxClient(timeout=CONTROL_TIMEOUT_SEC), args.speeds, modes)
+    result = run(PicarxClient.for_command(timeout=CONTROL_TIMEOUT_SEC), args.speeds, modes)
     if args.note:
         result["note"] = args.note
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

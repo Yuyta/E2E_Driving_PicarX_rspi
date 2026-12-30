@@ -356,7 +356,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    client = PicarxClient(timeout=3.0)
+    client = PicarxClient.for_command(timeout=3.0)
     if args.command == "status":
         passed = check_status(client)
     elif args.command == "camera":

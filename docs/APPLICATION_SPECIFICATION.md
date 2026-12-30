@@ -158,7 +158,8 @@ Pi の走行サーバーは5秒ごとに自分の状態を測る（`rust/src/hea
 |---|---|---|
 | 走行を止めた理由 | 上の表 | 3分ごと |
 | 電池が少ない（走行はできる） | 7.15V 未満が約15秒（Robot HAT の電池の表示灯が消える電圧） | 10分ごと |
-| PC とつながっていない | 認証を通った要求も、カメラの配信の受け取りも30秒ない（起動の直後は60秒） | 切れるたびに1回 |
+| PC とつながっていない | 認証を通った要求も、カメラの配信の受け取りも30秒ない。用事を終えたコマンドは終わる時に知らせてくるので（`/api/health/goodbye`）、切れたとはみなさない | 切れるたびに1回 |
+| PC の操作を待っている | 起動から60秒、一度も要求がない | 起動ごとに1回 |
 
 **実機では未確認**: しきい値、音の大きさ、走行ループが 10Hz 以上を保つか。余力は `src.e2e.pi_headroom` で測る。
 
@@ -499,8 +500,9 @@ GUIから以下の操作を実行できる。
 | POST | `/api/camera/pan` | カメラを左右に向ける。`angle` は -60〜60（正が右、0 が正面）、`hold_ms` は 600〜10000（既定 5000）。`hold_ms` 以内に次の指示がなければ Pi が正面へ戻す。応答の `settle_ms` は画像が落ち着くまでの時間。範囲外は 400。走行中、自律走行中、緊急停止中は 409（0 へ戻すことはいつでもできる）。横を向いている間、走行は 409 `camera_turned` になる |
 | POST | `/api/autopilot/start`、`/stop`、`/intent` | Pi の自律走行の開始、終了、行きたい向きの変更（本文と動きは [E2E_SPECIFICATION.md](E2E_SPECIFICATION.md) の §4.5.1） |
 | GET | `/api/autopilot/status`、`/model` | 自律走行の状態、使用中のモデルの版とハッシュの確認結果 |
+| POST | `/api/health/goodbye` | PC のコマンドが用事を終えた知らせ。次の要求が来るまで「PCとつながっていません」と話さない |
 | GET | `/api/survey` | Pi だけで部屋を測っている様子（`active`。測っていなければ `null`）、途中で終わった理由（`last_error`）、PC がまだ受け取っていない記録（`stored`）。E2E_SPECIFICATION の Phase 3 の8 |
-| POST | `/api/survey/start`、`/stop` | 測り始める（`places` は `id` と `name` の一覧で5部屋まで、`spots` は 1〜20、`first_wait_sec` は 5〜600、`next_wait_sec` は 5〜120）、途中でやめる。範囲外は 400、測っている途中・走行中・緊急停止中は 409 |
+| POST | `/api/survey/start`、`/stop` | 測り始める（`places` は `id` と `name` の一覧で5部屋まで、`spots` は 1〜20。`start_by` は `voice`（既定。人の「始めていいよ」で写す）か `timer`（`first_wait_sec` 5〜600、`next_wait_sec` 5〜120 で進める））、途中でやめる。範囲外は 400、測っている途中・走行中・緊急停止中と、`voice` でマイクか認識のモデルがない時は 409 |
 | GET | `/api/survey/<id>`、`/api/survey/<id>/<画像>` | 記録の `survey.json` と画像。記録にない名前は 404 |
 | DELETE | `/api/survey/<id>?sha256=…` | 受け取った記録を消す。PC が確かめた `survey.json` のハッシュと違う時と、書いている途中は 409 で消さない |
 | GET | `/api/camera/snapshot` | 最新フレームを JPEG Base64 で取得（320×240 固定） |
@@ -598,6 +600,7 @@ Raspberry Pi側の環境変数（実行時のカレントディレクトリの `
 | `PICARX_MODELS_DIR` | 任意 | 自律走行のモデルのフォルダ（`versions/<版>` と `current`）。既定は `~/picarx/models` |
 | `PICARX_RUNS_DIR` | 任意 | 自律走行の記録のフォルダ。既定は `~/picarx/runs` |
 | `PICARX_CLIPS_DIR` | 任意 | 安全停止と介入の前後の記録のフォルダ。既定は `~/picarx/clips` |
+| `PICARX_VOICE_MODEL` | 任意 | 車のマイクで合図を聞き取る vosk のモデルのフォルダ。既定は `~/picarx/voice/vosk-model-small-ja-0.22` |
 | `PICARX_SURVEYS_DIR` | 任意 | Pi だけで測った部屋の、PC が受け取るまでの一時データのフォルダ。既定は `~/picarx/surveys` |
 | `PICARX_RECORDER` | 任意 | `0` で、前後の記録を残さない |
 | `PICARX_DISABLE_HEALTH_GUARD` | 任意 | `1` の時のみ、過熱、低電圧、電池切れで走行を止めない（§2.3） |

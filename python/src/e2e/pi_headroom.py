@@ -117,7 +117,7 @@ def main(argv: Optional[List[str]] = None, client=None) -> int:
     parser.add_argument("--output", type=Path, default=None, help="結果を書く JSON")
     args = parser.parse_args(argv)
     try:
-        rows = collect(client or PicarxClient(), args.seconds)
+        rows = collect(client or PicarxClient.for_command(), args.seconds)
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
             print("Pi の走行サーバーが古く、自己診断がありません", file=sys.stderr)

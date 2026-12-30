@@ -1,5 +1,6 @@
 pub mod api;
 pub mod autopilot;
+pub mod ears;
 mod gyro;
 pub mod health;
 mod model_cli;

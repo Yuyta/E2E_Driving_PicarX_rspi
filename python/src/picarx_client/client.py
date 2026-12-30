@@ -1,3 +1,4 @@
+import atexit
 import threading
 from typing import Iterator, List, Optional
 
@@ -26,6 +27,7 @@ STREAM_READ_TIMEOUT_SEC = 5.0
 # Pi の自律走行の開始は、モデルの確認と読み込みを待つ
 AUTOPILOT_START_TIMEOUT_SEC = 30.0
 CALIBRATE_TIMEOUT_SEC = 10.0
+GOODBYE_TIMEOUT_SEC = 1.0
 
 
 class AutopilotError(RuntimeError):
@@ -56,6 +58,27 @@ class PicarxClient:
         # 走行ループで毎回接続し直すと遅くなるので、同期呼び出しでは接続を再利用する
         self._sync_client: Optional[httpx.Client] = None
         self._sync_client_lock = threading.Lock()
+
+    @classmethod
+    def for_command(cls, timeout: Optional[float] = None) -> "PicarxClient":
+        """用事が済めば終わるコマンド用。終わる時に Pi へ知らせる。
+
+        知らせないと、Pi は通信が切れたと思い「PCとつながっていません」と話す。
+        """
+        client = cls(timeout=timeout)
+        atexit.register(client.goodbye_sync)
+        return client
+
+    def goodbye_sync(self) -> None:
+        """用事が済んだと Pi に知らせる。届かなくても困らない"""
+        try:
+            httpx.post(
+                f"{self.base_url}/api/health/goodbye",
+                headers=self._headers,
+                timeout=GOODBYE_TIMEOUT_SEC,
+            )
+        except httpx.HTTPError:
+            pass
 
     def _sync(self) -> httpx.Client:
         with self._sync_client_lock:
