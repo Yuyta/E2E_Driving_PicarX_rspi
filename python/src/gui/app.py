@@ -319,7 +319,7 @@ class PicarxMainWindow(QMainWindow):
         btn_send.clicked.connect(self._on_send_chat)
         input_layout.addWidget(btn_send)
 
-        # 車体にはマイクがないので、PC のマイクで話す
+        # 会話は PC のマイクで聞く。車のマイクは、測定の合図だけに使う
         self.btn_talk = QPushButton(TALK_LABEL)
         self.btn_talk.setObjectName("talk")
         self.btn_talk.setToolTip(

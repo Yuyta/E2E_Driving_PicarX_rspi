@@ -36,6 +36,7 @@ def test_picarx_has_what_it_does_today(table):
         "look",
         "look_around",
         "battery_guard",
+        "listen",
         "speak",
     }
     plan = m.safety_plan(m.load())
@@ -80,9 +81,14 @@ def test_adding_parts_adds_functions(table):
         {"kind": "distance", "facing": "rear", "stop_cm": 10},
         {"kind": "gyro", "facing": "inside"},
     ]
-    table["audio"]["microphone"] = True
-    assert {"reverse", "heading", "listen"} <= available(table)
+    assert {"reverse", "heading"} <= available(table)
     assert m.safety_plan(m.parse(table)).reverse == "guarded"
+
+
+def test_hearing_needs_the_microphone(table):
+    assert "listen" in available(table)
+    table["audio"]["microphone"] = False
+    assert "listen" not in available(table)
 
 
 def test_another_drive_and_a_fixed_camera(table):
