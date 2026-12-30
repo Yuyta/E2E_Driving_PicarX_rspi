@@ -41,4 +41,4 @@ model = "Robot HAT の ADC A4"
 
 [audio]
 speaker = true
-microphone = false       # 車載マイクは所有しているが未装着（M6）
+microphone = true        # USB マイク。離れた部屋を測る時の合図を聞く（rust/src/ears.rs）

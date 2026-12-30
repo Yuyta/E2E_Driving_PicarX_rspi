@@ -1,6 +1,7 @@
 # Pi の走行サーバー（picar-x-rust）。install-service.sh が @USER@ と @HOME@ を置き換えて設置する。
 #
-# 走行サーバーは家の中のファイルを読むだけにし、書けるのは走行の記録だけにする。
+# 走行サーバーは家の中のファイルを読むだけにし、書けるのは走行の記録と、離れた部屋を測った
+# 一時の記録（surveys。PC が受け取ったら消す）だけにする。
 # モデル（~/picarx/models）は読み取りだけになり、版の切り替えは ssh で入った人の
 # `picar-x-rust model ...` だけが行える。
 [Unit]
@@ -24,7 +25,7 @@ RestartSec=3
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=@HOME@/picarx/runs @HOME@/picarx/clips
+ReadWritePaths=@HOME@/picarx/runs @HOME@/picarx/clips @HOME@/picarx/surveys
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

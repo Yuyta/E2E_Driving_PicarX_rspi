@@ -43,7 +43,8 @@ systemd-analyze verify "$TMP/picarx.service"
 visudo -cf "$TMP/rule"
 
 # ReadWritePaths のフォルダがないと、サービスは起動しない
-for dir in "$HOME_DIR/picarx" "$HOME_DIR/picarx/runs" "$HOME_DIR/picarx/clips"; do
+for dir in "$HOME_DIR/picarx" "$HOME_DIR/picarx/runs" "$HOME_DIR/picarx/clips" \
+    "$HOME_DIR/picarx/surveys"; do
     [ -d "$dir" ] || install -d -o "$USER_NAME" -g "$(id -gn "$USER_NAME")" -m 755 "$dir"
 done
 install -o root -g root -m 644 "$TMP/picarx.service" "$UNIT"
