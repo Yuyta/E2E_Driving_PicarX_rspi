@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -77,11 +78,24 @@ def test_the_scripts_are_valid_shell():
         assert checked.returncode == 0, checked.stderr
 
 
-def test_the_service_can_only_write_the_run_records():
-    unit = (Path(__file__).parents[2] / "scripts/pi/picarx.service").read_text("utf-8")
+def test_the_service_can_only_write_the_records_it_makes():
+    root = Path(__file__).parents[2]
+    unit = (root / "scripts/pi/picarx.service").read_text("utf-8")
     assert "ProtectHome=read-only" in unit and "ProtectSystem=strict" in unit
-    writable = [line for line in unit.splitlines() if line.startswith("ReadWritePaths=")]
-    assert writable == ["ReadWritePaths=@HOME@/picarx/runs @HOME@/picarx/clips"]
+    lines = [line for line in unit.splitlines() if line.startswith("ReadWritePaths=")]
+    writable = lines[0].removeprefix("ReadWritePaths=").split()
+    # 走行サーバーが使うフォルダ（home_dir("runs") など）から、読むだけの物を除いたもの。
+    # 足りないと、サービスにした時だけ保存に失敗する
+    read_only = {"models", "voice"}
+    sources = "".join(p.read_text("utf-8") for p in (root / "rust/src").rglob("*.rs"))
+    used = set(re.findall(r'home_dir\("(\w+)"\)', sources))
+    assert read_only | {"runs", "clips", "surveys"} <= used
+    assert len(lines) == 1
+    assert set(writable) == {f"@HOME@/picarx/{name}" for name in used - read_only}
+    # フォルダがないとサービスが起動しないので、設置の時に作る
+    script = (root / "scripts/pi/install-service.sh").read_text("utf-8")
+    for name in used - read_only:
+        assert f'"$HOME_DIR/picarx/{name}"' in script
 
 
 def test_ssh_never_waits_for_a_password(monkeypatch):

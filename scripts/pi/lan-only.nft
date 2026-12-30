@@ -1,0 +1,18 @@
+# 家の LAN からの接続だけを受ける（install-lockdown.sh が /etc/picarx/ に置く）。
+# Pi から外へ出る通信と、その返事は妨げない。picarx-netcut の規則（別の表）とは独立に働く。
+table inet picarx_lan
+delete table inet picarx_lan
+table inet picarx_lan {
+    chain input {
+        type filter hook input priority 0; policy drop;
+        iif "lo" accept
+        ct state established,related accept
+        # 家の中で使うアドレス。インターネットからは、これを送り元にした接続は届かない
+        ip saddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 } accept
+        ip6 saddr { fe80::/10, fc00::/7 } accept
+        # IPv6 の近所の探索。止めると IPv6 で外へ出られなくなる
+        meta l4proto ipv6-icmp accept
+        # 名前から IPv6 の公開アドレスを引いた PC が、待たされずに IPv4 でやり直せるように断る
+        meta l4proto tcp reject with tcp reset
+    }
+}
