@@ -204,7 +204,8 @@ impl CliffCalibration {
             if median < MIN_FLOOR_ADC {
                 return Err(format!(
                     "床センサー{sensor}の値が低すぎます ({median} < {MIN_FLOOR_ADC})。\
-                     車体を床に置いて、段差から離してください"
+                     車体を床に置いて、段差から離してください。\
+                     暗い敷物の上でも低くなります（段差と見分けられないので走れません）"
                 ));
             }
             baseline[sensor] = median;
@@ -1009,6 +1010,9 @@ mod tests {
     fn calibration_is_rejected_when_lifted_or_over_an_edge() {
         // 記録にある段差時の値。空中や段差の上で校正してしまうのを防ぐ
         assert!(CliffCalibration::from_samples(&[[8, 13, 11]; CALIBRATION_SAMPLES]).is_err());
+        // 2026-12-31 に暗い敷物の上で測った値。段差と近すぎるので断る
+        let mat = CliffCalibration::from_samples(&[[30, 34, 30]; CALIBRATION_SAMPLES]).unwrap_err();
+        assert!(mat.contains("敷物"), "{mat}");
         assert!(CliffCalibration::from_samples(&[[500, 500, 11]; CALIBRATION_SAMPLES]).is_err());
         assert!(CliffCalibration::from_samples(&[FLOOR; 3]).is_err());
     }
