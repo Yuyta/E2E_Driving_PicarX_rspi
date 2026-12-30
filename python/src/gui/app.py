@@ -624,7 +624,8 @@ class PicarxMainWindow(QMainWindow):
             if result.problem:
                 self._append_chat(messages.note_html(result.problem))
                 return
-            timing = TurnTiming("voice", started=released, stt_sec=stt_sec)
+            sent = "auto" if quiet else "button"
+            timing = TurnTiming("voice", started=released, stt_sec=stt_sec, sent=sent)
             self._ui(lambda: self._submit_text(result.text, voice=True, timing=timing))
 
         self._async_call(task())

@@ -169,7 +169,9 @@ def test_question_mark_is_added_to_unpunctuated_questions(heard, expected):
 
 
 def test_reazonspeech_wrapper_reads_the_recognizer_result():
-    from src.voice.listener import ReazonSpeech
+    from src.voice.listener import LEAD_SILENCE_SECONDS, ReazonSpeech
+
+    heard = []
 
     class FakeStream:
         def __init__(self):
@@ -177,6 +179,7 @@ def test_reazonspeech_wrapper_reads_the_recognizer_result():
 
         def accept_waveform(self, rate, audio):
             self.rate = rate
+            heard.append(audio)
             self.result.text = "あなたの名前を教えて"
 
     class FakeRecognizer:
@@ -186,8 +189,12 @@ def test_reazonspeech_wrapper_reads_the_recognizer_result():
         def decode_stream(self, stream):
             assert stream.rate == SAMPLE_RATE
 
-    segments, _ = ReazonSpeech(FakeRecognizer()).transcribe(speech(), language="ja", beam_size=1)
+    voice = speech()
+    segments, _ = ReazonSpeech(FakeRecognizer()).transcribe(voice, language="ja", beam_size=1)
     assert [s.text for s in segments] == ["あなたの名前を教えて"]
+    # 押してすぐの声には前の無音がないので、足して渡す（足さないと「止まって」が「待って」になる）
+    lead = int(LEAD_SILENCE_SECONDS * SAMPLE_RATE)
+    assert not heard[0][:lead].any() and np.array_equal(heard[0][lead:], voice)
 
 
 def test_default_model_is_reazonspeech(monkeypatch):
