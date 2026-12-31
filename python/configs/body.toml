@@ -40,3 +40,13 @@ notes = "M6（前輪の点検、ジャイロ）まで調整しないと決めた
 [versions.calibration]
 dir_servo_offset = 6
 motor_balance = 0
+
+[[versions]]
+id = "b4"
+since = "2026-12-31T15:21"
+title = "前輪の座金を減らし、舵の中心を 0 に"
+equipment = ["前向きカメラ", "前方の超音波 1 本", "床のグレースケール 3ch"]
+notes = "前輪の座金 B を左右とも3枚から2枚に減らし、左の前輪の引きずりを直した。舵0の向きの変化は 0.3秒で −0.5〜+2.6°。直進3秒は未測定"
+[versions.calibration]
+dir_servo_offset = 0
+motor_balance = 0

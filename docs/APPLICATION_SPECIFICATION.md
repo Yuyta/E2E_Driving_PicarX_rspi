@@ -469,8 +469,8 @@ GUIから以下の操作を実行できる。
 
 | 操作 | API | 初期値 |
 |---|---|---|
-| 前進 | `POST /api/drive/move` | speed 40（`MIN_MOVING_SPEED`。30 では車が動かない）, 400ms |
-| 後退 | `POST /api/drive/move` | speed 40, 400ms |
+| 前進 | `POST /api/drive/move` | speed 40（`MIN_MOVING_SPEED`。30 では車が動かない）, 250ms（約5cm） |
+| 後退 | `POST /api/drive/move` | speed 40, 250ms |
 | 左操舵 | `POST /api/drive/steer` | -30度 |
 | 右操舵 | `POST /api/drive/steer` | 30度 |
 | 中央復帰 | `POST /api/drive/steer` | 0度 |

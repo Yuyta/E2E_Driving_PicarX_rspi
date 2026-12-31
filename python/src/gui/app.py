@@ -75,8 +75,8 @@ MODEL_LABELS = {ModelPreset.NEURACPU: "NeuraCPU（CPU・資料と Web を自動�
 # （考え中・録音中・読み上げ中でなく、最後の発言や返事から数秒たってから）
 DEFERRED_GAP_SEC = 3.0
 DEFERRED_POLL_SEC = 0.5
-# 手動操作の1回分。車が動く最低の速度で、短い時間だけ走る
-MANUAL_DRIVE_MS = 400
+# 手動操作の1回分。車が動く最低の速度で、5cm ほど進む時間（2026-12-31 に測った。0.4 秒だと約12cm）
+MANUAL_DRIVE_MS = 250
 TALK_LABEL = "🎤 押して話す"
 # 1回押して話している間に、話し終わったかを見る間隔。1回の計算は約5ミリ秒
 LISTEN_CHECK_MS = 100
