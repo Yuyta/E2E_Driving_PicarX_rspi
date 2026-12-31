@@ -23,6 +23,7 @@ uv run pytest tests
 | [ROADMAP.md](docs/ROADMAP.md) | 計画、順番、完了条件、決定事項 |
 | [APPLICATION_SPECIFICATION.md](docs/APPLICATION_SPECIFICATION.md) | アプリ、会話 Agent、Pi の API、設定、ビルドと起動 |
 | [E2E_SPECIFICATION.md](docs/E2E_SPECIFICATION.md) | 走行と MLOps の仕様、コマンド、実機の確認手順、装備（M6）の購入と取り付け |
+| [CALIBRATION_GUIDE.md](docs/CALIBRATION_GUIDE.md) | 走りの校正と出力の合わせ方。ほかの車でも使える手順と、PiCar-X の値 |
 | [agentic_ai_architecture_policy.md](docs/agentic_ai_architecture_policy.md) | 目標の構成と判断の理由 |
 | [CHAT_RESPONSIBILITY_PLAN.md](docs/CHAT_RESPONSIBILITY_PLAN.md) | 会話の窓口の分担（M11）の設計 |
 | [REVIEW_FINDINGS.md](docs/REVIEW_FINDINGS.md) | 未修正の課題 |
