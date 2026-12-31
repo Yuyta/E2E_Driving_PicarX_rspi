@@ -92,7 +92,7 @@ def load_versions(path: Path = BODY_FILE) -> List[Dict[str, Any]]:
     return versions
 
 
-def _to_datetime(when: When) -> Optional[datetime]:
+def to_datetime(when: When) -> Optional[datetime]:
     if when is None or when == "":
         return None
     if isinstance(when, datetime):
@@ -116,7 +116,7 @@ def _to_datetime(when: When) -> Optional[datetime]:
 
 def version_at(versions: List[Dict[str, Any]], when: When) -> Optional[Dict[str, Any]]:
     """その時刻に使っていた版。時刻が分からない、または最初の版より前なら None"""
-    moment = _to_datetime(when)
+    moment = to_datetime(when)
     if moment is None:
         return None
     found = None

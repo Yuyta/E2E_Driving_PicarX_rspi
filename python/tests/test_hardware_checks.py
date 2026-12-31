@@ -18,7 +18,7 @@ def test_repository_motion_config_loads():
     tracker, config = load_motion_config(DEFAULT_CONFIG)
     assert tracker.interval_s == 0.3
     assert config.sustain_s == 1.0
-    assert config.speed_cm_s_per_unit == pytest.approx(0.227)
+    assert config.speed_cm_s_per_unit == pytest.approx(0.42)
     # 軸距を測るまでは、曲がる量ではなく向きの符号だけを確かめる
     assert config.wheelbase_cm is None
 

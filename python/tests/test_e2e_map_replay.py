@@ -128,6 +128,31 @@ def test_calibration_comes_from_the_motion_config(tmp_path):
     # リポジトリの設定には実測が入っている
     real = odometry_calibration()
     assert 0.001 < real["speed_scale"] < 0.005 and 0.1 < real["wheelbase_m"] < 0.4
+    # 前輪を直す前（2026-12-31 15:21 より前）の走行は、その時の実測で描く
+    old = odometry_calibration(when="20261116_215858")
+    assert old == {"speed_scale": pytest.approx(0.00227), "wheelbase_m": pytest.approx(0.227)}
+
+
+def test_runs_before_a_repair_keep_the_calibration_of_that_time(tmp_path):
+    """車を直して速さが変わっても、前の走行の地図は前の値で描く"""
+    config = tmp_path / "motion.toml"
+    config.write_text(
+        "[checker]\nspeed_cm_s_per_unit = 0.4\n[map]\nwheelbase_cm = 12.0\n"
+        '[[map.before]]\nuntil = "2026-12-31T15:21"\n'
+        "speed_cm_s_per_unit = 0.2\nwheelbase_cm = 20.0\n"
+        '[[map.before]]\nuntil = "2026-11-20T00:00"\n'
+        "speed_cm_s_per_unit = 0.1\nwheelbase_cm = 30.0\n"
+    )
+    now = {"speed_scale": 0.004, "wheelbase_m": 0.12}
+    assert odometry_calibration(config) == now  # 日時を渡さなければ、いまの値
+    assert odometry_calibration(config, "20261231_152100") == now
+    assert odometry_calibration(config, "run") == now  # 日時の分からない走行
+    middle = {"speed_scale": 0.002, "wheelbase_m": 0.2}
+    assert odometry_calibration(config, "20261231_152059") == middle
+    assert odometry_calibration(config, "20261116_215858") == {
+        "speed_scale": 0.001,
+        "wheelbase_m": 0.3,
+    }
 
 
 def test_command_writes_an_image_and_map_and_views_it(tmp_path, capsys):
