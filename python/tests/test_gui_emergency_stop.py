@@ -25,6 +25,7 @@ from src.voice.listener import (  # noqa: E402
     NO_SPEECH_SECONDS,
     SAMPLE_RATE,
     TOO_QUIET,
+    SpeechEnd,
     Transcript,
 )
 
@@ -416,9 +417,21 @@ def test_stop_with_more_instructions_stops_and_continues_with_the_llm(window):
 def test_other_words_go_to_the_llm_without_stopping(window):
     win, client, _ = window
     with patch.object(win, "_start_agent_turn") as agent:
-        send_chat(win, "危ないからやめて")
+        send_chat(win, "そのへんでもういいよ")
     client.stop_sync.assert_not_called()
-    agent.assert_called_once_with("危ないからやめて")
+    agent.assert_called_once_with("そのへんでもういいよ")
+
+
+def test_stop_misheard_as_wait_does_not_wait_for_the_llm(window):
+    """声の「止まって」が「待って」と書き起こされ、止まるまで約3秒かかった（2026-12-31）"""
+    win, client, app = window
+    client.stop_sync.return_value = True
+    with patch.object(win, "_start_agent_turn") as agent:
+        send_chat(win, "待って")
+        assert wait_until(lambda: "停止しました。" in win.chat_history.toPlainText(), app)
+        assert wait_until(lambda: client.speak.await_count == 1, app)
+    client.stop_sync.assert_called_once_with()
+    agent.assert_not_called()
 
 
 def test_failed_emergency_stop_is_reported(window):
@@ -590,6 +603,9 @@ def test_one_click_listens_until_the_words_end(window):
         win._speech_end.done = True
         assert wait_until(lambda: agent.called, app)
     agent.assert_called_once_with("電池どう？")
+    # 自動で送った時は、話し終わりを待った時間も応答時間に入る
+    assert win._turn_timing.sent == "auto"
+    assert win._turn_timing.stt_sec >= SpeechEnd.QUIET_SECONDS
     assert not win._recorder.recording and not win._listen_timer.isActive()
     assert "押して話す" in win.btn_talk.text()
 
@@ -606,6 +622,7 @@ def test_a_second_click_sends_at_once(window):
         assert not win._recorder.recording
         assert wait_until(lambda: agent.called, app)
     agent.assert_called_once_with("電池どう？")
+    assert win._turn_timing.sent == "button"
 
 
 def test_listening_stops_when_nobody_speaks(window):

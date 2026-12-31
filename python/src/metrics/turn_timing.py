@@ -101,12 +101,15 @@ class TurnTiming:
         stt_sec: Optional[float] = None,
         clock: Callable[[], float] = time.monotonic,
         surface: str = "robot",
+        sent: Optional[str] = None,
     ):
         self._clock = clock
         self.started = started if started is not None else clock()
         self.input_kind = input_kind  # text または voice
         self.surface = surface  # 会話の窓口。robot または operator（統合チャット）
         self.stt_sec = stt_sec
+        # 声の送り方。auto（話し終わりを自動で見つけた）または button（離した、もう一度押した）
+        self.sent = sent
         self.kind = "llm"  # llm、look、stop、speech_command
         self.model: Optional[str] = None
         # Agent がこのターンに通った道（NeuraCPU の Agent が report_route で報告する。
@@ -131,6 +134,7 @@ class TurnTiming:
         return {
             "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "input": self.input_kind,
+            **({"sent": self.sent} if self.sent else {}),
             **({"surface": self.surface} if self.surface != "robot" else {}),
             "kind": self.kind,
             "model": self.model,

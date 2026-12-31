@@ -51,6 +51,11 @@ HOTWORDS = (
     "左",
 )
 HOTWORDS_SCORE = 2.0
+# ReazonSpeech に渡す前に、声の前へ足す無音。押してすぐ話すと、前に無音がなく、マイクが開くまでの
+# 約0.15〜0.25秒で頭も切れる。そのままだと「止まって」が「待って」「えっ」になった。
+# 合成音声で比べた（2026-12-31、0.25秒より 0.5秒が良い）: 頭を 0〜0.1秒 切った「止まって」45回で、
+# 止まる言葉と分かったのは 18回 → 43回。前に無音のない普段の文の、読みの誤りは 32.0% → 4.9%
+LEAD_SILENCE_SECONDS = 0.5
 ASR_THREADS = 4
 # ReazonSpeech は「？」を付けない。質問の終わり方なら補う（Agent は「？」も質問の手がかりにする）。
 # 「止まって」「曲がって」のような頼みごとに付けないよう、「って」は質問の終わり方に入れない
@@ -288,6 +293,10 @@ class ReazonSpeech:
         self._recognizer = recognizer
 
     def transcribe(self, audio, **_whisper_options):
+        import numpy as np
+
+        lead = np.zeros(int(LEAD_SILENCE_SECONDS * SAMPLE_RATE), dtype=np.float32)
+        audio = np.concatenate([lead, audio])
         stream = self._recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, audio)
         self._recognizer.decode_stream(stream)
