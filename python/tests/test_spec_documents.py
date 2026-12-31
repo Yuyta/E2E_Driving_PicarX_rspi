@@ -14,6 +14,7 @@ APPLICATION = ROOT / "docs" / "APPLICATION_SPECIFICATION.md"
 DOCUMENTS = [
     APPLICATION,
     ROOT / "docs" / "E2E_SPECIFICATION.md",
+    ROOT / "docs" / "CALIBRATION_GUIDE.md",
     PYTHON / "src" / "gui" / "web" / "static" / "manual.html",
 ]
 PLACES = "python rust src tests scripts configs e2e agents places mapping safety registry dataset"
