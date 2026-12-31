@@ -16,7 +16,11 @@ from PySide6.QtWidgets import QApplication, QGroupBox, QLabel, QPushButton, QScr
 
 from src.config import ModelPreset  # noqa: E402
 from src.gui import messages  # noqa: E402
-from src.gui.app import LOCAL_AGENT_TIMEOUT_SEC, PicarxMainWindow  # noqa: E402
+from src.gui.app import (  # noqa: E402
+    LOCAL_AGENT_TIMEOUT_SEC,
+    MANUAL_DRIVE_MS,
+    PicarxMainWindow,
+)
 from src.gui.async_runner import AsyncRunner  # noqa: E402
 from src.memory.store import MemoryStore  # noqa: E402
 from src.models import MIN_MOVING_SPEED, DriveDirection, RobotStatus  # noqa: E402
@@ -755,7 +759,7 @@ def test_manual_drive_uses_a_speed_that_moves_and_reports_refusal(window):
     forward = next(b for b in win.findChildren(QPushButton) if b.text() == "▲")
     forward.click()
     assert wait_until(lambda: win.lbl_manual.text() == "前進を送りました", app)
-    client.move.assert_awaited_once_with(DriveDirection.FORWARD, MIN_MOVING_SPEED, 400)
+    client.move.assert_awaited_once_with(DriveDirection.FORWARD, MIN_MOVING_SPEED, MANUAL_DRIVE_MS)
 
     request = httpx.Request("POST", "http://car/api/drive/move")
     refused = httpx.Response(409, json={"reason": "obstacle"}, request=request)
