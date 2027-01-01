@@ -516,7 +516,8 @@ def straight(session: Session) -> Outcome:
         why = f"残る寄り（平均 {_mean(runs):+.1f}°）は補正の最小の幅より小さく、変えない"
         if outside:
             why += f"。{len(runs)} 回のうち {outside} 回外れた"
-        return outcome(KEPT if outside else DONE, why, runs)
+            return outcome(KEPT, why, runs, "車輪のがたつきと床を見てください")
+        return outcome(DONE, why, runs)
     session.say(f"補正を {saved:+.3f} から {saved + offset:+.3f} へ保存し、測り直す")
     try:
         session.trim.save(saved + offset)
