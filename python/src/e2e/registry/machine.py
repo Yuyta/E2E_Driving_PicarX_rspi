@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.e2e.registry.machines import check_id
+
 MACHINE_FILE = Path(__file__).resolve().parents[3] / "configs" / "machine.toml"
 DRIVE_KINDS = ("ackermann", "differential")
 FACINGS = {
@@ -45,6 +47,7 @@ class Sensor:
 
 @dataclass(frozen=True)
 class Machine:
+    id: str
     name: str
     drive_kind: str
     min_moving_speed: int
@@ -88,9 +91,14 @@ def parse(data: Dict[str, Any]) -> Machine:
         if kind == "distance":
             stop_cm = float(_number(raw, "stop_cm", 1, 300))
         sensors.append(Sensor(kind, facing, str(raw.get("model") or ""), stop_cm))
+    try:
+        machine_id = check_id(data.get("id") or "")
+    except ValueError as exc:
+        raise MachineError(str(exc)) from exc
     camera = data.get("camera") or {}
     audio = data.get("audio") or {}
     return Machine(
+        id=machine_id,
         name=str(data.get("name") or "名前なし"),
         drive_kind=drive["kind"],
         min_moving_speed=slowest,

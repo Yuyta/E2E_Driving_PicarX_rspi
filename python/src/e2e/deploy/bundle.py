@@ -21,8 +21,10 @@ from typing import Any, Dict
 
 try:
     from ..intent import INTENTS
+    from ..registry.machines import of_record
 except ImportError:
     from src.e2e.intent import INTENTS
+    from src.e2e.registry.machines import of_record
 
 MANIFEST_FORMAT = 1
 MODEL_FILE = "model.onnx"
@@ -90,6 +92,8 @@ def build_manifest(model_dir: Path, files) -> Dict[str, Any]:
     return {
         "format": MANIFEST_FORMAT,
         "model_version": metadata.get("model_version") or model_dir.name,
+        # どの機体のデータで学習したか。別の機体へは送らない（deploy.pi）
+        "machine": of_record(metadata.get("body")),
         "data_fingerprint": (metadata.get("data") or {}).get("fingerprint"),
         "model_commit": (metadata.get("code") or {}).get("commit"),
         "files": {path.name: sha256_file(path) for path in files},

@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Union
 
+from src.e2e.registry import machines
+
 PYTHON_DIR = Path(__file__).resolve().parents[3]
 BODY_FILE = PYTHON_DIR / "configs" / "body.toml"
 SESSION_FILE = "body.json"
@@ -167,11 +169,14 @@ def calibration_note(actual: Any, path: Path = BODY_FILE) -> Optional[str]:
     return f"車の補正が、車体の版 {version['id']} の記録と違います: {'、'.join(wrong)}"
 
 
-def snapshot(version: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """記録に残す形（版の id と中身のハッシュ、構成と校正の写し）"""
+def snapshot(
+    version: Optional[Dict[str, Any]], machine: str = machines.FIRST_MACHINE
+) -> Optional[Dict[str, Any]]:
+    """記録に残す形（機体、版の id と中身のハッシュ、構成と校正の写し）"""
     if version is None:
         return None
     return {
+        "machine": machine,
         "id": version["id"],
         "fingerprint": version["fingerprint"],
         "title": version["title"],
@@ -181,11 +186,12 @@ def snapshot(version: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     }
 
 
-def record_session(session_dir: Path, path: Path = BODY_FILE) -> Optional[Dict[str, Any]]:
-    """収集を始める時に、今の車体の版をセッションに書く。失敗しても収集は止めない"""
+def record_session(session_dir: Path, path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """収集を始める時に、今の機体と車体の版をセッションに書く。失敗しても収集は止めない"""
     try:
-        record = snapshot(current(load_versions(path)))
-    except BodyError as exc:
+        machine = machines.current()
+        record = snapshot(current(load_versions(path or machines.body_file(machine))), machine)
+    except ValueError as exc:  # BodyError も含む
         print(f"⚠ 車体の版を記録できません: {exc}", file=sys.stderr)
         return None
     if record is None:

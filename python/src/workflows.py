@@ -167,6 +167,17 @@ WORKFLOWS = (
         id="body_add",
     ),
     Workflow(
+        "つないだ機体を調べる",
+        "付いている部品を自動で調べ、構成表の下書きと、登録との違いを表示（車は動かない）",
+        "src.e2e.registry.probe",
+        "prepare",
+        examples=(
+            ("調べるだけ", ""),
+            ("登録する（部品が増えていれば、車体の版も足す）", "--save"),
+        ),
+        id="probe",
+    ),
+    Workflow(
         "この機体でできること",
         "機体の構成表から、使える機能、足りない部品、必要な安全の設定を表示",
         "src.e2e.registry.machine",
