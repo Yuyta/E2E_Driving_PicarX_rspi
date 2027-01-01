@@ -1,10 +1,12 @@
 //! Pi 内の安全判断。時刻を引数で受け取り、実機なしで検証できるようにしている。
 
+pub mod echo_track;
 pub mod reflex;
 
 use crate::api::models::DriveDirection;
 use crate::picarx::ultrasonic::FAR_DISTANCE_CM;
 use crate::sensor_monitor::SensorSnapshot;
+use echo_track::EchoTrack;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -24,6 +26,8 @@ pub const MAX_PAN_DEG: i32 = 60;
 /// パンを指令してから、動き終わって画像が落ち着くまでの時間。実機で確かめて調整する
 pub const PAN_SETTLE: Duration = Duration::from_millis(600);
 const EVENT_CAPACITY: usize = 256;
+/// 反射が途切れて、推測の距離で止めた時に記録に残す説明
+const GUESSED_DETAIL: &str = "反射が途切れたため、最後に見えた距離と進んだ分から計算";
 
 // 段差閾値の校正値。実機では、白い床が 1000 以上、机の縁へ近づくと 183 → 91 → 46 と段階的に
 // 下がり、縁の外は 7〜26 だった。低い閾値では検知が遅れ、速度20で前輪と縁の間が 2cm だった。
@@ -148,6 +152,8 @@ pub struct Hazard {
     pub direction: DriveDirection,
     pub distance_cm: Option<f64>,
     pub grayscale: Option<[u16; 3]>,
+    /// `distance_cm` が測定値ではなく、反射が途切れた物までの推測か
+    pub guessed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -272,6 +278,8 @@ pub struct SafetyController {
     /// 自己診断で走行を止めている理由。向きによらず走れない
     body_fault: Option<SafetyReason>,
     reflex: ReflexStats,
+    /// 反射が途切れた物の推測の距離
+    echo: EchoTrack,
     events: VecDeque<SafetyEvent>,
     next_event_id: u64,
 }
@@ -293,6 +301,7 @@ impl SafetyController {
             },
             body_fault: None,
             reflex: ReflexStats::default(),
+            echo: EchoTrack::default(),
             events: VecDeque::with_capacity(EVENT_CAPACITY),
             next_event_id: 1,
         }
@@ -319,6 +328,7 @@ impl SafetyController {
                 direction,
                 distance_cm: distance,
                 grayscale: floor,
+                guessed: false,
             })
         };
 
@@ -356,7 +366,17 @@ impl SafetyController {
                 (reading.at + DISTANCE_MAX_AGE).min(now),
             ),
             Some(cm) if cm < self.min_distance_cm => hazard(SafetyReason::Obstacle, reading.at),
-            Some(_) => None,
+            // 反射が途切れても、見えていた物の手前で止まる
+            Some(_) => self
+                .hidden_obstacle()
+                .filter(|&cm| cm < self.min_distance_cm)
+                .and_then(|cm| {
+                    Some(Hazard {
+                        distance_cm: Some(cm),
+                        guessed: true,
+                        ..hazard(SafetyReason::Obstacle, now)?
+                    })
+                }),
         }
     }
 
@@ -410,6 +430,14 @@ impl SafetyController {
     /// 反射ループの1周分の判定。止めるべきなら危険の内容を返す。
     pub fn evaluate(&mut self, sensors: &SensorSnapshot, now: Instant) -> Option<Hazard> {
         self.record_tick(now);
+        self.echo.update(
+            now,
+            sensors
+                .distance_cm
+                .and_then(|r| r.fresh(now, DISTANCE_MAX_AGE)),
+            self.motion.map(|m| (m.direction, m.speed)),
+            self.steer_angle,
+        );
         let motion = self.motion?;
         if let Some(hazard) = self.hazard_for(motion.direction, sensors, now) {
             return Some(hazard);
@@ -420,7 +448,13 @@ impl SafetyController {
             direction: motion.direction,
             distance_cm: sensors.distance_cm.map(|r| r.value),
             grayscale: sensors.grayscale.map(|r| r.value),
+            guessed: false,
         })
+    }
+
+    /// 反射が途切れた物までの推測の距離。見えている間は `None`
+    pub fn hidden_obstacle(&self) -> Option<f64> {
+        self.echo.hidden_cm()
     }
 
     fn record_tick(&mut self, now: Instant) {
@@ -505,7 +539,7 @@ impl SafetyController {
             hazard.distance_cm,
             hazard.grayscale,
             Some(latency),
-            None,
+            hazard.guessed.then(|| GUESSED_DETAIL.to_string()),
         );
     }
 
@@ -713,6 +747,52 @@ mod tests {
         let safety = calibrated(now);
         assert_eq!(
             safety.check_start(DriveDirection::Forward, &sensors(now, 40.0, FLOOR), now),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_surface_that_loses_its_echo_still_stops_the_car() {
+        let mut now = Instant::now();
+        let mut safety = calibrated(now);
+        safety.evaluate(&sensors(now, 60.0, FLOOR), now);
+        let before = safety.latest_event_id();
+        safety.begin_motion(DriveDirection::Forward, 50, Duration::from_secs(9), now);
+        // 斜めの面: 60cm で見えた後、ずっと遠い値になる
+        let mut stopped = None;
+        for tick in 1..=200 {
+            now += Duration::from_millis(25);
+            if let Some(hazard) = safety.evaluate(&sensors(now, 158.0, FLOOR), now) {
+                stopped = Some((tick, hazard));
+                break;
+            }
+        }
+        let (tick, hazard) = stopped.expect("止まる");
+        // 21cm/s で 45cm 進むと約2.1秒
+        assert!((84..=88).contains(&tick), "{tick}");
+        assert_eq!(hazard.reason, SafetyReason::Obstacle);
+        assert!(hazard.guessed && hazard.distance_cm.unwrap() < 15.0);
+        safety.clear_motion();
+        safety.record_hazard_stop(&hazard, now);
+        let event = &safety.events_after(before)[0];
+        assert!(event.detail.as_deref().unwrap().contains("計算"));
+        // 止まった後も前へは進めず、後退はできる。見えないまま時間がたてば進める
+        let snap = sensors(now, 158.0, FLOOR);
+        assert_eq!(
+            safety.check_start(DriveDirection::Forward, &snap, now),
+            Err(SafetyReason::Obstacle)
+        );
+        assert_eq!(
+            safety.check_start(DriveDirection::Backward, &snap, now),
+            Ok(())
+        );
+        for _ in 0..90 {
+            now += Duration::from_millis(25);
+            safety.evaluate(&sensors(now, 158.0, FLOOR), now);
+        }
+        let snap = sensors(now, 158.0, FLOOR);
+        assert_eq!(
+            safety.check_start(DriveDirection::Forward, &snap, now),
             Ok(())
         );
     }
@@ -1058,6 +1138,7 @@ mod tests {
             direction,
             distance_cm: None,
             grayscale: None,
+            guessed: false,
         };
         safety.record_hazard_stop(
             &stop(SafetyReason::TtlExpired, DriveDirection::Backward),
