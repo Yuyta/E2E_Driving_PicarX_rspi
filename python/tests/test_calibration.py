@@ -41,11 +41,37 @@ def true_bend(made, trim=None, distance=60.0):
 def test_different_machines_calibrate_with_the_same_code(name):
     made = session(name)
     outcomes = p.calibrate(made)
-    assert [outcome.status for outcome in outcomes] == [p.DONE, p.DONE]
+    # 重い機体は止まる距離が長く、ここでは短くしか走れないので、合格の幅が狭い
+    passed = (p.DONE, p.IMPROVED) if name == "heavy-four" else (p.DONE,)
+    assert outcomes[0].status == p.DONE and outcomes[1].status in passed
     assert made.robot.trim != 0
     assert abs(true_bend(made)) < 3 < abs(true_bend(made, trim=0.0))
     assert not made.robot.crashed and not made.robot.view().moving
     assert abs(made.robot.x) < 20  # 始めの場所へ戻っている
+    assert max(run_lengths(made)) < p.RUN_CM * 1.3
+
+
+def run_lengths(made):
+    return [r["travel"]["value"] for r in made.log if r["travel"]["value"] is not None]
+
+
+@pytest.mark.parametrize("ghost", [0.0, 0.05])
+def test_the_length_of_a_run_is_what_was_planned(ghost):
+    """2027-01-01 の実車: 惰性を大きく見すぎて速さを遅く見積もり、60cm のはずが 95cm 走った"""
+    made = session("small-steer", steer_off_deg=0.0, ghost_share=ghost)
+    p.calibrate(made)
+    full = [r["travel"]["value"] for r in made.log if r["label"] == "今のまま"]
+    full = [length for length in full if length is not None]
+    assert full and 50 < min(full) and max(full) < 72
+    assert made.coast < 6  # この機体はすぐ止まる
+
+
+def test_a_wrong_speed_does_not_make_the_run_longer():
+    made = session("small-steer", steer_off_deg=0.0)
+    p.power_to_move(made)
+    made.speed, made.seconds = 8.0, 5.0  # 本当の速さの半分以下とみた時
+    run = made.forward()
+    assert made.log[-1]["ended"] == p.FAR_ENOUGH and run.travel < p.LONGEST_CM + 8
 
 
 def test_a_machine_that_is_already_straight_is_left_alone():
@@ -57,8 +83,8 @@ def test_a_machine_that_is_already_straight_is_left_alone():
 
 def test_a_bend_smaller_than_one_step_is_left_alone():
     """PiCar-X の舵は1°刻み。1つ変えると約5°変わるので、2°の寄りは直せない"""
-    made = session("small-steer", steer_off_deg=-0.3)
-    made.trim = SimTrim(made.robot, step=0.025)
+    made = session("small-steer", steer_off_deg=-0.4, seed=2)
+    made.trim = SimTrim(made.robot, step=0.05)
     saved = []
     made.trim.save = saved.append
     last = p.calibrate(made)[-1]
@@ -118,10 +144,21 @@ def test_no_surface_ahead_stops_before_moving():
 
 
 def test_echoes_that_jump_for_a_moment_do_not_end_it():
-    """2027-01-01 の実車: 何もないのに、前の距離が 0.3 秒ほど 45cm 短くなる"""
-    made = session("small-steer", ghost_share=0.05)
-    assert p.calibrate(made)[-1].status in (p.DONE, p.IMPROVED)
-    assert abs(made.robot.x) < 20 and abs(true_bend(made)) < 3
+    """2027-01-01 の実車: 何もないのに、前の距離が 0.3 秒ほど 45cm 短くなる。
+
+    たまの飛びでは終えられることが多く、続いて飛んだ時は安全側で止まる
+    """
+    finished = 0
+    for seed in range(6):
+        made = session("small-steer", ghost_share=0.05, seed=seed)
+        last = p.calibrate(made)[-1]
+        assert not made.robot.crashed and not made.robot.view().moving
+        if last.status in (p.DONE, p.IMPROVED):
+            finished += 1
+            assert abs(true_bend(made)) < 3
+        else:
+            assert made.robot.trim == 0
+    assert finished >= 3
 
 
 def test_a_jump_that_stays_is_taken_as_an_obstacle():

@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from src.e2e.calibration.measure import (
     HEADING,
     MAX_RANGE_CM,
+    SPEED,
     TRAVEL,
     Result,
     measure,
@@ -35,6 +36,8 @@ MIN_RUN_CM = 30.0  # これより短いと、曲がりを測れない
 STRAIGHT_DEG = 3.0  # RUN_CM 走った時に許す向きの変化
 FIRST_RUNS, FINAL_RUNS = 3, 10
 MAX_TRIM = 0.25  # 補正の上限。これより要る時は、機械を疑う
+FAR_ENOUGH = "予定の長さ"
+LONGEST_CM = RUN_CM * 1.15  # 時間の見積もりが外れても、これより長くは走らない
 MARGIN_CM = 25.0  # 前に残す余裕（機体が自分で止まる距離に足す）
 TURN_LIMIT_DEG = 25.0  # 1回でこれより曲がったら止める
 PULSE_TURN_DEG = 12.0  # 動く出力を探す短い走行で、これより曲がったら片側しか押していない
@@ -214,8 +217,11 @@ class Session:
                 early = gaps[: len(gaps) - len(late)][-8:]
                 if early and max(early) - max(late) > JUMP_CM:
                     return "急に近づいた"
-                if now < self.stop_cm + 10:
+                near = _latest(gaps)
+                if now < self.stop_cm + 10 or near - self.coast < self.stop_cm + MARGIN_CM - 10:
                     return "近い"
+                if gap - near + self.coast > LONGEST_CM:
+                    return FAR_ENOUGH
             if abs(self.compass.deg - begin) > limit:
                 return "曲がりすぎ"
             # 距離でも向きでも動きが見えなければ、何かに当たって押している疑い
@@ -272,7 +278,7 @@ class Session:
         after = self.gap()
         # 止める指令の後に進んだ分。戻る時は、その分だけ早く止める
         if gaps and math.isfinite(after):
-            self.coast = max(0.0, min(40.0, max(gaps[-6:]) - after))
+            self.coast = max(0.0, min(40.0, _latest(gaps) - after))
             if expect_motion:
                 self.settle_s = min(4.0, 1.5 + self.coast / 8)
         self._go_home(ran, self._moved(travel, gap, after))
@@ -281,7 +287,7 @@ class Session:
                 f"向きを測れない（{heading.note}）", "センサーの取り付けと配線を見てください"
             )
         # 途中で止めた回は、予定の時間まで同じ割合で曲がったとみる
-        share = self.seconds / ran if trace.ended and ran > 0.3 else 1.0
+        share = self.seconds / ran if trace.ended not in (None, FAR_ENOUGH) and ran > 0.3 else 1.0
         run = Run(heading.value * share, heading.error * share, travel.value, results)
         self.say(
             f"  {len(self.log):2d}. {label} 向き {run.bend:+.1f}°"
@@ -424,6 +430,12 @@ def _spread(runs: Sequence[Run]) -> float:
     return max(run.bend for run in runs) - min(run.bend for run in runs)
 
 
+def _latest(gaps: Sequence[float]) -> float:
+    """一番新しい距離。少しの間だけ短い値へ飛んだ分は除く。走って縮んだ分は除かない"""
+    recent = gaps[-12:]  # JUMP_S より長く見る。短いと、入ってきた物を「進んだ」と取り違える
+    return [gap for gap in recent if gap > max(recent) - JUMP_CM][-1]
+
+
 def _pace(session: Session) -> float:
     """1回の時間を、長さが RUN_CM になるよう決める。許す曲がりを返す"""
     for session.seconds in (1.5, 0.8):
@@ -433,6 +445,9 @@ def _pace(session: Session) -> float:
     if run.travel is None or run.travel < 5:
         raise Stop("速さが決まらない", "前の平らな面に、まっすぐ向けて置いてください")
     session.speed = max(1.0, (run.travel - session.coast) / session.seconds)
+    measured = run.results[SPEED].value
+    if measured is not None:  # 速い方を使い、長く走りすぎないようにする
+        session.speed = max(session.speed, measured)
     length = min(RUN_CM, session.room() - session.coast - 5)
     if length < MIN_RUN_CM:
         raise Stop(
