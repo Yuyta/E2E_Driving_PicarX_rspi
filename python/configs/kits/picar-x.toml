@@ -20,6 +20,7 @@ max_steer_deg = 40
 [camera]
 facing = "front"
 pan_deg = 60
+hfov_deg = 53.5
 
 [[sensors]]
 kind = "distance"

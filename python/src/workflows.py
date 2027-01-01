@@ -190,6 +190,18 @@ WORKFLOWS = (
         id="connect",
     ),
     Workflow(
+        "測り方を選んで照合する",
+        "向き、長さ、速さを何で測れるかを部品から選び、違うセンサーの値を比べる（実車は動かない）",
+        "src.e2e.calibration.measure",
+        "prepare",
+        examples=(
+            ("何で測れるかを見る", ""),
+            ("止まったまま測って照合する", "--still"),
+            ("模擬の機体を走らせて試す", "--id sim-all-sensors --power 40"),
+        ),
+        id="measure",
+    ),
+    Workflow(
         "この機体でできること",
         "機体の構成表から、使える機能、足りない部品、必要な安全の設定を表示",
         "src.e2e.registry.machine",

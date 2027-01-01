@@ -61,6 +61,9 @@ class Machine:
     sensors: Tuple[Sensor, ...]
     speaker: bool
     microphone: bool
+    # 測る時に使う寸法。分からなければ None で、それが要る測り方を使わない
+    track_cm: Optional[float] = None  # 左右の車輪の間隔
+    hfov_deg: Optional[float] = None  # カメラの水平画角
 
     def sensor(self, kind: str, facing: Optional[str] = None) -> Optional[Sensor]:
         return next(
@@ -113,6 +116,8 @@ def parse(data: Dict[str, Any]) -> Machine:
         sensors=tuple(sensors),
         speaker=audio.get("speaker") is True,
         microphone=audio.get("microphone") is True,
+        track_cm=_number(drive, "track_cm", 1, 200) if "track_cm" in drive else None,
+        hfov_deg=_number(camera, "hfov_deg", 10, 170) if "hfov_deg" in camera else None,
     )
 
 

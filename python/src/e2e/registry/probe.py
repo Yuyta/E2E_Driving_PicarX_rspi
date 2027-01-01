@@ -225,6 +225,8 @@ def make_draft(
         camera = (kit or {}).get("camera")
         put("camera.facing", camera["facing"] if camera else "front", KIT if camera else SAFE)
         put("camera.pan_deg", camera["pan_deg"] if camera else 0, KIT if camera else SAFE)
+        if camera and "hfov_deg" in camera:
+            put("camera.hfov_deg", camera["hfov_deg"], KIT)
         sources["camera"] = AUTO
         if not camera:
             draft.notes.append("カメラは前向きとみなしました。違えば --set camera.facing=rear")

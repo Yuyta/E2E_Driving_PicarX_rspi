@@ -22,6 +22,7 @@ max_steer_deg = 40
 [camera]
 facing = "front"
 pan_deg = 60             # 左右に振れる角度。振れないカメラは 0
+hfov_deg = 53.5          # 水平画角（度）。カメラ OV5647 の値で、この車では測っていない
 
 # facing: front / rear / down
 # kind: distance（障害物までの距離）/ floor（床までの反射。段差に使う）/ gyro / battery

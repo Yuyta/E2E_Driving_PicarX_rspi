@@ -181,7 +181,7 @@ def test_a_heavy_robot_rolls_farther_after_the_stop():
 def test_sim_tables_show_the_parts_but_not_the_hidden_faults():
     for name, body in sim.BODIES.items():
         parsed = connect.load_machine(f"sim-{name}")
-        assert len(parsed.sensors) == len(body.sensors)
+        assert len(parsed.sensors) == len(set(body.sensors) - {"camera"})
         assert parsed.drive_kind == body.kind
         view = connect.connect(parsed).view()
         assert (view.turn_rate_dps is not None) == (parsed.sensor("gyro") is not None)

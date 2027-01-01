@@ -11,10 +11,14 @@ import random
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Optional, Tuple
 
+import cv2
+import numpy as np
+
 from src.robot.port import FAR, View, check_command
 
 STEP_S = 0.01
 RANGE_CM = 300.0  # 距離センサーが届く所
+IMAGE = (160, 120)
 
 
 @dataclass(frozen=True)
@@ -31,11 +35,15 @@ class Body:
     steer_off_deg: float = 0.0  # 舵の中心のずれ（右が正）
     right_gain: float = 1.0  # 右の車輪の効き。1 より小さいと右へ曲がる
     drag: Tuple[float, float] = (0.0, 0.0)  # 左右の引きずり（出力から引かれる分）
-    sensors: Tuple[str, ...] = ("front",)  # front rear floor gyro wheels battery
+    sensors: Tuple[str, ...] = ("front",)  # front rear floor gyro wheels battery camera
     gyro_bias_dps: float = 0.0
     gyro_noise_dps: float = 0.0
     distance_noise_cm: float = 0.0
     stop_cm: float = 15.0
+    hfov_deg: float = 60.0
+    # センサーの不具合
+    gyro_scale: float = 1.0
+    wheel_slip: float = 0.0  # 左の車輪が空回りして、進まずに数えた分の割合
 
 
 @dataclass
@@ -66,7 +74,7 @@ class SimRobot:
         rate = None
         if "gyro" in has:
             noise = self._random.gauss(0.0, self.body.gyro_noise_dps)
-            rate = self._rate + self.body.gyro_bias_dps + noise
+            rate = self._rate * self.body.gyro_scale + self.body.gyro_bias_dps + noise
         ways = ("forward", "backward")
         reasons = {way: self._refusal(way) for way in ways}
         return View(
@@ -93,7 +101,21 @@ class SimRobot:
         self._command = (0.0, self._command[1])
 
     def frame(self) -> Optional[Any]:
-        return None
+        """前の壁の模様を、今の位置と向きから見た画像。壁が見えない向きは黒い"""
+        if "camera" not in self.body.sensors:
+            return None
+        width, height = IMAGE
+        focal = width / 2 / math.tan(math.radians(self.body.hfov_deg / 2))
+        u, v = np.meshgrid(np.arange(width) - width / 2, np.arange(height) - height / 2)
+        angle = math.radians(self.heading_deg)
+        ahead = math.cos(angle) - u / focal * math.sin(angle)
+        side = math.sin(angle) + u / focal * math.cos(angle)
+        reach = (self.front_cm - self.x) / np.maximum(ahead, 0.05)
+        size = _WALL.shape[0]
+        across = (self.y + reach * side + size / 2).astype(np.float32) % size
+        down = (reach * v / focal + size / 2).astype(np.float32) % size
+        seen = cv2.remap(_WALL, across, down, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+        return np.where(ahead > 0.05, seen, 0).astype(np.uint8)
 
     def now(self) -> float:
         return self._time
@@ -147,7 +169,8 @@ class SimRobot:
         pace = min(1.0, STEP_S / self.body.lag_s)
         for side, target in enumerate(self._targets()):
             self._wheels[side] += (target - self._wheels[side]) * pace
-            self._rolled[side] += self._wheels[side] * STEP_S
+            slip = self.body.wheel_slip if side == 0 else 0.0
+            self._rolled[side] += self._wheels[side] * (1 + slip) * STEP_S
         left, right = self._wheels
         speed = (left + right) / 2
         rate = math.degrees((left - right) / self.body.track_cm)
@@ -164,6 +187,14 @@ class SimRobot:
         if not -self.rear_cm < self.x < self.front_cm:
             self.crashed = True
 
+
+def _wall() -> np.ndarray:
+    """壁の模様（1画素が1cm）。毎回同じ"""
+    dots = np.random.default_rng(7).integers(0, 256, (64, 64), dtype=np.uint8)
+    return cv2.resize(dots, (512, 512), interpolation=cv2.INTER_CUBIC)
+
+
+_WALL = _wall()
 
 # ------------------------------------------------------------ 見本の機体
 
@@ -210,6 +241,18 @@ BODIES: Dict[str, Body] = {
     "no-heading": Body(
         "differential", top_cm_s=50.0, dead_power=20.0, lag_s=0.15, distance_noise_cm=0.3
     ),
+    # 何でも測れる。測った値どうしの照合を確かめるための機体
+    "all-sensors": Body(
+        "differential",
+        top_cm_s=50.0,
+        dead_power=10.0,
+        lag_s=0.15,
+        right_gain=0.97,
+        sensors=("front", "rear", "floor", "gyro", "wheels", "battery", "camera"),
+        gyro_bias_dps=0.5,
+        gyro_noise_dps=0.3,
+        distance_noise_cm=0.3,
+    ),
 }
 # 左の車輪が引きずっている。値の調整では直らず、人が直す物
 BODIES["dragging"] = replace(BODIES["small-steer"], drag=(30.0, 0.0), steer_off_deg=0.0)
@@ -226,6 +269,10 @@ def table(name: str) -> Dict[str, Any]:
         "wheels": {"kind": "wheels", "facing": "inside"},
         "battery": {"kind": "battery", "facing": "inside"},
     }
+    drive: Dict[str, Any] = {}
+    if "wheels" in body.sensors:
+        drive["track_cm"] = body.track_cm  # 物差しで測れる寸法
+    camera = {"facing": "front", "pan_deg": 0, "hfov_deg": body.hfov_deg}
     return {
         "id": f"sim-{name}",
         "name": f"模擬の機体 {name}",
@@ -236,6 +283,8 @@ def table(name: str) -> Dict[str, Any]:
             "cruise_speed": 20,
             "max_speed": 60,
             "max_steer_deg": round(body.max_steer_deg) if body.kind == "ackermann" else 0,
+            **drive,
         },
-        "sensors": [kinds[sensor] for sensor in body.sensors],
+        "camera": camera if "camera" in body.sensors else {},
+        "sensors": [kinds[sensor] for sensor in body.sensors if sensor in kinds],
     }
