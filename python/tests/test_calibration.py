@@ -109,6 +109,14 @@ def test_too_little_room_stops_before_moving():
     assert "しか空いていない" in p.calibrate(made)[0].why and made.robot.x == 0
 
 
+def test_no_surface_ahead_stops_before_moving():
+    """2027-01-01 の実車: 半開きのドアのすき間を通り抜けて「遠い」と読んだ"""
+    made = session("small-steer", front_cm=400)
+    first = p.calibrate(made)[0]
+    assert first.status == p.STOPPED and "面が見えない" in first.why
+    assert made.robot.x == 0 and made.log == []
+
+
 def test_something_stepping_in_front_ends_the_calibration():
     made = session("small-steer")
     sleep = made.robot.sleep

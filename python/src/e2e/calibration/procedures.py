@@ -163,6 +163,12 @@ class Session:
             raise Stop(f"{MAX_RUNS} 回走っても決まらない", "電池と床を確かめてください")
         limit = TURN_LIMIT_DEG if expect_motion else PULSE_TURN_DEG
         gap = self.gap()
+        if gap > MAX_RANGE_CM and _any_method(self.machine, TRAVEL, ("wheels",)):
+            # 前の面だけが頼りの機体。遠いのは、半開きのドアや布が映っていないだけのこともある
+            raise Stop(
+                f"前の {MAX_RANGE_CM:.0f}cm 以内に面が見えないので、走らせない",
+                "平らな面へまっすぐ向け、ドアのすき間や布が正面にないようにしてください",
+            )
         if self.home is None:
             self.home = gap
         needed = (self.speed or 0.0) * self.seconds + self.coast
