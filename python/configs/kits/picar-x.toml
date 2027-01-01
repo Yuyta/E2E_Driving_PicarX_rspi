@@ -3,6 +3,7 @@
 
 id = "picar-x"
 name = "PiCar-X"
+adapter = "picarx"
 
 # 全部そろえば、このキットとみなす
 [match]

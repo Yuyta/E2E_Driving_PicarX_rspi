@@ -21,6 +21,8 @@ LAYERS = (
     "qt_theme workflows",
     # 外との通信: 車体（Pi）と、別のリポジトリの検索エンジン
     "picarx_client neuracpu",
+    # 機体の窓口。手順は、機体の名前や通信の仕方をここより上で知らない
+    "robot",
     # 感覚と記憶
     "vision voice memory",
     # 走行、学習、場所
