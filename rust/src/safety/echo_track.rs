@@ -3,6 +3,9 @@
 //! 超音波は、平らな面に斜めに向くと音が別の方へ逸れ、反射が戻らないか、ずっと遠い値になる。
 //! 2027-01-01 の実機では、約75cm 先の面が約3秒見えなくなり、走り続ければ当たっていた。
 //! 最後に見えた距離から進んだ分を引き、「まだそこにある」とみなす。
+//!
+//! 一度も正しく映らない物には効かない。壁に大きく斜めに向くと、壁ではなくその先の物までの
+//! 距離を読み続け、この推測も遅れる（同じ日の実機で、車が壁に触れた）。
 
 use crate::api::models::DriveDirection;
 use std::time::{Duration, Instant};
@@ -10,8 +13,10 @@ use std::time::{Duration, Instant};
 /// 速さ1あたりの車の速さ（cm/s）と軸の間隔（cm）。`python/configs/motion.toml` と同じ値にする
 pub const SPEED_CM_S_PER_UNIT: f64 = 0.42;
 pub const WHEELBASE_CM: f64 = 12.5;
+/// 前進は少し速く見積もる。速さ50（計算では 21cm/s）で、約23cm/s 出た回があった
+const FORWARD_MARGIN: f64 = 1.1;
 /// これより遠い物は追わない。遠いほど、横を通り過ぎるだけの物で止まりやすい
-const TRACK_MAX_CM: f64 = 80.0;
+const TRACK_MAX_CM: f64 = 100.0;
 /// 推測よりこれ以上遠い値は、同じ物の反射ではないとみなす（cm）。見えない間に進んだ分の誤差も足す
 const AGREE_CM: f64 = 10.0;
 const AGREE_TRAVEL_RATIO: f64 = 0.25;
@@ -62,7 +67,11 @@ impl EchoTrack {
         } * SPEED_CM_S_PER_UNIT;
         let moved = speed * step.as_secs_f64();
         if let Some(track) = &mut self.track {
-            track.cm -= moved;
+            track.cm -= if moved > 0.0 {
+                moved * FORWARD_MARGIN
+            } else {
+                moved
+            };
             track.blind_cm += moved.abs();
             let turned = moved / WHEELBASE_CM * f64::from(steer_deg).to_radians().tan();
             track.yaw_deg += turned.to_degrees();
@@ -137,8 +146,8 @@ mod tests {
         let (mut track, mut now) = seen_at(73.0);
         run(&mut track, &mut now, 2.0, 158.0, Some((Forward, 50)), 0);
         let left = track.hidden_cm().unwrap();
-        assert!((left - 31.0).abs() < 0.5, "{left}");
-        run(&mut track, &mut now, 0.8, 343.0, Some((Forward, 50)), 0);
+        assert!((left - 26.8).abs() < 0.5, "{left}");
+        run(&mut track, &mut now, 0.6, 343.0, Some((Forward, 50)), 0);
         assert!(track.hidden_cm().unwrap() < 15.0);
     }
 
@@ -156,7 +165,7 @@ mod tests {
         let (mut track, mut now) = seen_at(70.0);
         run(&mut track, &mut now, 1.5, 343.0, Some((Forward, 50)), 0);
         assert!(track.hidden_cm().is_some());
-        // 実際は計算より遅く、推測（約38cm）より遠くに残っていた
+        // 実際は計算より遅く、推測（約35cm）より遠くに残っていた
         run(&mut track, &mut now, 0.05, 50.0, Some((Forward, 50)), 0);
         assert_eq!(track.hidden_cm(), None);
     }
@@ -203,6 +212,6 @@ mod tests {
             now += TICK;
             track.update(now, None, Some((Forward, 50)), 0);
         }
-        assert!((track.hidden_cm().unwrap() - 19.0).abs() < 0.5);
+        assert!((track.hidden_cm().unwrap() - 16.9).abs() < 0.5);
     }
 }

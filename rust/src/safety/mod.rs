@@ -768,8 +768,8 @@ mod tests {
             }
         }
         let (tick, hazard) = stopped.expect("止まる");
-        // 21cm/s で 45cm 進むと約2.1秒
-        assert!((84..=88).contains(&tick), "{tick}");
+        // 21cm/s を1割速く見積もり、45cm 進むと約1.95秒
+        assert!((77..=80).contains(&tick), "{tick}");
         assert_eq!(hazard.reason, SafetyReason::Obstacle);
         assert!(hazard.guessed && hazard.distance_cm.unwrap() < 15.0);
         safety.clear_motion();
