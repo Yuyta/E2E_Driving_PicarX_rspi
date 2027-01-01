@@ -50,3 +50,13 @@ notes = "前輪の座金 B を左右とも3枚から2枚に減らし、左の前
 [versions.calibration]
 dir_servo_offset = 0
 motor_balance = 0
+
+[[versions]]
+id = "b5"
+since = "2027-01-01T17:13"
+title = "ジャイロを追加"
+equipment = ["前向きカメラ", "前方の超音波 1 本", "床のグレースケール 3ch", "ジャイロ（I2C、GY-521）"]
+notes = "ジャイロは部品の面が下、傾き約7.5°。直進補正（PICARX_HEADING_HOLD）は切で使う。直進3秒は、補正なし・ありとも3回ずつ 1° 以内"
+[versions.calibration]
+dir_servo_offset = 0
+motor_balance = 0

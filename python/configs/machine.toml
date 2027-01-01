@@ -35,6 +35,11 @@ facing = "down"
 model = "グレースケール 3ch"
 
 [[sensors]]
+kind = "gyro"
+facing = "inside"
+model = "GY-521（MPU-6050、I2C の 0x68）"
+
+[[sensors]]
 kind = "battery"
 facing = "inside"
 model = "Robot HAT の ADC A4"
