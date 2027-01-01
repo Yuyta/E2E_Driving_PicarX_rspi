@@ -178,6 +178,18 @@ WORKFLOWS = (
         id="probe",
     ),
     Workflow(
+        "機体の様子を読む",
+        "センサーの値と、走行を断っている理由を、どの機体でも同じ形で表示（車は動かない）",
+        "src.e2e.registry.connect",
+        "prepare",
+        examples=(
+            ("今の接続先の機体", ""),
+            ("模擬の機体（2輪、車輪の回転を測る）", "--id sim-two-wheel"),
+            ("模擬の機体（重い4輪）", "--id sim-heavy-four"),
+        ),
+        id="connect",
+    ),
+    Workflow(
         "この機体でできること",
         "機体の構成表から、使える機能、足りない部品、必要な安全の設定を表示",
         "src.e2e.registry.machine",

@@ -365,6 +365,14 @@
     <p>走行サーバーを動かしておくと、距離、床、電池のセンサーの値が読めるかも確かめます。登録してある部品が見つからない時は、故障や配線の抜けかもしれないので、自動では消さずに知らせます。</p>
   </div>
 
+  <div class="tool" id="tool-connect">
+    <h4>機体の様子を読む <code>src.e2e.registry.connect</code></h4>
+    <p class="when"><b>使う場面</b>: 距離、向きの変わる速さ、電池などが読めているかと、走行を断っている理由を見る時。どの機体でも同じ形で表示します。車は動きません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-</code> で始まる名前は、画面の中だけの模擬の機体（<code>sim-small-steer</code>、<code>sim-two-wheel</code>、<code>sim-heavy-four</code>、<code>sim-no-heading</code>、<code>sim-dragging</code>）</td><td>「設定」の接続先の機体</td></tr>
+    </tbody></table>
+  </div>
+
   <div class="tool" id="tool-machine">
     <h4>この機体でできること <code>src.e2e.registry.machine</code></h4>
     <p class="when"><b>使う場面</b>: 部品を買う前や付けた後に、何ができるようになるか確かめる時。<code>configs/machine.toml</code>（機体の構成表）から、使える機能、足りない部品、安全の設定、人が守ることを表示します。</p>

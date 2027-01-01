@@ -170,8 +170,9 @@ def test_robot_status_says_when_the_trim_differs_from_the_record(running, monkey
     monkeypatch.setattr(
         "src.gui.web.server.calibration_note", lambda trim: f"車は {trim.motor_balance}"
     )
+    monkeypatch.setattr("src.gui.web.server.parts_note", lambda status: "部品が違う")
     body = json.loads(request(port, "GET", "/api/robot/status")[1])
-    assert body["online"] is True and body["calibration_note"] == "車は 20"
+    assert body["online"] is True and body["calibration_note"] == "車は 20\n部品が違う"
 
 
 def test_workflow_ids_are_unique_and_known():

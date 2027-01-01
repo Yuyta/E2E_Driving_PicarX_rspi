@@ -49,6 +49,7 @@ TITLES = {
     "floor": "床のセンサー",
     "gyro": "ジャイロ",
     "battery": "電池の電圧の計測",
+    "wheels": "車輪の回転の計測",
 }
 
 # 機体の上で動かす。読むだけで、どこにも書かない。製造番号はハッシュにしてから返す
@@ -139,6 +140,27 @@ def working_sensors() -> Optional[Dict[str, bool]]:
     }
 
 
+def parts_note(status: Any, machine_id: Optional[str] = None) -> Optional[str]:
+    """動いている機体の様子（`/api/status`）が、登録した部品と違えば、その説明
+
+    つなぐたびに見るので、ssh では調べない。距離、床、電池は、読めなければ機体が走行を断って
+    理由を出すので、ここでは見ない
+    """
+    present = getattr(getattr(status, "gyro", None), "present", None)
+    if present is None:
+        return None
+    try:
+        machine = load(machines.machine_file(machine_id or machines.current()))
+    except ValueError as exc:  # MachineError も含む
+        return f"機体の構成表を読めません: {exc}"
+    registered = machine.sensor("gyro") is not None
+    if present == registered:
+        return None
+    if present:
+        return "ジャイロが増えています。「つないだ機体を調べる」に --save を付けて登録してください"
+    return "登録してあるジャイロが見つかりません。配線を確かめ、走行サーバーを起動し直してください"
+
+
 def match_kit(seen: Dict[str, Any], kits: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     for kit in kits:
         rule = kit["match"]
@@ -179,9 +201,14 @@ def make_draft(
     if kit:
         put("id", kit["id"], KIT)
         put("name", kit["name"], KIT)
+        put("adapter", kit["adapter"], KIT)
     else:
         put("id", "", SAFE)
         put("name", table["id"] or "名前なし", SAFE)
+        put("adapter", "", SAFE)
+        draft.notes.append(
+            "この機体を動かす窓口（src/robot）がまだないので、登録しても動かせません"
+        )
         if not table["id"]:
             draft.questions.append("機体の名前（英小文字、数字、-）: --id <名前>")
 
@@ -274,7 +301,9 @@ def differences(old: Dict[str, Any], new: Dict[str, Any]) -> Tuple[List[str], Li
 def _toml(draft: Draft) -> str:
     table, sources = draft.table, draft.sources
     lines = ["# 機体の構成表。src.e2e.registry.probe が作った（右は、何で決まった値か）", ""]
-    lines += [f"{k} = {json.dumps(table[k], ensure_ascii=False)}" for k in ("id", "name")]
+    lines += [
+        f"{k} = {json.dumps(table[k], ensure_ascii=False)}" for k in ("id", "name", "adapter")
+    ]
     for section in ("drive", "camera", "audio"):
         if section in table:
             lines += ["", f"[{section}]"]

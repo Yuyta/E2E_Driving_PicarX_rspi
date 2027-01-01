@@ -10,6 +10,7 @@
 
 id = "picar-x"           # データ、モデル、走行に残る機体の名前。変えない
 name = "PiCar-X"
+adapter = "picarx"       # 動かす窓口（src/robot）
 
 [drive]
 kind = "ackermann"       # ackermann: 前輪で舵を切る。その場では回れない / differential: 左右の車輪の差で回る

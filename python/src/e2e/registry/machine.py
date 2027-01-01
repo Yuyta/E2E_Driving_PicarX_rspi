@@ -30,6 +30,7 @@ FACINGS = {
     "floor": ("down",),
     "gyro": ("inside",),
     "battery": ("inside",),
+    "wheels": ("inside",),  # 車輪の回転
 }
 
 
@@ -49,6 +50,7 @@ class Sensor:
 class Machine:
     id: str
     name: str
+    adapter: str  # 動かす窓口（src/robot）。空なら、まだ動かせない
     drive_kind: str
     min_moving_speed: int
     cruise_speed: int
@@ -100,6 +102,7 @@ def parse(data: Dict[str, Any]) -> Machine:
     return Machine(
         id=machine_id,
         name=str(data.get("name") or "名前なし"),
+        adapter=str(data.get("adapter") or ""),
         drive_kind=drive["kind"],
         min_moving_speed=slowest,
         cruise_speed=cruise,
