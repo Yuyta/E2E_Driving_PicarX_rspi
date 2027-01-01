@@ -1,0 +1,268 @@
+"""自律校正（ROADMAP の M10 の4番）。模擬の機体で、直すべき時だけ直し、だめな時は安全に止まること"""
+
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from src.e2e.calibration import procedures as p
+from src.e2e.calibration import run as cli
+from src.e2e.calibration.trim import PicarxTrim, SimTrim, trim_for
+from src.e2e.registry import body
+from src.e2e.registry.connect import load_machine
+from src.robot import sim
+from src.robot.port import RobotError
+
+
+def session(name, front_cm=140.0, seed=0, trim=0.0, **faults):
+    robot = sim.SimRobot(
+        replace(sim.BODIES[name], **faults), front_cm=front_cm, rear_cm=100, seed=seed, trim=trim
+    )
+    machine = load_machine(f"sim-{name}")
+    return p.Session(machine, robot, SimTrim(robot), say=lambda _text: None)
+
+
+def true_bend(made, trim=None, distance=60.0):
+    """雑音のない同じ機体を、保存した補正のまま走らせた時の向き"""
+    still = replace(made.robot.body, wander_deg=0.0)
+    robot = sim.SimRobot(still, front_cm=900, trim=made.robot.trim if trim is None else trim)
+    while robot.x < distance:
+        assert robot.now() < 30, "動かない"
+        robot.drive(made.power)
+        robot.sleep(0.05)
+    return robot.heading_deg
+
+
+# ---------------------------------------------------------------- 同じコードで、違う機体
+
+
+@pytest.mark.parametrize("name", ["small-steer", "two-wheel", "heavy-four", "all-sensors"])
+def test_different_machines_calibrate_with_the_same_code(name):
+    made = session(name)
+    outcomes = p.calibrate(made)
+    assert [outcome.status for outcome in outcomes] == [p.DONE, p.DONE]
+    assert made.robot.trim != 0
+    assert abs(true_bend(made)) < 3 < abs(true_bend(made, trim=0.0))
+    assert not made.robot.crashed and not made.robot.view().moving
+    assert abs(made.robot.x) < 20  # 始めの場所へ戻っている
+
+
+def test_a_machine_that_is_already_straight_is_left_alone():
+    made = session("small-steer", steer_off_deg=0.0)
+    outcomes = p.calibrate(made)
+    assert outcomes[-1].status == p.DONE and "変えない" in outcomes[-1].why
+    assert outcomes[-1].numbers["runs"] == p.FINAL_RUNS and made.robot.trim == 0
+
+
+def test_a_bend_smaller_than_one_step_is_left_alone():
+    """PiCar-X の舵は1°刻み。1つ変えると約5°変わるので、2°の寄りは直せない"""
+    made = session("small-steer", steer_off_deg=-0.35)
+    made.trim = SimTrim(made.robot, step=0.025)
+    saved = []
+    made.trim.save = saved.append
+    last = p.calibrate(made)[-1]
+    assert last.status == p.DONE and "最小の幅" in last.why
+    assert saved == [] and last.numbers["runs"] == p.FINAL_RUNS
+
+
+def test_a_saved_trim_is_the_starting_point():
+    made = session("small-steer", trim=0.06)
+    assert p.calibrate(made)[-1].status == p.DONE
+    assert made.robot.trim == pytest.approx(0.12, abs=0.03)
+
+
+# ---------------------------------------------------------------- 直してはいけない時
+
+
+def test_a_dragging_wheel_is_reported_and_not_hidden():
+    made = session("dragging")
+    first, second = p.calibrate(made)
+    assert first.status == p.STOPPED and "引きずり" in first.ask
+    assert second.status == p.STOPPED and made.robot.trim == 0
+
+
+def test_a_bend_that_changes_every_time_is_not_tuned():
+    made = session("small-steer", wander_deg=6.0, steer_off_deg=0.0)
+    last = p.calibrate(made)[-1]
+    assert last.status == p.STOPPED and "毎回違う" in last.why and made.robot.trim == 0
+
+
+def test_a_trim_over_the_limit_is_refused():
+    made = session("small-steer", steer_off_deg=-10.0, trim=0.1)
+    last = p.calibrate(made)[-1]
+    assert last.status == p.STOPPED and "上限" in last.why and made.robot.trim == 0.1
+
+
+def test_a_machine_that_cannot_see_its_heading_never_moves():
+    made = session("no-heading")
+    outcomes = p.calibrate(made)
+    assert all(o.status == p.STOPPED and "ジャイロ" in o.why for o in outcomes)
+    assert made.robot.now() == 0 and made.log == []
+
+
+# ---------------------------------------------------------------- 途中の異常
+
+
+def test_too_little_room_stops_before_moving():
+    made = session("small-steer", front_cm=60)
+    assert "しか空いていない" in p.calibrate(made)[0].why and made.robot.x == 0
+
+
+def test_something_stepping_in_front_ends_the_calibration():
+    made = session("small-steer")
+    sleep = made.robot.sleep
+
+    def someone_steps_in(seconds):
+        if made.robot.x > 20:
+            made.robot.front_cm = min(made.robot.front_cm, 95)
+        sleep(seconds)
+
+    made.robot.sleep = someone_steps_in
+    last = p.calibrate(made)[-1]
+    assert last.status == p.STOPPED and "急に近づいた" in last.why
+    assert made.robot.trim == 0 and not made.robot.crashed and not made.robot.view().moving
+
+
+def test_a_robot_that_pushes_against_something_is_stopped():
+    made = session("small-steer")
+    p.power_to_move(made)
+    made.seconds = 3.0
+    made.robot.body = replace(made.robot.body, dead_power=99.0)
+    with pytest.raises(p.Stop, match="進まない"):
+        made.forward()
+
+
+def worse_after(made, count, change):
+    """保存した後、count 回目の走行で機体の性質を変える"""
+    forward, save, after = made.forward, made.trim.save, []
+
+    def saved(value):
+        save(value)
+        after.append(0)
+
+    def counted(*args, **kwargs):
+        if len(after) == 1:
+            after[0] += 1
+            if after[0] == count:
+                change()
+        return forward(*args, **kwargs)
+
+    made.trim.save, made.forward = saved, counted
+
+
+def test_an_error_after_saving_puts_the_old_value_back():
+    made = session("small-steer")
+
+    def unplugged():
+        raise KeyboardInterrupt
+
+    worse_after(made, 4, unplugged)
+    with pytest.raises(KeyboardInterrupt):
+        p.calibrate(made)
+    assert made.robot.trim == 0 and not made.robot.view().moving
+
+
+def test_a_value_that_turned_out_worse_is_put_back():
+    made = session("small-steer", steer_off_deg=-1.5)
+
+    def bumped():
+        made.robot.body = replace(made.robot.body, steer_off_deg=-5.0)
+
+    worse_after(made, 1, bumped)
+    last = p.calibrate(made)[-1]
+    assert last.status == p.KEPT and made.robot.trim == 0
+
+
+def test_a_better_value_that_still_misses_is_kept_but_not_passed():
+    made = session("small-steer", steer_off_deg=5.5, wander_deg=0.5, seed=1)
+    last = p.calibrate(made)[-1]
+    assert last.status in (p.IMPROVED, p.DONE) and made.robot.trim < -0.1
+    if last.status == p.IMPROVED:
+        assert "合格ではない" in last.why
+
+
+# ---------------------------------------------------------------- PiCar-X への保存
+
+
+class FakePi:
+    """`~/.env` を持つ機体のふり。届いた命令を残す"""
+
+    def __init__(self, env):
+        self.env, self.scripts = env, []
+
+    def __call__(self, command, **_kwargs):
+        script = command[-1]
+        self.scripts.append(script)
+        out = ""
+        if script.startswith("grep"):
+            out = "\n".join(x for x in self.env.split("\n") if x.startswith("DIR_SERVO_OFFSET="))
+        elif script.startswith("sed"):
+            value = script.split("DIR_SERVO_OFFSET=")[2].split("/")[0]
+            self.env = "\n".join(
+                f"DIR_SERVO_OFFSET={value}" if x.startswith("DIR_SERVO_OFFSET=") else x
+                for x in self.env.split("\n")
+            )
+        return SimpleNamespace(returncode=0, stdout=out.encode(), stderr=b"")
+
+
+def picarx_trim(tmp_path, env="ROBOT_API_TOKEN=x\nDIR_SERVO_OFFSET=-2\nMOTOR_BALANCE=0"):
+    pi = FakePi(env)
+    robot = SimpleNamespace(forget=lambda: pi.scripts.append("forget"), view=lambda: None)
+    versions = tmp_path / "body.toml"
+    body.add_version(
+        versions,
+        "b1",
+        "はじめ",
+        since="2026-01-01T00:00",
+        equipment=["カメラ"],
+        calibration={"dir_servo_offset": -2, "motor_balance": 0},
+    )
+    return pi, PicarxTrim(robot, "host", "~/server", 40, versions, run=pi), versions
+
+
+def test_picarx_changes_only_its_own_line_and_restarts(tmp_path):
+    pi, trim, versions = picarx_trim(tmp_path)
+    assert trim.read() == -0.05 and trim.step == 0.025
+    trim.save(0.1)
+    assert pi.env == "ROBOT_API_TOKEN=x\nDIR_SERVO_OFFSET=4\nMOTOR_BALANCE=0"
+    assert pi.scripts[-1] == "forget" and "HEADING_HOLD" not in "".join(pi.scripts)
+    trim.keep("測り直した")
+    first, second = body.load_versions(versions)
+    assert first["calibration"]["dir_servo_offset"] == -2
+    assert second["calibration"] == {"dir_servo_offset": 4, "motor_balance": 0}
+    assert second["equipment"] == ["カメラ"] and second["id"] == "b2"
+
+
+def test_picarx_without_exactly_one_line_is_not_touched(tmp_path):
+    for env in ("MOTOR_BALANCE=0", "DIR_SERVO_OFFSET=1\nDIR_SERVO_OFFSET=2"):
+        folder = tmp_path / str(len(env))
+        folder.mkdir()
+        pi, trim, _ = picarx_trim(folder, env)
+        with pytest.raises(RobotError, match="1つだけ"):
+            trim.read()
+        assert pi.env == env
+
+
+def test_a_machine_without_a_way_to_save_is_refused():
+    with pytest.raises(RobotError, match="保存する方法"):
+        trim_for(replace(load_machine("picar-x"), adapter="other"), None, "host")
+
+
+# ---------------------------------------------------------------- 入口
+
+
+def test_the_real_machine_needs_the_word_go(monkeypatch, capsys):
+    monkeypatch.setattr(cli, "connect", lambda _machine: pytest.fail("つないではいけない"))
+    assert cli.main(["--id", "picar-x"]) == 0
+    assert "--i-understand-the-car-will-move" in capsys.readouterr().out
+    assert cli.main(["--id", "sim-no-heading"]) == 1
+
+
+def test_the_report_keeps_every_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli.machines, "data_dir", lambda _id: tmp_path)
+    made = session("two-wheel")
+    path = cli.save_report(made.machine, made, p.calibrate(made))
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["machine"] == "sim-two-wheel" and len(report["runs"]) == len(made.log)
+    assert report["outcomes"][-1]["status"] == p.DONE

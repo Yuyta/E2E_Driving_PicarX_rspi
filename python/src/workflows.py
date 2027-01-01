@@ -202,6 +202,20 @@ WORKFLOWS = (
         id="measure",
     ),
     Workflow(
+        "自律校正",
+        "機体が自分で走って測り、まっすぐ走る補正を決める。良くならなければ前の値へ戻す",
+        "src.e2e.calibration.run",
+        "prepare",
+        True,
+        "--i-understand-the-car-will-move",
+        examples=(
+            ("今の接続先の機体", "--i-understand-the-car-will-move"),
+            ("手順書を見る（動かない）", ""),
+            ("模擬の機体（前輪の舵）", "--id sim-small-steer"),
+        ),
+        id="calibrate",
+    ),
+    Workflow(
         "この機体でできること",
         "機体の構成表から、使える機能、足りない部品、必要な安全の設定を表示",
         "src.e2e.registry.machine",

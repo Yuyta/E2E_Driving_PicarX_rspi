@@ -63,6 +63,10 @@ class PicarxRobot:
         if not stopped:
             raise RobotError("止める指令が断られました")
 
+    def forget(self) -> None:
+        """走行サーバーを起動し直した後に呼ぶ。送ってある舵は消えている"""
+        self._steer = None
+
     def frame(self) -> Optional[Any]:
         if self._stream is None:
             self._stream = self._client.open_camera_stream().start()
