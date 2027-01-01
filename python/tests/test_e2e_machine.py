@@ -35,6 +35,7 @@ def test_picarx_has_what_it_does_today(table):
         "self_drive",
         "look",
         "look_around",
+        "heading",
         "battery_guard",
         "listen",
         "speak",
@@ -77,6 +78,8 @@ def test_without_floor_sensors_high_places_are_forbidden(table):
 
 
 def test_adding_parts_adds_functions(table):
+    table = without(table, "gyro")
+    assert not {"reverse", "heading"} & available(table)
     table["sensors"] += [
         {"kind": "distance", "facing": "rear", "stop_cm": 10},
         {"kind": "gyro", "facing": "inside"},
@@ -123,5 +126,5 @@ def test_a_distance_sensor_needs_a_stop_distance(table):
 
 def test_command_explains_what_is_missing(capsys, tmp_path):
     assert m.main([]) == 0
-    assert "ジャイロ" in capsys.readouterr().out
+    assert "足りない物: 後ろ向きの距離センサー" in capsys.readouterr().out
     assert m.main(["--file", str(tmp_path / "none.toml")]) == 1
