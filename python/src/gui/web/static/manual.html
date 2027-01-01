@@ -369,7 +369,18 @@
     <h4>機体の様子を読む <code>src.e2e.registry.connect</code></h4>
     <p class="when"><b>使う場面</b>: 距離、向きの変わる速さ、電池などが読めているかと、走行を断っている理由を見る時。どの機体でも同じ形で表示します。車は動きません。</p>
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
-      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-</code> で始まる名前は、画面の中だけの模擬の機体（<code>sim-small-steer</code>、<code>sim-two-wheel</code>、<code>sim-heavy-four</code>、<code>sim-no-heading</code>、<code>sim-dragging</code>）</td><td>「設定」の接続先の機体</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-</code> で始まる名前は、画面の中だけの模擬の機体（<code>sim-small-steer</code>、<code>sim-two-wheel</code>、<code>sim-heavy-four</code>、<code>sim-no-heading</code>、<code>sim-dragging</code>、<code>sim-all-sensors</code>）</td><td>「設定」の接続先の機体</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-measure">
+    <h4>測り方を選んで照合する <code>src.e2e.calibration.measure</code></h4>
+    <p class="when"><b>使う場面</b>: 向きの変化、進んだ長さ、速さを、その機体の何で測れるかを知りたい時と、センサーの値が互いに合っているかを確かめる時。違うセンサーの値が食い違えば、どの値も使いません。実車は動きません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-all-sensors</code> は、何でも測れる模擬の機体</td><td>「設定」の接続先の機体</td></tr>
+      <tr><td><code>--still</code></td><td>止まったまま測って照合する。実車では走行サーバーを起動しておく</td><td>なし（測り方の一覧だけ）</td></tr>
+      <tr><td><code>--power</code> / <code>--turn</code></td><td>出力（−100〜100、正が前進）と曲がり（−1〜1、正が右）。模擬の機体だけで使える</td><td>なし / 0</td></tr>
+      <tr><td><code>--seconds</code></td><td>動かす（<code>--still</code> では測る）秒数</td><td>2</td></tr>
     </tbody></table>
   </div>
 
