@@ -48,6 +48,7 @@ JUMP_CM = 25.0  # 前の距離が急にこれだけ縮んだまま JUMP_S 続い
 JUMP_S = 0.5  # 超音波は、何もなくても 0.3 秒ほど短い値へ飛ぶことがある
 SAME_CM = 10.0  # 止まっている時に、同じ面とみる距離の違い
 STUCK_S = 1.5
+MAX_UNREAD = 3  # 1回の校正で、向きを測れずに走り直してよい回数
 MAX_RUNS = 45
 
 BETTER = 0.7  # 曲がりの大きさがこの割合より小さくなったら、良くなったとみる
@@ -94,10 +95,10 @@ class Compass:
         self._still, self._last = [], None
 
     def update(self, phase: str, view: View) -> None:
+        if self._gyro and view.turn_rate_dps is None:
+            return  # 次に読めた時に、途切れた間の分もまとめて足す
         last, self._last = self._last, view
         if self._gyro:
-            if view.turn_rate_dps is None:
-                return
             if phase == BEFORE:
                 self._still.append(view.turn_rate_dps)
                 self._bias = statistics.fmean(self._still)
@@ -136,6 +137,7 @@ class Session:
         self.seconds = 1.5
         self.speed: Optional[float] = None
         self.coast = 0.0
+        self.unread = 0
         self.home: Optional[float] = None
         self.log: List[Dict[str, Any]] = []
         front = machine.sensor("distance", "front")
@@ -266,6 +268,7 @@ class Session:
                         "methods": {
                             x.method: round(x.value, 2) for x in r.readings if x.value is not None
                         },
+                        "why_not": {x.method: x.why_not for x in r.readings if x.why_not},
                     }
                     for name, r in results.items()
                 },
@@ -283,9 +286,17 @@ class Session:
                 self.settle_s = min(4.0, 1.5 + self.coast / 8)
         self._go_home(ran, self._moved(travel, gap, after))
         if heading.value is None:
-            raise Stop(
-                f"向きを測れない（{heading.note}）", "センサーの取り付けと配線を見てください"
+            why = (
+                "、".join(f"{x.method}: {x.why_not}" for x in heading.readings if x.why_not)
+                or heading.note
             )
+            self.unread += 1
+            if self.unread > MAX_UNREAD:
+                raise Stop(
+                    f"向きを測れない（{why}）", "電波の届き方と、センサーの配線を見てください"
+                )
+            self.say(f"  {len(self.log):2d}. {label} 向きを測れず、走り直す（{why}）")
+            return self.forward(turn, label, expect_motion)
         # 途中で止めた回は、予定の時間まで同じ割合で曲がったとみる
         share = self.seconds / ran if trace.ended not in (None, FAR_ENOUGH) and ran > 0.3 else 1.0
         run = Run(heading.value * share, heading.error * share, travel.value, results)

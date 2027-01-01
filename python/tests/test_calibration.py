@@ -185,6 +185,37 @@ def test_a_distance_that_never_settles_stops_it():
     assert not made.robot.view().moving
 
 
+def test_one_unreadable_run_is_repeated_and_its_reason_is_kept():
+    """2027-01-02 の実車: 16回目だけ向きを測れず、理由も残らないまま終わった"""
+    made = session("small-steer")
+    view, lost = made.robot.view, []
+
+    def drop(*_):
+        seen = view()
+        if len(made.log) == 12 and seen.moving and 15 < made.robot.x < 30:
+            lost.append(seen.at)
+            return replace(seen, turn_rate_dps=None)
+        return seen
+
+    made.robot.view = drop
+    assert p.calibrate(made)[-1].status == p.DONE and lost and made.unread == 1
+    assert "途切れた" in made.log[12]["heading"]["why_not"]["gyro"]
+
+
+def test_a_sensor_that_stays_unreadable_ends_it_with_the_reason():
+    made = session("small-steer")
+    view = made.robot.view
+
+    def drop():
+        seen = view()
+        return replace(seen, turn_rate_dps=None) if seen.moving else seen
+
+    made.robot.view = drop
+    first = p.calibrate(made)[0]
+    assert first.status == p.STOPPED and "gyro: " in first.why
+    assert len(made.log) == p.MAX_UNREAD + 1
+
+
 def test_something_stepping_in_front_ends_the_calibration():
     made = session("small-steer")
     sleep = made.robot.sleep
