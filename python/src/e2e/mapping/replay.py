@@ -12,7 +12,8 @@
 1つの記録の後は、次の記録までか、指令の期限（TTL）までのどちらか短い間だけ、その速度と舵角で
 動いたとみなす。障害物や段差で止まっている周期は動かない。
 
-速度の係数とホイールベースは `configs/motion.toml` の実測を使う。
+速度の係数とホイールベースは `configs/motion.toml` の実測を使う。車を直して値が変わった時は、
+走行ID の日時に合う値（`[[map.before]]`）を使う。
 
 限界: 指令を元にした推定で、実際の動きではない。車輪の空転や、舵の中心のずれ（2026-11 の床の走行では
 舵 0 で毎秒約 14° 左へ曲がっていた。`--drift_dps 14` で足せる）の分だけ実際の道とずれる。
@@ -338,7 +339,7 @@ def replay_run(
         grid_width=grid_size,
         grid_height=grid_size,
         cell_size_m=cell_size,
-        **odometry_calibration(),
+        **odometry_calibration(when=run_dir.name),
     )
     summary = replay(steps, grid_map, ttl_ms, drift_dps, run_dir.name, skipped)
     grid_map.events = load_events(run_dir)
@@ -395,7 +396,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         steps, ttl_ms, skipped = load_steps(run_dir, Path(corrections) if corrections else None)
         if args.no_corrections:
             steps = [s for s in steps if s.source == "auto"]
-        calibration = odometry_calibration()
+        calibration = odometry_calibration(when=name)
         grid_map = OccupancyGridMap(
             grid_width=args.grid_size,
             grid_height=args.grid_size,

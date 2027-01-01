@@ -12,6 +12,7 @@ from typing import List, Optional, Tuple, Union
 
 import numpy as np
 
+from src.e2e.registry.body import When, to_datetime
 from src.files import replacing
 
 # 保存の形式の版。中身を変えたら上げる
@@ -23,9 +24,12 @@ TRACK_COLUMNS = 6
 MOTION_CONFIG = Path(__file__).resolve().parents[3] / "configs" / "motion.toml"
 
 
-def odometry_calibration(path: Union[str, Path, None] = None) -> dict:
+def odometry_calibration(path: Union[str, Path, None] = None, when: When = None) -> dict:
     """推測航法の校正値（`speed_scale`、`wheelbase_m`）。`configs/motion.toml` の実測から読み、
-    書かれていない値は含めない（OccupancyGridMap の既定値を使う）"""
+    書かれていない値は含めない（OccupancyGridMap の既定値を使う）
+
+    when に走行の日時（走行ID でもよい）を渡すと、`[[map.before]]` に書いた、その時の車の値を使う。
+    車を直すと速さや曲がり方が変わるので、前の走行の地図は前の値で描く"""
     import tomllib
 
     path = Path(path) if path else MOTION_CONFIG
@@ -33,11 +37,20 @@ def odometry_calibration(path: Union[str, Path, None] = None) -> dict:
         return {}
     with open(path, "rb") as f:
         data = tomllib.load(f)
-    values = {}
+    current = data.get("map") or {}
     per_unit = (data.get("checker") or {}).get("speed_cm_s_per_unit")
+    wheelbase = current.get("wheelbase_cm")
+    moment = to_datetime(when)
+    if moment is not None:
+        past = [(to_datetime(entry["until"]), entry) for entry in current.get("before") or []]
+        past = [(until, entry) for until, entry in past if moment < until]
+        if past:
+            entry = min(past, key=lambda item: item[0])[1]
+            per_unit = entry["speed_cm_s_per_unit"]
+            wheelbase = entry["wheelbase_cm"]
+    values = {}
     if per_unit:
         values["speed_scale"] = float(per_unit) / 100.0
-    wheelbase = (data.get("map") or {}).get("wheelbase_cm")
     if wheelbase:
         values["wheelbase_m"] = float(wheelbase) / 100.0
     return values
