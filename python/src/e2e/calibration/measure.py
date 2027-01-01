@@ -43,6 +43,8 @@ STILL_IMAGE_DEG = 15.0  # 前後の画像で比べられる向きの変化
 FLOW_DEG = 45.0  # 走行中の画像を足して求められる向きの変化
 MIN_IMAGE_SHARE = 0.6  # 画像で判断できた割合。これより低い回の値は使わない
 MAX_RANGE_CM = 150.0  # 超音波の距離を信用する上限（motion.estimator と同じ）
+ECHO_GAP_S = 0.6  # 超音波が別の所からの反射を読む間。これより長ければ使わない
+MIN_ECHO_SHARE = 0.6  # 同じ面を読めた割合
 MAX_STEP_CM = 15.0  # 1回の読み取りでこれより飛んだら、別の物を捉えた
 MAX_TILT_DEG = 15.0  # これより向きが変わると、同じ面への距離ではない
 UNSTEADY_CM_S = 1.0  # これより小さい違いは、止まっている時の揺れとみる
@@ -159,9 +161,9 @@ def _gyro_heading(context: Context) -> Tuple[float, float]:
     return turned, 1.0 + drift + 0.03 * abs(turned)
 
 
-def _no_gap(times: Sequence[float], views: Sequence[View]) -> None:
+def _no_gap(times: Sequence[float], views: Sequence[View], most: float = MAX_GAP_S) -> None:
     edges = [views[0].at, *times, views[-1].at]
-    if max(b - a for a, b in zip(edges, edges[1:])) > MAX_GAP_S:
+    if max(b - a for a, b in zip(edges, edges[1:])) > most:
         raise Unusable("値が途中で途切れた")
 
 
@@ -224,7 +226,16 @@ def _distances(context: Context, facing: str, phases: Sequence[str]) -> List[Tup
     ]
     if len(points) < MIN_SAMPLES:
         raise Unusable(f"{MAX_RANGE_CM:g}cm 以内に測れる面がない")
-    _no_gap([at for at, _ in points], views)
+    # 少しの間だけ別の値へ飛んで戻る物を除く。前後 0.5 秒の中央値から離れた値は使わない
+    around = [
+        statistics.median(gap for when, gap in points if abs(when - at) <= 0.5) for at, _ in points
+    ]
+    kept = [p for p, middle in zip(points, around) if abs(p[1] - middle) <= MAX_STEP_CM]
+    if len(kept) < MIN_ECHO_SHARE * len(points):
+        raise Unusable("距離が2つの値の間で飛び、どちらか決められない")
+    points = kept
+    if tuple(phases) == (MOVING,):  # 速さは途中の値から出すので、長い途切れがあれば使わない
+        _no_gap([at for at, _ in points], views, ECHO_GAP_S)
     # 1回だけの外れは中央値で落とし、飛んだまま戻らない物を見つける
     gaps = [gap for _, gap in points]
     smooth = [statistics.median(gaps[max(0, i - 1) : i + 2]) for i in range(len(gaps))]
@@ -242,13 +253,22 @@ def _range_travel(facing: str) -> Callable[[Context], Tuple[float, float]]:
     def read(context: Context) -> Tuple[float, float]:
         _distances(context, facing, (BEFORE, MOVING, SETTLING, AFTER))
 
-        def pick(view):
-            return view.distance_cm.get(facing)
+        def settled(phase: str) -> float:
+            """止まっている間の距離。少しの間だけ別の値へ飛んだ分は除く"""
+            views = context[1].of(phase)
+            known = [v.distance_cm[facing] for v in views if finite(v.distance_cm.get(facing))]
+            if len(known) < MIN_SAMPLES:
+                raise Unusable("止まっている間の距離を読めない")
+            middle = statistics.median(known)
+            same = [v for v in known if abs(v - middle) <= MAX_STEP_CM]
+            if len(same) < MIN_ECHO_SHARE * len(known):
+                raise Unusable("止まっている間の距離が定まらない")
+            half = len(same) // 2
+            if abs(statistics.median(same[half:]) - statistics.median(same[:half])) > STILL_CM:
+                raise Unusable("止まって測るはずの間に距離が動いている")
+            return statistics.median(same)
 
-        before, after = (
-            statistics.median(_still_spread(context[1].of(p), pick, STILL_CM, "距離"))
-            for p in (BEFORE, AFTER)
-        )
+        before, after = (settled(p) for p in (BEFORE, AFTER))
         travel = before - after if facing == "front" else after - before
         return travel, 2.0 + 0.05 * abs(travel) + _tilt_error(context, after)
 

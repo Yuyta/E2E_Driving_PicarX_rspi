@@ -39,10 +39,12 @@ class Body:
     gyro_bias_dps: float = 0.0
     gyro_noise_dps: float = 0.0
     distance_noise_cm: float = 0.0
+    ghost_share: float = 0.0  # 前の距離が、ときどき短い値へ飛ぶ割合（2027-01-01 の実車で約45cm）
     stop_cm: float = 15.0
     hfov_deg: float = 60.0
     # センサーの不具合
     gyro_scale: float = 1.0
+    wander_deg: float = 0.0  # 動き出すたびに変わる、舵のずれの大きさ
     wheel_slip: float = 0.0  # 左の車輪が空回りして、進まずに数えた分の割合
 
 
@@ -52,6 +54,7 @@ class SimRobot:
     front_cm: float = 250.0
     rear_cm: float = 100.0
     seed: int = 0
+    trim: float = 0.0  # 保存してある曲がりの補正。turn に足す
     x: float = field(default=0.0, init=False)
     y: float = field(default=0.0, init=False)
     heading_deg: float = field(default=0.0, init=False)
@@ -65,6 +68,8 @@ class SimRobot:
         self._rate = 0.0
         self._command = (0.0, 0.0)
         self._until = 0.0
+        self._wander = 0.0
+        self._ghost = (0.0, False)  # いつまで、飛んでいるか
 
     # ------------------------------------------------------------ 窓口
 
@@ -93,7 +98,9 @@ class SimRobot:
         if power and self._refusal("forward" if power > 0 else "backward"):
             self.stop()
             return False
-        self._command = (power, turn)
+        if power and not self._command[0]:
+            self._wander = self._random.uniform(-1, 1) * self.body.wander_deg
+        self._command = (power, max(-1.0, min(1.0, turn + self.trim)))
         self._until = self._time + ttl_ms / 1000.0
         return True
 
@@ -137,6 +144,12 @@ class SimRobot:
 
     def _seen(self, way: str) -> float:
         gap = self._gap(way)
+        if way == "front" and self.body.ghost_share:
+            if self._time >= self._ghost[0]:
+                lost = self._random.random() < self.body.ghost_share
+                self._ghost = (self._time + self._random.uniform(0.05, 0.3), lost)
+            if self._ghost[1] and gap > 60:
+                gap -= 45
         if gap > RANGE_CM:
             return FAR
         return max(0.0, gap + self._random.gauss(0.0, self.body.distance_noise_cm))
@@ -176,6 +189,7 @@ class SimRobot:
         rate = math.degrees((left - right) / self.body.track_cm)
         if self.body.kind == "ackermann":
             steer = self._command[1] * self.body.max_steer_deg + self.body.steer_off_deg
+            steer += self._wander
             bend = speed / self.body.wheelbase_cm * math.tan(math.radians(steer))
             # 前輪が向きを抑えるので、左右の差は一部だけ効く
             rate = math.degrees(bend) + 0.3 * rate

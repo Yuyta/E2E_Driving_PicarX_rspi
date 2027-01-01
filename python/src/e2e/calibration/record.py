@@ -24,6 +24,7 @@ class Trace:
     views: List[Tuple[str, View]] = field(default_factory=list)
     frames: List[Tuple[str, float, Any]] = field(default_factory=list)
     refused: Optional[str] = None  # 機体が走行を断った理由
+    ended: Optional[str] = None  # `each` が途中で終わらせた理由
 
     def of(self, *phases: str) -> List[View]:
         return [view for phase, view in self.views if phase in phases]
@@ -41,24 +42,29 @@ def record(
     settle_s: float = 2.0,
     period_s: float = 0.05,
     ready: Callable[[View], bool] = lambda _view: True,
+    each: Callable[[str, View], Optional[str]] = lambda _phase, _view: None,
 ) -> Trace:
     """止まって測る → `command` で動かす → 止めて待つ → 止まって測る。
 
     command がなければ動かさずに同じ時間だけ測る。重い機体は惰性で長く動くので `settle_s` を延ばす。
+    `each` は読むたびに呼ばれ、動いている間に理由を返すと、そこで止める。
     `ready` になるまで少し待つ。ならなければ、読めない物があるまま測る。
     何が起きても、動かした後は止める指令を送る。
     """
     trace = Trace()
 
-    def sample(phase: str) -> None:
+    def sample(phase: str) -> Optional[str]:
         nonlocal camera
-        trace.views.append((phase, robot.view()))
+        view = robot.view()
+        trace.views.append((phase, view))
+        reason = each(phase, view)
         if camera:
             at, frame = robot.now(), robot.frame()
             if frame is not None:
                 trace.frames.append((phase, at, to_work_gray(frame)))
             elif phase == MOVING:
                 camera = False  # 届かない画像を待つ間に、走行の指令が切れるのを防ぐ
+        return reason
 
     def watch(phase: str, duration: float) -> None:
         start = robot.now()
@@ -82,7 +88,9 @@ def record(
                     way = "backward" if power < 0 else "forward"
                     trace.refused = view.blocked.get(way, "unknown")
                     break
-            sample(MOVING)
+            trace.ended = sample(MOVING)
+            if trace.ended:
+                break
             robot.sleep(period_s)
     finally:
         if command is not None:

@@ -384,6 +384,17 @@
     </tbody></table>
   </div>
 
+  <div class="tool" id="tool-calibrate">
+    <h4>自律校正 <code>src.e2e.calibration.run</code></h4>
+    <p class="when"><b>使う場面</b>: 機体を登録した後や、車輪や床を変えた後に、まっすぐ走るように合わせ直す時。機体が自分で約60cm の前進と後退を20〜30回くり返して測り、補正を決めます（10〜15分）。良くならなければ前の値へ戻し、機械の不具合が疑わしければ、直さずに知らせて止まります。</p>
+    <p><b>始める前に</b>: 平らな床に置き、110〜145cm 先の平らな面（壁や箱）へまっすぐ向けます。両側 40cm と後ろ 50cm を空けてください。椅子の脚、布、コードは距離センサーに映りにくいので、どけておきます。終わるまで近くで見ていてください。機体は走行サーバーを自分で起動し直します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--i-understand-the-car-will-move</code></td><td>実車を走らせる。付けなければ、手順書を表示するだけ</td><td>付けた状態</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-small-steer</code> などの模擬の機体でも試せる</td><td>「設定」の接続先の機体</td></tr>
+      <tr><td><code>--host</code> / <code>--pi_bin</code></td><td>ssh の接続先と、走行サーバーの場所</td><td>「設定」の値</td></tr>
+    </tbody></table>
+  </div>
+
   <div class="tool" id="tool-machine">
     <h4>この機体でできること <code>src.e2e.registry.machine</code></h4>
     <p class="when"><b>使う場面</b>: 部品を買う前や付けた後に、何ができるようになるか確かめる時。<code>configs/machine.toml</code>（機体の構成表）から、使える機能、足りない部品、安全の設定、人が守ることを表示します。</p>
