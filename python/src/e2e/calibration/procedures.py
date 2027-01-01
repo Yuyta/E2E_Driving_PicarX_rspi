@@ -37,6 +37,8 @@ STRAIGHT_DEG = 3.0  # RUN_CM 走った時に許す向きの変化
 FIRST_RUNS, FINAL_RUNS = 3, 10
 MAX_TRIM = 0.25  # 補正の上限。これより要る時は、機械を疑う
 FAR_ENOUGH = "予定の長さ"
+# 走っている間に止めて、校正も終える理由と、その症状
+ENDED = {"段差": "refused", "急に近づいた": "front_jumps", "進まない": "no_start"}
 LONGEST_CM = RUN_CM * 1.15  # 時間の見積もりが外れても、これより長くは走らない
 MARGIN_CM = 25.0  # 前に残す余裕（機体が自分で止まる距離に足す）
 TURN_LIMIT_DEG = 25.0  # 1回でこれより曲がったら止める
@@ -59,9 +61,10 @@ DONE, IMPROVED, KEPT, STOPPED = "done", "improved", "kept", "stopped"
 class Stop(Exception):
     """続けない理由と、人にしてほしいこと"""
 
-    def __init__(self, why: str, ask: str = ""):
+    def __init__(self, why: str, ask: str = "", symptom: str = ""):
         super().__init__(why)
         self.ask = ask
+        self.symptom = symptom  # configs/causes.toml の症状。置き方だけの問題なら空
 
 
 @dataclass
@@ -73,6 +76,7 @@ class Outcome:
     why: str
     ask: str = ""
     numbers: Dict[str, Any] = field(default_factory=dict)
+    symptom: str = ""  # 原因を選ぶ元（causes.py）
 
 
 class Compass:
@@ -165,10 +169,13 @@ class Session:
             if sum(abs(value - middle) <= SAME_CM for value in known) >= 0.7 * len(known):
                 return middle
         if len(known) < 12:
-            raise Stop("前の距離を読めない", "前に平らな物がある場所へ置き直してください")
+            raise Stop(
+                "前の距離を読めない", "前に平らな物がある場所へ置き直してください", "front_missing"
+            )
         raise Stop(
             f"前の距離が定まらない（{min(known):.0f}〜{max(known):.0f}cm の間で飛ぶ）",
             "正面の面へまっすぐ向け、近くの物をどけるか、場所を変えてください",
+            "front_jumps",
         )
 
     def room(self) -> float:
@@ -188,6 +195,7 @@ class Session:
             raise Stop(
                 f"前の {MAX_RANGE_CM:.0f}cm 以内に面が見えないので、走らせない",
                 "平らな面へまっすぐ向け、ドアのすき間や布が正面にないようにしてください",
+                "front_missing",
             )
         if self.home is None:
             self.home = gap
@@ -275,9 +283,12 @@ class Session:
             }
         )
         if trace.refused:
-            raise Stop(f"機体が走行を断った（{trace.refused}）", "前と床を確かめてください")
-        if trace.ended in ("段差", "急に近づいた", "進まない"):
-            raise Stop(f"走っている間に止めた（{trace.ended}）", "周りと機体を見てください")
+            raise Stop(
+                f"機体が走行を断った（{trace.refused}）", "前と床を確かめてください", "refused"
+            )
+        if trace.ended in ENDED:
+            why = f"走っている間に止めた（{trace.ended}）"
+            raise Stop(why, "周りと機体を見てください", ENDED[trace.ended])
         after = self.gap()
         # 止める指令の後に進んだ分。戻る時は、その分だけ早く止める
         if gaps and math.isfinite(after):
@@ -293,7 +304,9 @@ class Session:
             self.unread += 1
             if self.unread > MAX_UNREAD:
                 raise Stop(
-                    f"向きを測れない（{why}）", "電波の届き方と、センサーの配線を見てください"
+                    f"向きを測れない（{why}）",
+                    "電波の届き方と、センサーの配線を見てください",
+                    "heading_missing",
                 )
             self.say(f"  {len(self.log):2d}. {label} 向きを測れず、走り直す（{why}）")
             return self.forward(turn, label, expect_motion)
@@ -338,9 +351,13 @@ class Session:
                 view = self.robot.view()
                 self.compass.update(MOVING, view)
                 if view.cliff:
-                    raise Stop("戻る途中で段差を見つけた", "周りを見てください")
+                    raise Stop("戻る途中で段差を見つけた", "周りを見てください", "refused")
                 if abs(self.compass.deg) > 2 * TURN_LIMIT_DEG:
-                    raise Stop("戻る途中で大きく曲がった", "始めの場所と向きへ置き直してください")
+                    raise Stop(
+                        "戻る途中で大きく曲がった",
+                        "始めの場所と向きへ置き直してください",
+                        "return_off",
+                    )
                 front = view.distance_cm.get("front")
                 if target is not None:
                     if finite(front):
@@ -375,13 +392,16 @@ class Session:
             off = self.gap() - target
             if abs(off) > HOME_CM:
                 raise Stop(
-                    f"始めの場所へ戻れない（{off:+.0f}cm）", "始めの場所へ置き直してください"
+                    f"始めの場所へ戻れない（{off:+.0f}cm）",
+                    "始めの場所へ置き直してください",
+                    "return_off",
                 )
         if abs(self.compass.deg) > HOME_DEG or abs(self.compass.side_cm) > SIDE_CM:
             raise Stop(
                 f"始めの向きと線へ戻れない（向き {self.compass.deg:+.0f}°、"
                 f"横へ約 {self.compass.side_cm:+.0f}cm）",
                 "始めの場所と向きへ置き直してください",
+                "return_off",
             )
 
 
@@ -406,13 +426,16 @@ def power_to_move(session: Session) -> Outcome:
                     raise Stop(
                         f"出力を {power} まで上げても、片側だけが動いて大きく曲がる",
                         "車輪を1つずつ指で回し、早く止まる車輪（引きずり）を探してください",
+                        "one_side",
                     )
                 break
             if run.travel is None:
                 run = session.forward(label=f"出力 {power}", expect_motion=False)
             if run.travel is None:
                 raise Stop(
-                    "進んだ長さを測れない", f"前の {MAX_RANGE_CM:.0f}cm 以内に面を置いてください"
+                    "進んだ長さを測れない",
+                    f"前の {MAX_RANGE_CM:.0f}cm 以内に面を置いてください",
+                    "front_missing",
                 )
             moved.append(run.travel > run.results[TRAVEL].error)
             if not moved[-1]:
@@ -426,7 +449,7 @@ def power_to_move(session: Session) -> Outcome:
                 numbers={"moves_at": power, "drive_power": session.power},
             )
         power += 5
-    raise Stop("最大の出力でも動かない", "電池、配線、車輪の引っかかりを見てください")
+    raise Stop("最大の出力でも動かない", "電池、配線、車輪の引っかかりを見てください", "no_start")
 
 
 def _mean(runs: Sequence[Run]) -> float:
@@ -454,7 +477,9 @@ def _pace(session: Session) -> float:
         if run.travel is not None:
             break  # 大きく曲がる機体は、短く走らないと距離で測れない
     if run.travel is None or run.travel < 5:
-        raise Stop("速さが決まらない", "前の平らな面に、まっすぐ向けて置いてください")
+        raise Stop(
+            "速さが決まらない", "前の平らな面に、まっすぐ向けて置いてください", "front_missing"
+        )
     session.speed = max(1.0, (run.travel - session.coast) / session.seconds)
     measured = run.results[SPEED].value
     if measured is not None:  # 速い方を使い、長く走りすぎないようにする
@@ -473,6 +498,7 @@ def _steady(runs: Sequence[Run], allowed: float) -> None:
         raise Stop(
             f"同じ指令で、曲がり方が毎回違う（幅 {_spread(runs):.0f}°）。値の調整では直らない",
             "車輪のがたつき、舵の留め具、床の滑りを見てください",
+            "uneven",
         )
 
 
@@ -485,7 +511,8 @@ def straight(session: Session) -> Outcome:
         out = sum(abs(run.bend) > allowed for run in runs)
         numbers.update(runs=len(runs), outside=out, mean_deg=round(_mean(runs), 2))
         numbers["trim_after"] = round(session.trim.read(), 4)
-        return Outcome("straight", status, why, ask, numbers)
+        # 外れた回が残れば、補正では直らないばらつき
+        return Outcome("straight", status, why, ask, numbers, "uneven" if out else "")
 
     session.say(f"今の補正のまま（{session.seconds:.1f}秒、許す曲がり ±{allowed:.1f}°）")
     runs = [session.forward(label="今のまま") for _ in range(FIRST_RUNS)]
@@ -562,10 +589,12 @@ def _find_trim(session: Session, bend: float, saved: float, allowed: float) -> f
         probe = snap(probe * 2)
         if probe > MAX_TRIM:
             raise Stop(
-                "補正を変えても曲がり方が変わらない", "左右の車輪の押す力と引きずりを見てください"
+                "補正を変えても曲がり方が変わらない",
+                "左右の車輪の押す力と引きずりを見てください",
+                "trim_no_effect",
             )
     if slope < 0:
-        raise Stop("補正と逆の向きに曲がる", "舵と左右のモーターの配線を見てください")
+        raise Stop("補正と逆の向きに曲がる", "舵と左右のモーターの配線を見てください", "reversed")
     best = snap(-bend / slope)
     for last in (False, True):
         if abs(saved + best) > MAX_TRIM:
@@ -573,6 +602,7 @@ def _find_trim(session: Session, bend: float, saved: float, allowed: float) -> f
                 f"まっすぐにするには補正 {saved + best:+.2f} が要り、上限 {MAX_TRIM} を超える。"
                 "補正で隠さず、機械を直す方がよい",
                 "車輪を1つずつ指で回し、早く止まる車輪（引きずり）を探してください",
+                "trim_too_big",
             )
         runs = [session.forward(best, label=f"補正 {best:+.3f}") for _ in range(FIRST_RUNS)]
         _steady(runs, allowed)
@@ -652,7 +682,7 @@ def calibrate(session: Session) -> List[Outcome]:
         try:
             outcome = procedure.run(session)
         except Stop as stop:
-            outcome = Outcome(procedure.id, STOPPED, str(stop), stop.ask)
+            outcome = Outcome(procedure.id, STOPPED, str(stop), stop.ask, symptom=stop.symptom)
         finally:
             session.robot.stop()
         if outcome.status == DONE:

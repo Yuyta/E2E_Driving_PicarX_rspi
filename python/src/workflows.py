@@ -86,6 +86,15 @@ class Workflow:
     # この引数の値が、作られる成果物（例: --output_dir models/v007）
     produces: Optional[str] = None
     id: str = field(default="")
+    # どの機体で使えるか（選ぶ所は src/gui/machines.py）。書き忘れた物は、狭い方の server になる
+    #   server: PiCar-X の走行サーバーを使う。今つないでいる機体だけ
+    #   port: 共通の窓口（src/robot）を使う。`--id` でどの機体でも動き、模擬の機体でも試せる
+    #   table: 構成表や校正の記録だけを読む。`--id` で、つながっていない機体でも使える
+    #   records: 走行データやモデルを使う。記録が残る実機だけ
+    #   pc: 機体と関係がない
+    runs_on: str = "server"
+    # 要る部品（構成表のセンサーの種類か camera）
+    needs: Tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -120,6 +129,7 @@ WORKFLOWS = (
             ("舵の効きを記録から比べる", "steering"),
         ),
         id="m3_check",
+        needs=("camera",),
     ),
     Workflow(
         "速度チェック",
@@ -130,6 +140,7 @@ WORKFLOWS = (
         "--i-understand-the-car-will-move",
         (("速度確認", "--speeds 30 35 40 45 --i-understand-the-car-will-move"),),
         id="speed_check",
+        needs=("distance",),
     ),
     Workflow(
         "後輪の点検",
@@ -147,6 +158,7 @@ WORKFLOWS = (
         "prepare",
         arguments="show",
         id="body_show",
+        runs_on="records",
     ),
     Workflow(
         "車体の版を登録",
@@ -165,6 +177,7 @@ WORKFLOWS = (
         ),
         confirm="新しい車体の版を登録します。これ以降のデータは、この版のものになります。",
         id="body_add",
+        runs_on="records",
     ),
     Workflow(
         "つないだ機体を調べる",
@@ -188,6 +201,7 @@ WORKFLOWS = (
             ("模擬の機体（重い4輪）", "--id sim-heavy-four"),
         ),
         id="connect",
+        runs_on="port",
     ),
     Workflow(
         "測り方を選んで照合する",
@@ -200,6 +214,7 @@ WORKFLOWS = (
             ("模擬の機体を走らせて試す", "--id sim-all-sensors --power 40"),
         ),
         id="measure",
+        runs_on="port",
     ),
     Workflow(
         "自律校正",
@@ -214,6 +229,21 @@ WORKFLOWS = (
             ("模擬の機体（前輪の舵）", "--id sim-small-steer"),
         ),
         id="calibrate",
+        runs_on="port",
+        needs=("distance",),
+    ),
+    Workflow(
+        "症状から原因を選ぶ",
+        "まっすぐ走らない、動かないなどの症状から、考えられる原因と確かめ方を表示（車は動かない）",
+        "src.e2e.calibration.causes",
+        "prepare",
+        examples=(
+            ("前の校正の結果から選ぶ", ""),
+            ("いつも同じ側へ寄る", "--symptom leaning"),
+            ("片側の車輪だけが動く", "--symptom one_side"),
+        ),
+        id="causes",
+        runs_on="table",
     ),
     Workflow(
         "この機体でできること",
@@ -221,6 +251,7 @@ WORKFLOWS = (
         "src.e2e.registry.machine",
         "prepare",
         id="machine",
+        runs_on="table",
     ),
     # ---------------------------------------------------------------- 1 データ収集
     Workflow(
@@ -230,6 +261,7 @@ WORKFLOWS = (
         "collect",
         kind="window",
         id="collector",
+        needs=("camera",),
     ),
     Workflow(
         "自動データ収集",
@@ -240,6 +272,10 @@ WORKFLOWS = (
         "--i-understand-the-car-will-move",
         (("150秒（車体が動く）", "--seconds 150 --i-understand-the-car-will-move"),),
         id="auto_collector",
+        needs=(
+            "distance",
+            "camera",
+        ),
     ),
     Workflow(
         "場所の画像集め",
@@ -248,6 +284,7 @@ WORKFLOWS = (
         "collect",
         kind="window",
         id="place_carry",
+        needs=("camera",),
     ),
     Workflow(
         "離れた部屋を測る",
@@ -264,6 +301,7 @@ WORKFLOWS = (
             ("途中でやめる", "stop"),
         ),
         id="place_survey",
+        needs=("camera",),
     ),
     # ---------------------------------------------------------------- 2 データ整備
     Workflow(
@@ -273,6 +311,7 @@ WORKFLOWS = (
         "curate",
         kind="window",
         id="data_viewer",
+        runs_on="records",
     ),
     Workflow(
         "マニフェスト作成・検証",
@@ -285,6 +324,7 @@ WORKFLOWS = (
             ("未作成のセッションに作る", "--data_dir data/raw"),
         ),
         id="manifest",
+        runs_on="records",
     ),
     Workflow(
         "セッションの報告",
@@ -293,6 +333,7 @@ WORKFLOWS = (
         "curate",
         arguments="--data_dir data/raw",
         id="session_report",
+        runs_on="records",
     ),
     Workflow(
         "データのクリーニング",
@@ -303,6 +344,7 @@ WORKFLOWS = (
         "--output_dir data/processed/clean_v1",
         produces="--output_dir",
         id="cleaner",
+        runs_on="records",
     ),
     # ---------------------------------------------------------------- 3 モデル学習
     Workflow(
@@ -313,6 +355,7 @@ WORKFLOWS = (
         arguments="--config configs/train.toml --data_dir data/raw --output_dir models/v007",
         produces="--output_dir",
         id="train",
+        runs_on="records",
     ),
     # ---------------------------------------------------------------- 4 モデル評価
     Workflow(
@@ -323,6 +366,7 @@ WORKFLOWS = (
         arguments="--config configs/train.toml --data_dir data/raw --output data/cv/new_cv.json",
         produces="--output",
         id="cross_validate",
+        runs_on="records",
     ),
     Workflow(
         "交差検証の比較",
@@ -333,6 +377,7 @@ WORKFLOWS = (
         "--candidate data/cv/new_cv.json --output data/cv/compare_new.json",
         produces="--output",
         id="compare_cv",
+        runs_on="records",
     ),
     Workflow(
         "オフライン評価",
@@ -341,6 +386,7 @@ WORKFLOWS = (
         "evaluate",
         arguments="--data_dir data/raw --model_path models/v006/best_model.pth",
         id="evaluate",
+        runs_on="records",
     ),
     Workflow(
         "ゲート試験",
@@ -350,6 +396,7 @@ WORKFLOWS = (
         arguments="--model_dir models/v006",
         examples=(("採点", "--model_dir models/v006"), ("場面の一覧", "--list")),
         id="gate",
+        runs_on="records",
     ),
     Workflow(
         "モデル比較",
@@ -357,6 +404,7 @@ WORKFLOWS = (
         "src.e2e.registry.compare",
         "evaluate",
         id="registry_compare",
+        runs_on="records",
     ),
     # ---------------------------------------------------------------- 5 デプロイ
     Workflow(
@@ -366,6 +414,7 @@ WORKFLOWS = (
         "deploy",
         arguments="--model_dir models/v006 --output dist/models",
         id="bundle",
+        runs_on="records",
     ),
     Workflow(
         "Pi へデプロイ",
@@ -403,6 +452,10 @@ WORKFLOWS = (
         "--speed 50",
         (("意図: 左", "--speed 50 --intent left"), ("パッドで介入", "--speed 50 --gamepad")),
         id="pi_autopilot",
+        needs=(
+            "distance",
+            "camera",
+        ),
     ),
     Workflow(
         "走行記録の取り込み",
@@ -440,6 +493,7 @@ WORKFLOWS = (
             ("違う床（敷物など）も普段の床として覚える", "check リビング --accept"),
         ),
         id="places_floor",
+        needs=("floor",),
     ),
     Workflow(
         "介入率の集計",
@@ -448,6 +502,7 @@ WORKFLOWS = (
         "operate",
         arguments="--runs_dir data/runs",
         id="interventions",
+        runs_on="records",
     ),
     Workflow(
         "苦手な状況を探す",
@@ -456,6 +511,7 @@ WORKFLOWS = (
         "operate",
         arguments="--runs_dir data/runs",
         id="weakness",
+        runs_on="records",
     ),
     Workflow(
         "地図の描き直し",
@@ -469,6 +525,7 @@ WORKFLOWS = (
             ("最後に保存した地図を窓で見る", "--map data/maps --show"),
         ),
         id="map_replay",
+        runs_on="records",
     ),
     # ---------------------------------------------------------------- 共通
     Workflow(
@@ -486,6 +543,7 @@ WORKFLOWS = (
         "common",
         examples=(("まだの会話を要約する", "--limit 10"), ("作った要約を見る", "--list")),
         id="memory_summarize",
+        runs_on="pc",
     ),
     Workflow(
         "バックアップを取る",
@@ -498,6 +556,7 @@ WORKFLOWS = (
             ("写した中身を確かめる", "--verify"),
         ),
         id="backup",
+        runs_on="pc",
     ),
     # Pi の走行サーバー（ssh で起動・停止。車は動かない）
     Workflow(

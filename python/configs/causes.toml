@@ -1,0 +1,285 @@
+# 校正の症状と、考えられる原因（ROADMAP の M10 の5番）。元は docs/CALIBRATION_GUIDE.md
+#
+# - [[symptom]]: 自律校正が止まった理由か、人が見て気づいたこと
+# - [[cause]]: 原因。確かめる手間が小さい順に書く（同じ確からしさなら、この順に並ぶ）
+#     drive:   この足回りの機体だけ（ackermann: 前輪の舵 / differential: 左右の車輪の差）
+#     sensors: このセンサーがある機体だけ
+# - [[evidence]]: どの機体で、いつ、確かめたか。result は次の3つ
+#     confirmed: 直したら症状が消えた、または測って確かめた
+#     suspected: 疑わしいが、確かめきれていない
+#     ruled_out: 確かめたら違った
+#   根拠がない原因は、一般の知識として出す。推測を confirmed と書かない
+
+# ---------------------------------------------------------------- 症状
+
+[[symptom]]
+id = "uneven"
+title = "同じ指令でも、曲がり方が毎回違う"
+
+[[symptom]]
+id = "leaning"
+title = "いつも同じ側へ寄る"
+
+[[symptom]]
+id = "trim_too_big"
+title = "まっすぐにするには、大きすぎる補正が要る"
+
+[[symptom]]
+id = "trim_worn"
+title = "効いていた補正が、効かなくなった"
+
+[[symptom]]
+id = "trim_no_effect"
+title = "補正を変えても、曲がり方が変わらない"
+
+[[symptom]]
+id = "reversed"
+title = "補正や舵と逆の向きに曲がる"
+
+[[symptom]]
+id = "one_side"
+title = "片側の車輪だけが動いて、大きく曲がる"
+
+[[symptom]]
+id = "no_start"
+title = "出力を上げても動かない、途中で進まなくなる"
+
+[[symptom]]
+id = "front_jumps"
+title = "前の距離が、何もないのに別の値へ飛ぶ"
+
+[[symptom]]
+id = "front_missing"
+title = "前の面が見えない、距離や進んだ長さを測れない"
+
+[[symptom]]
+id = "heading_missing"
+title = "向きの変化を測れない"
+
+[[symptom]]
+id = "refused"
+title = "機体が走行を断る、段差で止まる"
+
+[[symptom]]
+id = "return_off"
+title = "走った道を戻っても、始めの場所や向きへ戻れない"
+
+# ---------------------------------------------------------------- 原因: 場所と電池
+
+[[cause]]
+id = "facing_soft_or_gap"
+title = "正面が、柔らかい物、細い脚、ドアのすき間、斜めの面になっている"
+symptoms = ["front_missing", "front_jumps"]
+sensors = ["distance"]
+look = "正面 1.5m 以内に、平らで固い面がまっすぐ向いているかを見る"
+fix = "ドアを閉めるか、壁や大きな箱へまっすぐ向けて置き直す"
+
+[[cause]]
+id = "side_echo"
+title = "横や床の物からの反射を、前の面の代わりに読んでいる"
+symptoms = ["front_jumps"]
+sensors = ["distance"]
+look = "止めたまま向きを数度ずつ変え、飛ぶ回数が変わるかを見る"
+fix = "場所を変え、左右を 60cm 以上空ける"
+
+[[cause]]
+id = "dark_floor"
+title = "黒い敷物、暗いコード、床の色の違いを段差と読んでいる"
+symptoms = ["refused"]
+sensors = ["floor"]
+look = "止まった所の床に、暗い物や色の境目がないかを見る"
+fix = "物をどけ、その床で走行サーバーを起動し直して基準を取り直す。段差の検知は切らない"
+
+[[cause]]
+id = "too_close"
+title = "前に物があり、止まる距離より近い"
+symptoms = ["refused"]
+sensors = ["distance"]
+look = "前の距離と、機体が走行を断った理由を見る（「機体の様子を読む」）"
+fix = "前を空けるか、後ろへ下げて置き直す"
+
+[[cause]]
+id = "low_battery"
+title = "電池が減って、押す力が足りない"
+symptoms = ["no_start", "uneven"]
+look = "充電した直後と、今の電圧で、同じ出力の速さを比べる"
+fix = "充電してから測り直す"
+
+[[cause]]
+id = "slippery_floor"
+title = "床が滑る、継ぎ目や傾きがある"
+symptoms = ["uneven", "return_off", "leaning"]
+look = "向きを 180° 変えて同じ所を走り、寄る側が入れ替わるかを見る。入れ替われば床"
+fix = "場所を変えて測り直す。普段走る床で合わせる"
+
+[[cause]]
+id = "link_gap"
+title = "通信が一瞬途切れて、値が抜けた"
+symptoms = ["heading_missing"]
+look = "校正の記録の「測れなかった理由」が「途切れた」かを見る"
+fix = "もう一度走らせる。続くなら、機体と無線の親機を近づける"
+
+[[cause]]
+id = "blank_wall"
+title = "カメラの正面が、模様のない壁になっている"
+symptoms = ["heading_missing"]
+sensors = ["camera"]
+look = "カメラの絵に、はっきりした模様や物の角があるかを見る"
+fix = "模様や物の輪郭が見える向きに置く"
+
+# ---------------------------------------------------------------- 原因: 機械
+
+[[cause]]
+id = "wheel_drag"
+title = "押していない車輪が引きずっている（座金や板に挟まれている、ごみ、髪の毛）"
+symptoms = ["one_side", "trim_worn", "trim_too_big", "leaning", "no_start", "uneven"]
+look = "電源を切り、車輪を1つずつ指で弾いて、止まるまでの長さを左右で比べる。軸の方向にわずかな遊びがあるかも見る"
+fix = "早く止まる車輪のごみを取り、遊びがなければ座金を1枚減らす。公式の組み立て図を先に読む"
+
+[[cause]]
+id = "steering_slack"
+title = "舵の留め具や連結にがたつきがあり、中心へ戻る位置が毎回違う"
+symptoms = ["uneven", "return_off", "trim_worn"]
+drive = ["ackermann"]
+look = "右いっぱいから 0 に戻した時と、左いっぱいから 0 に戻した時で、直進を5回ずつ比べる"
+fix = "舵のねじと連結を締め、ゆるい部品を替える"
+
+[[cause]]
+id = "coarse_steering"
+title = "舵の刻みが粗く、ちょうど良い中心が刻みの間にある"
+symptoms = ["leaning"]
+drive = ["ackermann"]
+look = "補正を1つ変えると、反対側へ同じくらい寄るかを見る"
+fix = "補正では直らない。ジャイロがあれば、走りながら直す補正を使う"
+
+[[cause]]
+id = "steering_center"
+title = "舵の中心がずれている"
+symptoms = ["leaning", "trim_too_big"]
+drive = ["ackermann"]
+look = "舵を 0 にして、前輪がまっすぐ前を向いているかを上から見る"
+fix = "目で見て斜めなら、補正で隠さず、舵の取り付け位置を1つずらす"
+
+[[cause]]
+id = "push_wheel_slip"
+title = "駆動輪が空回りしているか、床から浮いている"
+symptoms = ["one_side", "no_start", "trim_no_effect", "uneven"]
+look = "駆動輪を1つずつ回して短く前進させ、左右とも機体を押せるかを見る"
+fix = "車輪の留め具を締め、タイヤのすり減りと浮きを直す"
+
+[[cause]]
+id = "motor_balance"
+title = "左右のモーターの強さが違う"
+symptoms = ["leaning", "trim_too_big"]
+look = "速い側を少し弱め、曲がる速さが変わるかを見る。変わらなければ、これではない"
+fix = "引きずりがないことを確かめてから、左右の出力の差を補正する"
+
+[[cause]]
+id = "wheel_size"
+title = "左右の車輪の大きさや空気圧、荷物の載せ方が違う"
+symptoms = ["leaning"]
+drive = ["differential"]
+look = "左右の車輪の直径を測り、荷物が片側に寄っていないかを見る"
+fix = "車輪をそろえ、重さを中央へ寄せる"
+
+[[cause]]
+id = "loose_wire"
+title = "モーターや舵の線がゆるんでいる、切れかけている"
+symptoms = ["one_side", "no_start", "trim_no_effect"]
+look = "電源を切って線を押し込み、片側ずつ回して確かめる"
+fix = "差し直すか、線を替える"
+
+[[cause]]
+id = "crossed_wire"
+title = "左右のモーターの線、または舵の向きが逆になっている"
+symptoms = ["reversed"]
+look = "右へ曲がる指令で、本当に右へ曲がるかを短く見る"
+fix = "線を入れ替えるか、機体の設定で向きを逆にする"
+
+[[cause]]
+id = "sensor_wire"
+title = "センサーの線がゆるんでいる、起動の時に見つかっていない"
+symptoms = ["heading_missing", "front_missing"]
+look = "「つないだ機体を調べる」で、そのセンサーが付いていると出るかを見る"
+fix = "電源を切って線を差し直し、起動し直す"
+
+[[cause]]
+id = "start_power"
+title = "出力が、ちょうど動くか動かないかの境目にある"
+symptoms = ["no_start", "uneven"]
+look = "同じ出力で5回続けて動き出すかを見る"
+fix = "毎回動く出力より上で使う"
+
+# ---------------------------------------------------------------- 根拠
+
+[[evidence]]
+cause = "wheel_drag"
+symptoms = ["one_side", "trim_worn", "leaning"]
+machine = "picar-x"
+date = 2026-12-31
+result = "confirmed"
+note = "左の前輪の座金に遊びがなく、引きずっていた。左右とも1枚抜くと、動かなかった側も動き、右へ 6° の補正も要らなくなった"
+
+[[evidence]]
+cause = "push_wheel_slip"
+symptoms = ["one_side"]
+machine = "picar-x"
+date = 2026-12-31
+result = "ruled_out"
+note = "左の後輪だけでは11回続けて動かず疑ったが、原因は左の前輪の引きずりだった"
+
+[[evidence]]
+cause = "motor_balance"
+symptoms = ["leaning"]
+machine = "picar-x"
+date = 2026-12-31
+result = "ruled_out"
+note = "左右の出力の差を 0、10、20% と変えても、曲がる速さはほとんど同じだった"
+
+[[evidence]]
+cause = "steering_slack"
+symptoms = ["uneven"]
+machine = "picar-x"
+date = 2026-12-31
+result = "suspected"
+note = "右から 0 に戻すと右へ 0〜2.0°、左から戻すと左へ 0.8〜2.6° ずれた。2027-01-02 の最大 6° の差は、これだけでは説明できない"
+
+[[evidence]]
+cause = "coarse_steering"
+symptoms = ["leaning"]
+machine = "picar-x"
+date = 2027-01-02
+result = "confirmed"
+note = "右へ平均 2.3° 寄るが、舵の最小の刻み 1° を動かすと左へ寄りすぎる"
+
+[[evidence]]
+cause = "facing_soft_or_gap"
+symptoms = ["front_missing"]
+machine = "picar-x"
+date = 2027-01-01
+result = "confirmed"
+note = "半開きのドアのすき間を抜けて「遠い」と読んだ。ドアを閉めると測れた"
+
+[[evidence]]
+cause = "side_echo"
+symptoms = ["front_jumps"]
+machine = "picar-x"
+date = 2027-01-01
+result = "suspected"
+note = "約45cm 短い値へ、向きによって 0〜4割飛んだ。場所を変えると止まったが、何の反射かは分からない"
+
+[[evidence]]
+cause = "link_gap"
+symptoms = ["heading_missing"]
+machine = "picar-x"
+date = 2027-01-02
+result = "suspected"
+note = "16回のうち1回だけ測れなかった。次の18回では起きず、理由は記録に残っていなかった"
+
+[[evidence]]
+cause = "blank_wall"
+symptoms = ["heading_missing"]
+machine = "picar-x"
+date = 2027-01-02
+result = "confirmed"
+note = "白い壁へ向けた18回とも、画像では向きを読めなかった（ジャイロでは読めた）"

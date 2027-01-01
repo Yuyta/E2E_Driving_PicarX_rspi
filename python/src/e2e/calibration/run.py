@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from src import local_settings
+from src.e2e.calibration import causes
 from src.e2e.calibration.procedures import (
     DONE,
     IMPROVED,
@@ -37,6 +38,9 @@ from src.e2e.registry.connect import connect, load_machine
 from src.e2e.registry.machine import Machine, MachineError
 from src.robot.port import RobotError
 
+FARTHEST_CM = 145.0  # 前の平らな面までの、置いてよい一番遠い所
+MOST_CAUSES = 3  # 画面に出す原因の数。残りは Control Center の「機体」で見る
+
 
 def describe_plan(machine: Machine) -> str:
     lines = [f"{machine.name}（{machine.id}）の校正の手順書"]
@@ -44,14 +48,18 @@ def describe_plan(machine: Machine) -> str:
         lines.append(f"{number}. {procedure.title}")
         lines.append(f"   合格: {procedure.passes}")
         lines.append(f"   行えない（足りない物: {missing}）" if missing else "   行える")
-    front = machine.sensor("distance", "front")
-    if front and not all(missing for _, missing in plan(machine)):
-        low = front.stop_cm + MARGIN_CM + RUN_CM + 10
-        lines.append("")
-        lines.append(
-            f"置き方: 前の平らな面まで {low:.0f}〜145cm。両側 40cm と後ろ 50cm に物を置かない"
-        )
+    if where := placement(machine):
+        lines += ["", f"置き方: {where}"]
     return "\n".join(lines)
+
+
+def placement(machine: Machine) -> str:
+    """始める前の置き方。行える手順がなければ空"""
+    front = machine.sensor("distance", "front")
+    if not front or all(missing for _, missing in plan(machine)):
+        return ""
+    low = front.stop_cm + MARGIN_CM + RUN_CM + 10
+    return f"前の平らな面まで {low:.0f}〜{FARTHEST_CM:.0f}cm。両側 40cm と後ろ 50cm に物を置かない"
 
 
 def save_report(machine: Machine, session: Session, outcomes: List[Outcome]) -> Path:
@@ -88,7 +96,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         robot = connect(machine)
         host = pi_bin = None
-        if not simulated:
+        if simulated:
+            robot.front_cm, robot.rear_cm = FARTHEST_CM - 5, 100.0  # 人の置き方と同じにする
+        else:
             local_settings.load()
             host, pi_bin = resolve_host(args.host), resolve_pi_bin(args.pi_bin)
         trim = trim_for(machine, robot, host, pi_bin)
@@ -99,6 +109,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         try:
             print("")
             outcomes = calibrate(session)
+            symptom = causes.symptom_of({"outcomes": [asdict(outcome) for outcome in outcomes]})
+            if symptom:
+                print("\n" + causes.describe(machine, symptom, MOST_CAUSES))
             last = outcomes[-1]
             changed = last.numbers.get("trim_before") != last.numbers.get("trim_after")
             if last.status in (DONE, IMPROVED) and changed:

@@ -226,11 +226,17 @@ def format_machine(machine: Machine) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="What this machine can do, from its parts (M10)")
     parser.add_argument("--file", default=str(MACHINE_FILE), help="Machine table (TOML)")
+    parser.add_argument("--id", help="Registered or simulated machine, instead of --file")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of text")
     args = parser.parse_args(argv)
     try:
-        machine = load(Path(args.file))
-    except MachineError as exc:
+        if args.id:
+            from src.e2e.registry.connect import load_machine  # connect がここを読むので、後で読む
+
+            machine = load_machine(args.id)
+        else:
+            machine = load(Path(args.file))
+    except (MachineError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
     if args.json:

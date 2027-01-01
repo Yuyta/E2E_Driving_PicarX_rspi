@@ -40,7 +40,7 @@ from src.e2e.registry.body import calibration_note
 from src.e2e.registry.probe import parts_note
 from src.e2e.training.provenance import git_state
 from src.facts.overview import Overview
-from src.gui import components
+from src.gui import components, machines
 from src.gui.web.jobs import JobManager
 from src.metrics import turn_timing
 from src.operator_chat import history as chat_history
@@ -173,7 +173,10 @@ class App:
 
     # ---------------------------------------------------------------- workflows / jobs
 
-    def workflows(self):
+    def workflows(self, machine_id: Optional[str] = None):
+        """道具の一覧。機体を選ぶと、使えない理由（why_not）と、その機体での引数にする"""
+        machine = machines.find(machine_id) if machine_id else None
+        connected = machines.listing()["connected"] if machine else ""
         return [
             {
                 "id": w.key,
@@ -186,6 +189,8 @@ class App:
                 "examples": [list(e) for e in w.examples],
                 "confirm": w.confirm,
                 "kind": w.kind,
+                "why_not": None,
+                **(machines.for_machine(w, machine, connected) if machine else {}),
             }
             for w in WORKFLOWS
         ]
@@ -227,14 +232,15 @@ class App:
         workflow = WORKFLOWS_BY_ID.get(str(body.get("workflow")))
         if workflow is None:
             raise ValueError("ツールがありません")
-        if workflow.moves_car and body.get("confirm_moves_car") is not True:
-            raise PermissionError("車体が動くツールです。周囲の安全を確認してから起動してください")
-        if workflow.confirm and body.get("confirmed") is not True:
-            raise PermissionError(workflow.confirm)
         try:
             args = shlex.split(str(body.get("args", workflow.arguments)), posix=True)
         except ValueError as exc:
             raise ValueError(f"引数を読めません: {exc}") from exc
+        workflow = machines.prepared(workflow, body.get("machine"), args)
+        if workflow.moves_car and body.get("confirm_moves_car") is not True:
+            raise PermissionError("車体が動くツールです。周囲の安全を確認してから起動してください")
+        if workflow.confirm and body.get("confirmed") is not True:
+            raise PermissionError(workflow.confirm)
         job = self.jobs.start(workflow, args)
         self._overview.forget()
         return job.public()
@@ -603,7 +609,14 @@ class Handler(BaseHTTPRequestHandler):
             if parts == ["components"]:
                 return self._json(200, app.components())
             if parts == ["workflows"]:
-                return self._json(200, app.workflows())
+                return self._json(200, app.workflows((query.get("machine") or [None])[0]))
+            if parts == ["machines"]:
+                return self._json(200, machines.listing())
+            if len(parts) == 2 and parts[0] == "machines":
+                return self._json(200, machines.detail(parts[1]))
+            if len(parts) == 3 and parts[0] == "machines" and parts[2] == "causes":
+                symptom = (query.get("symptom") or [""])[0]
+                return self._json(200, machines.diagnose(parts[1], symptom))
             if parts == ["phases"]:
                 return self._json(200, app.phases())
             if parts == ["path_args"]:
@@ -655,6 +668,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.verify(parts[1]))
             if parts == ["jobs"]:
                 return self._json(201, app.start_job(body))
+            if len(parts) == 3 and parts[0] == "machines" and parts[2] == "causes":
+                return self._json(200, machines.record_cause(parts[1], body))
             if parts == ["chat"]:
                 return self._json(200, app.chat(body))
             if parts == ["chat", "warm"]:
