@@ -23,6 +23,8 @@ try:
         turn_intents,
     )
     from ..intent import INTENT_ANY, one_hot
+    from ..registry import machines
+    from ..registry.body import read_session_record
 except ImportError:
     from src.e2e.dataset.annotations import AnnotationStore
     from src.e2e.dataset.labels import (
@@ -34,6 +36,8 @@ except ImportError:
         turn_intents,
     )
     from src.e2e.intent import INTENT_ANY, one_hot
+    from src.e2e.registry import machines
+    from src.e2e.registry.body import read_session_record
 
 
 class DrivingDataset(Dataset):
@@ -77,6 +81,8 @@ class DrivingDataset(Dataset):
                 上書きがあればそれを使う。読み込み済みの `AnnotationStore` も渡せる
         """
         self.session_dirs = resolve_session_dirs(data_dir)
+        # 速さも曲がり方も違うので、別の機体のデータは混ぜない
+        machines.only_one(machines.of_record(read_session_record(s)) for s in self.session_dirs)
         self.samples: List[Dict[str, Any]] = []
         self.skipped_motion_mismatch = 0
         self.skipped_stopped = 0

@@ -23,6 +23,7 @@ Pi の実行ファイルの場所も `--pi_bin` か `PICARX_PI_BIN`（設定の�
 """
 
 import argparse
+import json
 import os
 import shlex
 import subprocess
@@ -33,11 +34,13 @@ from typing import List, Optional, Tuple
 
 try:
     from ..evaluation import gate
+    from ..registry import machines
     from ..registry.stages import record_deployment
     from .bundle import BundleError, build_bundle
 except ImportError:
     from src.e2e.deploy.bundle import BundleError, build_bundle
     from src.e2e.evaluation import gate
+    from src.e2e.registry import machines
     from src.e2e.registry.stages import record_deployment
 
 HOST_ENV = "PICARX_SSH_HOST"
@@ -88,6 +91,18 @@ def pull_folder(host: str, pi_folder: str, local: Path, run=None) -> int:
     step = ["scp", "-r", f"{host}:{pi_folder}/*", str(local)]
     print("$ " + " ".join(step))
     return run(step).returncode
+
+
+def check_machine(model_dir, host: str) -> Optional[str]:
+    """学習した機体と送り先の機体が違えば、その説明。速さも曲がり方も違うので、飛ばす指定はない"""
+    try:
+        metadata = json.loads((Path(model_dir) / "metadata.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None  # 記録のないモデルは、この後のゲート試験とバンドルが断る
+    trained, target = machines.of_record(metadata.get("body")), machines.of_host(host)
+    if trained == target:
+        return None
+    return f"{trained} のデータで学習したモデルは、{target} へ送れません"
 
 
 def _record(action: str, version: Optional[str], ok: bool, detail: str = "") -> None:
@@ -152,6 +167,11 @@ def resolve_pi_bin(pi_bin: Optional[str]) -> str:
     return pi_bin or os.environ.get(PI_BIN_ENV) or _dotenv_value(PI_BIN_ENV) or DEFAULT_PI_BIN
 
 
+def _local(host: str, folder: Optional[str], name: str) -> Path:
+    """取り込む先。機体ごとに分け、PiCar-X は今までの data/ のまま"""
+    return Path(folder) if folder else machines.data_dir(machines.of_host(host)) / name
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Deploy driving models to the Pi")
     parser.add_argument("--host", help=f"ssh destination (default: ${HOST_ENV})")
@@ -182,10 +202,10 @@ def main(argv=None) -> int:
     sub.add_parser("list", help="List the versions on the Pi")
     p_pull = sub.add_parser("pull-runs", help="Copy the Pi run logs to data/runs")
     p_pull.add_argument("--pi_runs", default=DEFAULT_PI_RUNS)
-    p_pull.add_argument("--runs_dir", default="data/runs")
+    p_pull.add_argument("--runs_dir", help="Default: data/runs of the machine")
     p_clips = sub.add_parser("pull-clips", help="Copy the clips around safety stops")
     p_clips.add_argument("--pi_clips", default=DEFAULT_PI_CLIPS)
-    p_clips.add_argument("--clips_dir", default="data/clips")
+    p_clips.add_argument("--clips_dir", help="Default: data/clips of the machine")
     args = parser.parse_args(argv)
     args.pi_bin = resolve_pi_bin(args.pi_bin)
 
@@ -195,6 +215,11 @@ def main(argv=None) -> int:
         action = "install" if args.no_activate else "push"
         version = Path(args.model_dir).name
         baseline = None if args.baseline.lower() == "none" else args.baseline
+        mismatch = check_machine(args.model_dir, host)
+        if mismatch:
+            print(mismatch, file=sys.stderr)
+            _record(action, version, False, mismatch)
+            return 1
         ok, gate_detail = check_gate(args.model_dir, args.skip_gate, args.gate_data_dir, baseline)
         if not ok:
             _record(action, version, False, gate_detail)
@@ -214,8 +239,8 @@ def main(argv=None) -> int:
     if args.command == "list":
         return remote(host, f"{args.pi_bin} model list")
     if args.command == "pull-clips":
-        return pull_folder(host, args.pi_clips, Path(args.clips_dir))
-    return pull_folder(host, args.pi_runs, Path(args.runs_dir))
+        return pull_folder(host, args.pi_clips, _local(host, args.clips_dir, "clips"))
+    return pull_folder(host, args.pi_runs, _local(host, args.runs_dir, "runs"))
 
 
 if __name__ == "__main__":

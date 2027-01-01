@@ -353,6 +353,18 @@
     <p class="when"><b>使う場面</b>: 登録した車体の版（装備と校正）と、今使っている版を確かめる。Control Center の「車体」の画面と同じ内容です。引数は <code>show</code> だけです。</p>
   </div>
 
+  <div class="tool" id="tool-probe">
+    <h4>つないだ機体を調べる <code>src.e2e.registry.probe</code></h4>
+    <p class="when"><b>使う場面</b>: 新しい機体をつないだ時と、部品を付けたり外したりした後。付いている部品を自動で調べ、構成表の下書きと、登録との違いを表示します。車は動かず、付けた引数なしでは何も変えません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--save</code></td><td>登録する。センサーが増えていれば、構成表と車体の版に自動で足す</td><td>なし</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。コンピューターを交換した時は、前の名前を書く</td><td>自動</td></tr>
+      <tr><td><code>--set</code></td><td>自動で分からない所の答え（例: <code>drive.kind=differential</code>）。要る時は画面に出る</td><td>なし</td></tr>
+      <tr><td><code>--host</code></td><td>調べる機体の ssh の接続先</td><td>「設定」の接続先</td></tr>
+    </tbody></table>
+    <p>走行サーバーを動かしておくと、距離、床、電池のセンサーの値が読めるかも確かめます。登録してある部品が見つからない時は、故障や配線の抜けかもしれないので、自動では消さずに知らせます。</p>
+  </div>
+
   <div class="tool" id="tool-machine">
     <h4>この機体でできること <code>src.e2e.registry.machine</code></h4>
     <p class="when"><b>使う場面</b>: 部品を買う前や付けた後に、何ができるようになるか確かめる時。<code>configs/machine.toml</code>（機体の構成表）から、使える機能、足りない部品、安全の設定、人が守ることを表示します。</p>

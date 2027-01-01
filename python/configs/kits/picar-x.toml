@@ -1,0 +1,40 @@
+# 市販のキットの決まった構成。つないだ機体がこのキットなら、自動で調べられない所をここから埋める
+# （src.e2e.registry.probe）。人に聞く項目を減らすためのもので、実際に付いているかは別に調べる。
+
+id = "picar-x"
+name = "PiCar-X"
+
+# 全部そろえば、このキットとみなす
+[match]
+i2c = [0x14]                         # Robot HAT V4
+file = "/opt/picar-x/picar-x.conf"   # キットのソフトが置く校正のファイル
+
+[drive]
+kind = "ackermann"
+min_moving_speed = 40
+cruise_speed = 50
+max_speed = 100
+max_steer_deg = 40
+
+[camera]
+facing = "front"
+pan_deg = 60
+
+[[sensors]]
+kind = "distance"
+facing = "front"
+model = "超音波 HC-SR04"
+stop_cm = 15
+
+[[sensors]]
+kind = "floor"
+facing = "down"
+model = "グレースケール 3ch"
+
+[[sensors]]
+kind = "battery"
+facing = "inside"
+model = "Robot HAT の ADC A4"
+
+[audio]
+speaker = true
