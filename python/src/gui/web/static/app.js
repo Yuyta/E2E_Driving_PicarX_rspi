@@ -15,7 +15,7 @@ const STAGE_HELP = {
   archived: "前は使っていた",
 };
 const SERIES = ["var(--series-1)", "var(--series-2)", "var(--series-3)"];
-const state = { catalog: null, workflows: null, phases: [], jobs: [], timers: [], robot: null };
+const state = { catalog: null, workflows: null, phases: [], jobs: [], timers: [], robot: null, machines: [], machine: null };
 
 /* ------------------------------------------------------------------ DOM helpers */
 
@@ -59,6 +59,7 @@ function appendKids(el, kids) {
 
 const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  wrench: '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3.5 17.5l3 3 5.8-5.8a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.3-.6-.6-2.3z"/>',
   cube: '<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>',
   compare: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   db: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
@@ -211,7 +212,7 @@ function phaseHeader(route) {
   const workflows = state.workflows || [];
   const blocks = mine.map((p) => h("div", { class: "phase-block", style: { "--ph": p.color } },
     h("div", { class: "phase-title" }, phaseIcon(p, "solid"), h("div", {}, h("b", {}, p.title), h("span", {}, p.summary))),
-    h("div", { class: "phase-tools" }, workflows.filter((w) => w.phase === p.id).map((w) =>
+    h("div", { class: "phase-tools" }, workflows.filter((w) => w.phase === p.id && !w.why_not).map((w) =>
       h("button", { type: "button", class: `small ${w.moves_car ? "danger-ghost" : "ghost"}`, title: w.description, onclick: () => launch(w.id) },
         w.title, w.moves_car ? h("span", { class: "tiny-badge" }, "車体が動く") : null)))));
   return h("section", { class: "phase-head" },
@@ -271,7 +272,7 @@ async function loadCatalog(fresh) {
   return state.catalog;
 }
 async function loadWorkflows() {
-  if (!state.workflows) state.workflows = await api("/workflows");
+  if (!state.workflows) state.workflows = await api(`/workflows${state.machine ? `?machine=${encodeURIComponent(state.machine)}` : ""}`);
   return state.workflows;
 }
 const frameUrl = (sid, i) => `/api/sessions/${encodeURIComponent(sid)}/frames/${i}.jpg?token=${encodeURIComponent(TOKEN)}`;
@@ -573,6 +574,7 @@ async function launch(workflowId, presetArgs) {
   const specs = await loadPathArgs();
   const wf = workflows.find((w) => w.id === workflowId);
   if (!wf) return toast("ツールが見つかりません", "error");
+  if (wf.why_not) return toast(`${machineName()} では使えません: ${wf.why_not}`, "error");
   let initial = presetArgs ?? wf.arguments;
   if (wf.id === "train" && presetArgs === undefined) initial = initial.replace(/models\/v\d+/, `models/${nextVersion()}`);
   const models = state.catalog?.models || [];
@@ -630,6 +632,7 @@ async function launch(workflowId, presetArgs) {
         phaseById(wf.phase) ? phaseIcon(phaseById(wf.phase)) : null,
         h("span", { class: "ink-2" }, phaseById(wf.phase) ? h("b", {}, `${phaseById(wf.phase).title}: `) : null, wf.description,
           " ", h("a", { href: manualHref(wf.id), onclick: () => document.getElementById("modal-root").replaceChildren() }, "使い方 →"))),
+      state.machine ? h("div", { class: "small" }, "機体: ", h("b", {}, machineName())) : null,
       modelPick ? h("label", { class: "field" }, h("span", {}, "モデル"), modelPick) : null,
       preset ? h("label", { class: "field" }, h("span", {}, "操作の例"), preset) : null,
       formBox,
@@ -649,7 +652,7 @@ async function launch(workflowId, presetArgs) {
           if (confirmCheck && !confirmCheck.checked) return toast("確認にチェックを入れてください", "error");
           e.target.disabled = true;
           try {
-            const job = await api("/jobs", { method: "POST", body: { workflow: wf.id, args: current(), confirm_moves_car: !!carCheck?.checked, confirmed: !!confirmCheck?.checked } });
+            const job = await api("/jobs", { method: "POST", body: { workflow: wf.id, machine: state.machine, args: current(), confirm_moves_car: !!carCheck?.checked, confirmed: !!confirmCheck?.checked } });
             close();
             toast(`${wf.title} を起動しました`);
             location.hash = `#/jobs/${job.id}`;
@@ -1392,7 +1395,8 @@ async function viewTools(root, _p, query) {
   const workflows = await loadWorkflows();
   if (!state.catalog) await loadCatalog();
   const phases = state.phases.length ? state.phases : [{ id: null, number: null, title: "ツール", summary: "", color: "var(--muted)", page: "tools", icon: "" }];
-  const inPhase = (p) => workflows.filter((w) => (p.id ? w.phase === p.id : true));
+  const inPhase = (p) => workflows.filter((w) => !w.why_not && (p.id ? w.phase === p.id : true));
+  const unusable = workflows.filter((w) => w.why_not);
   const used = phases.filter((p) => inPhase(p).length);
   const none = h("div", { class: "empty", hidden: true }, "見つかりません。別の言葉で探すか、欄を空にすると全部出ます");
   const search = h("input", { type: "search", class: "tool-search", placeholder: "ツールを探す（例: 学習、電池、地図）", "aria-label": "ツールを探す" });
@@ -1407,7 +1411,8 @@ async function viewTools(root, _p, query) {
     none.toggleAttribute("hidden", !!root.querySelector(".tool-group:not([hidden])"));
   });
   root.append(
-    h("p", { class: "lead" }, "ツールを作業の順に並べています。出力は「ジョブ」に残ります。"),
+    h("p", { class: "lead" }, "ツールを作業の順に並べています。出力は「ジョブ」に残ります。",
+      unusable.length ? ` ${machineName()} で使えない ${unusable.length} 個は、下にまとめました。` : ""),
     search,
     // フェーズへ飛ぶ目次。並びの順が作業の順
     h("nav", { class: "phase-jump", "aria-label": "フェーズへ移動" }, used.map((p) => h("a", {
@@ -1427,6 +1432,10 @@ async function viewTools(root, _p, query) {
         h("div", { class: "desc" }, w.description),
         h("div", { class: "module" }, w.module),
         h("div", { class: "actions" }, h("a", { href: manualHref(w.id), class: "small", style: { marginRight: "auto", alignSelf: "center" } }, "使い方"), h("button", { type: "button", class: w.moves_car ? "danger small" : "small", onclick: () => launch(w.id) }, w.moves_car ? "確認して起動…" : "起動…")))))));
+  }
+  if (unusable.length) {
+    root.append(h("details", { class: "card" }, h("summary", {}, `${machineName()} では使えないツール（${unusable.length}）`),
+      table([{ key: "title", label: "ツール" }, { key: "why_not", label: "理由" }], unusable)));
   }
   if (query?.get("find")) {
     search.value = query.get("find");
@@ -1470,6 +1479,129 @@ async function viewBody(root) {
       { key: "models", label: "学習したモデル", nosort: true, render: (b) => (b.models.length ? b.models.map((v) => h("a", { class: "badge outline", href: `#/models/${v}`, style: { marginRight: "4px" } }, v)) : h("span", { class: "muted" }, "—")) },
       { key: "runs", label: "走行", num: true },
     ], bodies, { empty: "車体の版がまだありません" }))));
+}
+
+/* ------------------------------------------------------------------ views: machine (共通 機体と校正) */
+
+const OUTCOME = {
+  done: ["合格", "badge stage-approved"],
+  improved: ["良くなったが不合格", "badge stage-candidate"],
+  kept: ["変えずに終了・不合格", "badge stage-candidate"],
+  stopped: ["途中で停止", "badge stage-rejected"],
+};
+const EVIDENCE = { confirmed: "確かめた", suspected: "疑わしい", ruled_out: "違った" };
+const machineName = () => state.machines.find((m) => m.id === state.machine)?.name || "この機体";
+
+async function loadMachines() {
+  const listed = await api("/machines");
+  state.machines = /** @type {MachineRow[]} */ (listed.machines);
+  let saved = null;
+  try { saved = localStorage.getItem("picarx-machine"); } catch { /* 覚えられなくても使える */ }
+  const usable = (id) => state.machines.some((m) => m.id === id && !m.error);
+  state.machine = usable(saved) ? saved : usable(listed.connected) ? listed.connected : null;
+  const select = /** @type {HTMLSelectElement} */ (document.getElementById("machine"));
+  const option = (m) => h("option", { value: m.id, selected: m.id === state.machine, disabled: !!m.error, title: m.error }, m.name + (m.error ? "（構成表を読めない）" : ""));
+  select.replaceChildren(
+    h("optgroup", { label: "実機" }, state.machines.filter((m) => !m.simulated).map(option)),
+    h("optgroup", { label: "模擬の機体（車は動かない）" }, state.machines.filter((m) => m.simulated).map(option)));
+  const note = () => {
+    const m = state.machines.find((x) => x.id === state.machine);
+    document.getElementById("machine-note").textContent = !m ? "" : m.simulated ? "模擬。車は動きません" : m.connected ? "「設定」の接続先" : "つないでいません";
+  };
+  select.onchange = () => {
+    state.machine = select.value;
+    state.workflows = null;
+    try { localStorage.setItem("picarx-machine", state.machine); } catch { /* なし */ }
+    note();
+    render();
+  };
+  note();
+}
+
+/** 原因の候補。確かめた結果を残すと、並べ直して描き直す */
+function causeList(/** @type {CauseCandidate[]} */ rows, symptom, recordable) {
+  const box = h("div");
+  const draw = (/** @type {CauseCandidate[]} */ list) => box.replaceChildren(...list.map((c, i) => h("div", { class: "cause" },
+    h("div", { class: "row" }, h("b", {}, `${i + 1}. ${c.title}`), h("span", { class: c.rank <= 2 ? "badge tag" : c.rank === 5 ? "badge stage-archived" : "badge outline" }, c.basis)),
+    h("p", {}, h("b", {}, "確かめ方: "), c.look),
+    h("p", {}, h("b", {}, "直し方: "), c.fix),
+    c.evidence.map((e) => h("p", { class: "muted small" }, `${state.machines.find((m) => m.id === e.machine)?.name || e.machine}・${e.date}・${EVIDENCE[e.result]}${e.note ? `: ${e.note}` : ""}`)),
+    recordable ? h("div", { class: "row" },
+      h("button", { type: "button", class: "ghost small", onclick: () => save(c, "confirmed") }, "これが原因だった…"),
+      h("button", { type: "button", class: "ghost small", onclick: () => save(c, "ruled_out") }, "確かめたら違った…")) : null)));
+  const save = (c, result) => {
+    const note = h("input", { type: "text", maxlength: "300", style: { width: "100%" }, placeholder: "例: 左の前輪の座金を1枚抜いた" });
+    modal({
+      title: result === "confirmed" ? "原因だったと残す" : "違ったと残す",
+      body: [h("p", {}, c.title), h("label", { class: "field" }, h("span", {}, "したことと、どう変わったか（なくてもよい）"), note),
+        h("p", { class: "muted small" }, "この PC の機体の記録に残り、次から並びの順に使います。")],
+      actions: (close) => [h("button", { type: "button", class: "ghost", onclick: close }, "キャンセル"),
+        h("button", { type: "button", onclick: async () => {
+          try {
+            draw(await api(`/machines/${state.machine}/causes`, { method: "POST", body: { symptom, cause: c.id, result, note: note.value } }));
+            close();
+            toast("残しました");
+          } catch (err) { toast(err.message, "error"); }
+        } }, "残す")],
+    });
+  };
+  draw(rows);
+  return box;
+}
+
+function calibrationCard(d) {
+  const cal = d.calibration;
+  const start = h("button", { type: "button", class: d.simulated ? "small" : "danger small", onclick: () => launch("calibrate") }, d.simulated ? "模擬で校正する…" : "確認して校正する…");
+  const head = [
+    h("p", {}, d.placement ? `置き方: ${d.placement}` : "この機体で行える手順がありません"),
+    table([
+      { key: "title", label: "手順", nosort: true },
+      { key: "passes", label: "合格の条件", nosort: true },
+      { key: "missing", label: "この機体で", nosort: true, render: (p) => (p.missing ? `行えない（足りない物: ${p.missing}）` : "行える") },
+    ], d.procedures),
+    d.placement ? h("div", { class: "row" }, start) : null,
+  ];
+  if (!cal) return card("自律校正", null, h("div", { class: "stack" }, head, h("div", { class: "muted small" }, d.simulated ? "模擬の機体の結果は残しません。ジョブの出力で見ます。" : "まだ行っていません")));
+  const allowed = cal.outcomes.find((o) => o.numbers?.allowed_deg)?.numbers.allowed_deg;
+  const titles = { power: "動く出力", straight: "まっすぐ走る補正" };
+  return card("自律校正", `最後は ${fmtDate(cal.at, true)}`, h("div", { class: "stack" }, head,
+    cal.outcomes.map((o) => h("div", { class: "small" },
+      h("span", { class: (OUTCOME[o.status] || OUTCOME.stopped)[1] }, (OUTCOME[o.status] || [o.status])[0]), " ", h("b", {}, titles[o.procedure] || o.procedure), ` — ${o.why}${o.ask ? `。${o.ask}` : ""}`)),
+    h("details", {}, h("summary", {}, `走行ごとの記録（${cal.runs.length} 回）`), table([
+      { key: "n", label: "回", num: true },
+      { key: "label", label: "内容", nosort: true },
+      { key: "turn", label: "足した補正", num: true, render: (r) => fmt(r.turn, 3) },
+      { key: "bend", label: "向きの変化", num: true, render: (r) => h("span", {}, r.bend === null || r.bend === undefined ? "測れない" : `${r.bend > 0 ? "右へ" : "左へ"} ${fmt(Math.abs(r.bend), 1)}°`, allowed && Math.abs(r.bend) > allowed ? "（範囲外）" : "") },
+      { key: "travel", label: "進んだ長さ", num: true, render: (r) => (r.travel ? `${fmt(r.travel, 0)}cm` : "—") },
+      { key: "ended", label: "途中で停止", nosort: true },
+    ], cal.runs.map((r, i) => ({ ...r, n: i + 1 }))))));
+}
+
+async function viewMachine(root, _p, query) {
+  if (!state.machine) throw new Error("機体の構成表を読めません");
+  const d = await api(`/machines/${encodeURIComponent(state.machine)}`);
+  const can = d.capabilities.filter((c) => !c.missing.length), cannot = d.capabilities.filter((c) => c.missing.length);
+  const chosen = h("div");
+  const pick = async (symptom) => {
+    if (!symptom) return chosen.replaceChildren();
+    try { chosen.replaceChildren(causeList(await api(`/machines/${encodeURIComponent(d.id)}/causes?symptom=${encodeURIComponent(symptom)}`), symptom, !d.simulated)); } catch (err) { toast(err.message, "error"); }
+  };
+  const first = query?.get("symptom") || "";
+  const title = (id) => d.symptoms.find((x) => x.id === id)?.title || id;
+  root.append(h("div", { class: "stack" },
+    h("p", { class: "lead" }, "左上の「機体」で選んだ機体の、できること、校正の結果、うまく走らない時の原因です。"),
+    h("div", { class: "grid cols-2" },
+      card(d.name, d.simulated ? "模擬の機体" : d.connected ? "「設定」の接続先" : "つないでいない", h("dl", { class: "kv" },
+        h("dt", {}, "足回り"), h("dd", {}, d.drive),
+        h("dt", {}, "部品"), h("dd", {}, d.parts.length ? h("div", { class: "row", style: { gap: "4px" } }, d.parts.map((x) => h("span", { class: "badge outline" }, x))) : "—"),
+        h("dt", {}, "できる"), h("dd", {}, can.map((c) => c.title).join("、")),
+        cannot.length ? [h("dt", {}, "できない"), h("dd", {}, cannot.map((c) => h("div", {}, `${c.title}（足りない物: ${c.missing.join("、")}）`)))] : null,
+        d.needs_person.length ? [h("dt", {}, "人が守る"), h("dd", {}, d.needs_person.map((x) => h("div", {}, x)))] : null)),
+      calibrationCard(d)),
+    d.symptom ? card("前の校正から考えられる原因", title(d.symptom), causeList(d.causes, d.symptom, !d.simulated)) : null,
+    card("症状から調べる", "上から順に確かめます", h("select", { "aria-label": "症状", onchange: (e) => pick(e.target.value) },
+      h("option", { value: "" }, "症状を選ぶ…"), d.symptoms.map((x) => h("option", { value: x.id, selected: x.id === first }, x.title))), h("div", { style: { marginTop: "14px" } }, chosen))));
+  await pick(first);
 }
 
 /* ------------------------------------------------------------------ views: components (共通 構成) */
@@ -1728,7 +1860,7 @@ async function pollRobot(once) {
       const bat = st.sensors?.battery?.voltage;
       const note = r.calibration_note;
       pill.className = `pill ${st.emergency_stop ? "bad" : note ? "warn" : "good"}`;
-      pill.replaceChildren(h("span", { class: "dot" }), st.emergency_stop ? "Pi 緊急停止中" : `Pi 接続中${bat ? `・${fmt(bat, 2)}V` : ""}${note ? "・補正が記録と違う" : ""}`);
+      pill.replaceChildren(h("span", { class: "dot" }), st.emergency_stop ? "Pi 緊急停止中" : `Pi 接続中${bat ? `・${fmt(bat, 2)}V` : ""}${note ? "・車が記録と違う" : ""}`);
       pill.title = `モード ${st.mode}${note ? `\n${note}` : ""}`;
     } else {
       pill.className = "pill neutral";
@@ -2112,6 +2244,7 @@ const ROUTES = {
   deploy: ["デプロイ", viewDeploy],
   runs: ["走行記録", viewRuns, viewRun],
   lineage: ["トレーサビリティ", viewLineage],
+  machine: ["機体と校正", viewMachine],
   components: ["構成", viewComponents],
   tools: ["ツール", viewTools],
   jobs: ["ジョブ", viewJobs, viewJob],
@@ -2119,6 +2252,8 @@ const ROUTES = {
   settings: ["設定", viewSettings],
 };
 function setTitle(t) { document.getElementById("page-title").textContent = t; document.title = `${t} — PiCar-X Control Center`; }
+
+const RECORD_PAGES = ["overview", "body", "data", "models", "compare", "deploy", "runs", "lineage"];
 
 let renderSeq = 0;
 async function render() {
@@ -2146,6 +2281,10 @@ async function render() {
       await loadWorkflows().catch(() => null);
       const head = phaseHeader(routeName);
       if (head) root.prepend(head);
+    }
+    // 記録の画面はまだ機体で分けていない。選んだ機体の記録だと思わせない
+    if (RECORD_PAGES.includes(routeName) && state.machine && state.machine !== "picar-x") {
+      root.prepend(h("div", { class: "alert info" }, healthBadge("unknown", "情報"), `この画面の記録は PiCar-X の物です（${machineName()} の物ではありません）`));
     }
     if (seq === renderSeq) view.replaceChildren(root);
   } catch (err) {
@@ -2184,6 +2323,7 @@ syncThemeButton();
   try {
     state.phases = await api("/phases");
     buildNavFlow();
+    await loadMachines();
   } catch { /* フェーズを読めなくても画面は出す（サーバーが止まっている時は各画面が理由を出す） */ }
   render();
   pollRobot();

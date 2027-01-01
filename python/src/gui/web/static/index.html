@@ -17,6 +17,10 @@
         </span>
         <span><b>PiCar-X</b><small>Control Center</small></span>
       </div>
+      <label class="machine-pick">機体
+        <select id="machine" title="選んだ機体に合うツールだけを出します"></select>
+        <small id="machine-note"></small>
+      </label>
       <nav id="nav">
         <a href="#/overview" data-route="overview"><i data-icon="grid"></i>概要</a>
         <div class="nav-group">開発の流れ</div>
@@ -32,6 +36,7 @@
         <div class="nav-loop" aria-hidden="true">↺ 実走行からデータ収集へ</div>
         <div class="nav-group">共通</div>
         <a href="#/lineage" data-route="lineage"><i data-icon="flow"></i>トレーサビリティ</a>
+        <a href="#/machine" data-route="machine"><i data-icon="wrench"></i>機体と校正</a>
         <a href="#/components" data-route="components"><i data-icon="cube"></i>構成</a>
         <a href="#/tools" data-route="tools"><i data-icon="play"></i>ツール</a>
         <a href="#/jobs" data-route="jobs"><i data-icon="list"></i>ジョブ<span id="nav-running" class="nav-count" hidden></span></a>

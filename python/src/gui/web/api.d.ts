@@ -48,6 +48,30 @@ interface Workflow {
   examples: [string, string][];
   confirm: string | null;
   kind: "job" | "window";
+  /** 選んだ機体で使えない理由。使えれば null */
+  why_not: string | null;
+}
+
+/** 機体の一覧の1行（gui/machines.py の listing） */
+interface MachineRow {
+  id: string;
+  name: string;
+  simulated: boolean;
+  /** 「設定」の接続先の機体か */
+  connected: boolean;
+  /** 構成表を読めない理由 */
+  error: string | null;
+}
+
+/** 原因の候補（gui/machines.py の diagnose）。rank は 1 が一番確からしい */
+interface CauseCandidate {
+  id: string;
+  title: string;
+  look: string;
+  fix: string;
+  rank: number;
+  basis: string;
+  evidence: { cause: string; symptoms: string[]; machine: string; date: string; result: "confirmed" | "suspected" | "ruled_out"; note: string }[];
 }
 
 /** 開発の流れのフェーズ（workflows.py の Phase）。number は共通のフェーズで null */

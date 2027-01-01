@@ -139,6 +139,17 @@
   <h3 id="cc-lineage">トレーサビリティ</h3>
   <p>どのモデルがどのデータから作られ、どう評価され、どこで走ったかをたどる画面です（来歴、lineage とも呼びます）。走行データ → 手作業のラベル → モデル → 交差検証・Pi での走行 のつながりを図で見せます。線は実際につながっているところだけに引き、光の粒が元から作られたものへ流れます（色は元の種類の色から先の種類の色へ変わります）。節を押すと、その元になったものと、そこから作られたものへの流れだけを強調します。どこにもつながっていない節（まだ学習に使っていないセッションなど）は線を引かず、薄く表示します。つながりの種類は流れる印の形で分かります。丸い粒（・・・）は学習に使用、長い棒（— —）は検証に使用、棒と粒（—・—・）は同じデータで評価、を表します。図の上の凡例にも同じ形を出しています。</p>
 
+  <h3 id="cc-machine">機体と校正</h3>
+  <p>左上の「機体」で選んだ機体について、部品、できること、できないことと足りない物、自律校正の結果、うまく走らない時の原因を見る画面です。</p>
+  <ul>
+    <li><b>機体の切り替え</b>: 登録した実機と、模擬の機体（<code>sim-…</code>。計算だけで動き、車は動きません）から選びます。選ぶと、ツールはその機体で使える物だけになり、引数もその機体の物になります。使えない物は「ツール」の下に理由と一緒にまとまります。接続先は変わりません。「設定」の接続先と違う実機を選んでいる間は、車を使うツールを起動できません。</li>
+    <li><b>自律校正</b>: 行える手順、合格の条件、始める前の置き方、最後の結果と走行ごとの記録です。模擬の機体の結果は残らず、ジョブの出力で見ます。</li>
+    <li><b>考えられる原因</b>: 校正が合格しなかった時は、その症状に合う原因が、確からしい順に出ます。「症状から調べる」で、自分で見た症状からも選べます。上から順に「確かめ方」を試し、当たれば「直し方」を行います。</li>
+    <li><b>根拠の印</b>: <span class="badge tag">この機体で確かめた</span> <span class="badge tag">この機体で疑わしい</span> は、選んだ機体で実際に見た物です。<span class="badge outline">別の機体で確かめた</span> は、ほかの機体の経験なので、この機体でも同じとは限りません。<span class="badge outline">一般の知識</span> は、どの機体でもまだ確かめていない物です。</li>
+    <li><b>結果を残す</b>: 「これが原因だった…」「確かめたら違った…」で残すと、次から並びの順に使います。この PC の機体の記録に入り、Git には入りません。</li>
+  </ul>
+  <p>データ、モデル、走行などの記録の画面は、まだ機体ごとに分かれていません。別の機体を選んでいる間は、PiCar-X の記録だと知らせる帯が出ます。</p>
+
   <h3 id="cc-components">構成</h3>
   <p>PiCar-X を役割ごとの部品に分けて、Pi（体）と PC（脳）のどちらで動くか、安全にどう関わるか、どの版かを並べた画面です。上の欄は、Pi の走行サーバーの版（最後の走行の記録から）、Pi で使用中のモデル、今の車体、PC のコードのコミット（<code>*</code> は未コミットの変更あり）です。</p>
   <ul>
@@ -353,11 +364,64 @@
     <p class="when"><b>使う場面</b>: 登録した車体の版（装備と校正）と、今使っている版を確かめる。Control Center の「車体」の画面と同じ内容です。引数は <code>show</code> だけです。</p>
   </div>
 
+  <div class="tool" id="tool-probe">
+    <h4>つないだ機体を調べる <code>src.e2e.registry.probe</code></h4>
+    <p class="when"><b>使う場面</b>: 新しい機体をつないだ時と、部品を付けたり外したりした後。付いている部品を自動で調べ、構成表の下書きと、登録との違いを表示します。車は動かず、付けた引数なしでは何も変えません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--save</code></td><td>登録する。センサーが増えていれば、構成表と車体の版に自動で足す</td><td>なし</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。コンピューターを交換した時は、前の名前を書く</td><td>自動</td></tr>
+      <tr><td><code>--set</code></td><td>自動で分からない所の答え（例: <code>drive.kind=differential</code>）。要る時は画面に出る</td><td>なし</td></tr>
+      <tr><td><code>--host</code></td><td>調べる機体の ssh の接続先</td><td>「設定」の接続先</td></tr>
+    </tbody></table>
+    <p>走行サーバーを動かしておくと、距離、床、電池のセンサーの値が読めるかも確かめます。登録してある部品が見つからない時は、故障や配線の抜けかもしれないので、自動では消さずに知らせます。</p>
+  </div>
+
+  <div class="tool" id="tool-connect">
+    <h4>機体の様子を読む <code>src.e2e.registry.connect</code></h4>
+    <p class="when"><b>使う場面</b>: 距離、向きの変わる速さ、電池などが読めているかと、走行を断っている理由を見る時。どの機体でも同じ形で表示します。車は動きません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-</code> で始まる名前は、画面の中だけの模擬の機体（<code>sim-small-steer</code>、<code>sim-two-wheel</code>、<code>sim-heavy-four</code>、<code>sim-no-heading</code>、<code>sim-dragging</code>、<code>sim-all-sensors</code>）</td><td>「設定」の接続先の機体</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-measure">
+    <h4>測り方を選んで照合する <code>src.e2e.calibration.measure</code></h4>
+    <p class="when"><b>使う場面</b>: 向きの変化、進んだ長さ、速さを、その機体の何で測れるかを知りたい時と、センサーの値が互いに合っているかを確かめる時。違うセンサーの値が食い違えば、どの値も使いません。実車は動きません。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-all-sensors</code> は、何でも測れる模擬の機体</td><td>「設定」の接続先の機体</td></tr>
+      <tr><td><code>--still</code></td><td>止まったまま測って照合する。実車では走行サーバーを起動しておく</td><td>なし（測り方の一覧だけ）</td></tr>
+      <tr><td><code>--power</code> / <code>--turn</code></td><td>出力（−100〜100、正が前進）と曲がり（−1〜1、正が右）。模擬の機体だけで使える</td><td>なし / 0</td></tr>
+      <tr><td><code>--seconds</code></td><td>動かす（<code>--still</code> では測る）秒数</td><td>2</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-calibrate">
+    <h4>自律校正 <code>src.e2e.calibration.run</code></h4>
+    <p class="when"><b>使う場面</b>: 機体を登録した後や、車輪や床を変えた後に、まっすぐ走るように合わせ直す時。機体が自分で約60cm の前進と後退を20〜30回くり返して測り、補正を決めます（10〜15分）。良くならなければ前の値へ戻し、機械の不具合が疑わしければ、直さずに知らせて止まります。</p>
+    <p><b>始める前に</b>: 平らな床に置き、110〜145cm 先の平らな面（壁や箱）へまっすぐ向けます。両側 40cm と後ろ 50cm を空けてください。椅子の脚、布、コードは距離センサーに映りにくいので、どけておきます。終わるまで近くで見ていてください。機体は走行サーバーを自分で起動し直します。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--i-understand-the-car-will-move</code></td><td>実車を走らせる。付けなければ、手順書を表示するだけ</td><td>付けた状態</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。<code>sim-small-steer</code> などの模擬の機体でも試せる</td><td>「設定」の接続先の機体</td></tr>
+      <tr><td><code>--host</code> / <code>--pi_bin</code></td><td>ssh の接続先と、走行サーバーの場所</td><td>「設定」の値</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-causes">
+    <h4>症状から原因を選ぶ <code>src.e2e.calibration.causes</code></h4>
+    <p class="when"><b>使う場面</b>: まっすぐ走らない、動かない、校正が途中で止まった時。機体の足回りと部品に合う原因を、確からしい順に、確かめ方と直し方を付けて表示します。車は動きません。同じ内容を「<a href="#/manual?s=cc-machine">機体と校正</a>」の画面でも見られます。</p>
+    <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
+      <tr><td><code>--symptom</code></td><td>症状の名前。付けなければ、最後の校正の結果から選ぶ。結果がなければ、選べる症状を表示する</td><td>最後の校正の症状</td></tr>
+      <tr><td><code>--id</code></td><td>機体の名前。模擬の機体も選べる</td><td>「設定」の接続先の機体</td></tr>
+    </tbody></table>
+    <p>知識は <code>configs/causes.toml</code> にあります。原因を足す時は、確かめた機体と日付を一緒に書きます。</p>
+  </div>
+
   <div class="tool" id="tool-machine">
     <h4>この機体でできること <code>src.e2e.registry.machine</code></h4>
     <p class="when"><b>使う場面</b>: 部品を買う前や付けた後に、何ができるようになるか確かめる時。<code>configs/machine.toml</code>（機体の構成表）から、使える機能、足りない部品、安全の設定、人が守ることを表示します。</p>
     <table class="args"><thead><tr><th>引数</th><th>意味</th><th>既定</th></tr></thead><tbody>
       <tr><td><code>--file</code></td><td>別の構成表。写しを書き換えて、部品を足した時の変化を試せる</td><td><code>configs/machine.toml</code></td></tr>
+      <tr><td><code>--id</code></td><td>登録した機体か模擬の機体の名前。<code>--file</code> より優先する</td><td>なし</td></tr>
       <tr><td><code>--json</code></td><td>文章の代わりに JSON で出す</td><td>なし</td></tr>
     </tbody></table>
     <p>表を書き換えても、車の動きは変わりません。走行中の安全は、Pi の走行サーバーが自分の値で守ります。</p>

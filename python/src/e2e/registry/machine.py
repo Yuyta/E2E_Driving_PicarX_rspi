@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.e2e.registry.machines import check_id
+
 MACHINE_FILE = Path(__file__).resolve().parents[3] / "configs" / "machine.toml"
 DRIVE_KINDS = ("ackermann", "differential")
 FACINGS = {
@@ -28,6 +30,7 @@ FACINGS = {
     "floor": ("down",),
     "gyro": ("inside",),
     "battery": ("inside",),
+    "wheels": ("inside",),  # 車輪の回転
 }
 
 
@@ -45,7 +48,9 @@ class Sensor:
 
 @dataclass(frozen=True)
 class Machine:
+    id: str
     name: str
+    adapter: str  # 動かす窓口（src/robot）。空なら、まだ動かせない
     drive_kind: str
     min_moving_speed: int
     cruise_speed: int
@@ -56,6 +61,9 @@ class Machine:
     sensors: Tuple[Sensor, ...]
     speaker: bool
     microphone: bool
+    # 測る時に使う寸法。分からなければ None で、それが要る測り方を使わない
+    track_cm: Optional[float] = None  # 左右の車輪の間隔
+    hfov_deg: Optional[float] = None  # カメラの水平画角
 
     def sensor(self, kind: str, facing: Optional[str] = None) -> Optional[Sensor]:
         return next(
@@ -88,10 +96,16 @@ def parse(data: Dict[str, Any]) -> Machine:
         if kind == "distance":
             stop_cm = float(_number(raw, "stop_cm", 1, 300))
         sensors.append(Sensor(kind, facing, str(raw.get("model") or ""), stop_cm))
+    try:
+        machine_id = check_id(data.get("id") or "")
+    except ValueError as exc:
+        raise MachineError(str(exc)) from exc
     camera = data.get("camera") or {}
     audio = data.get("audio") or {}
     return Machine(
+        id=machine_id,
         name=str(data.get("name") or "名前なし"),
+        adapter=str(data.get("adapter") or ""),
         drive_kind=drive["kind"],
         min_moving_speed=slowest,
         cruise_speed=cruise,
@@ -102,6 +116,8 @@ def parse(data: Dict[str, Any]) -> Machine:
         sensors=tuple(sensors),
         speaker=audio.get("speaker") is True,
         microphone=audio.get("microphone") is True,
+        track_cm=_number(drive, "track_cm", 1, 200) if "track_cm" in drive else None,
+        hfov_deg=_number(camera, "hfov_deg", 10, 170) if "hfov_deg" in camera else None,
     )
 
 
@@ -210,11 +226,17 @@ def format_machine(machine: Machine) -> str:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="What this machine can do, from its parts (M10)")
     parser.add_argument("--file", default=str(MACHINE_FILE), help="Machine table (TOML)")
+    parser.add_argument("--id", help="Registered or simulated machine, instead of --file")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of text")
     args = parser.parse_args(argv)
     try:
-        machine = load(Path(args.file))
-    except MachineError as exc:
+        if args.id:
+            from src.e2e.registry.connect import load_machine  # connect がここを読むので、後で読む
+
+            machine = load_machine(args.id)
+        else:
+            machine = load(Path(args.file))
+    except (MachineError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
     if args.json:

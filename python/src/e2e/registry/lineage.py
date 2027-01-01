@@ -25,11 +25,11 @@ from typing import Any, Dict, Iterable, List, Optional
 try:
     from ..dataset.manifest import load_manifest, verify_session
     from ..end_reasons import end_reason_text
-    from . import body, stages
+    from . import body, machines, stages
 except ImportError:
     from src.e2e.dataset.manifest import load_manifest, verify_session
     from src.e2e.end_reasons import end_reason_text
-    from src.e2e.registry import body, stages
+    from src.e2e.registry import body, machines, stages
 
 
 def _read_json(path: Path) -> Optional[Dict[str, Any]]:
@@ -264,6 +264,7 @@ def collect_models(models_dir: Path) -> List[Dict[str, Any]]:
                 "inference_ms_pc": meta.get("inference_ms_pc"),
                 "blocked_trained": bool((meta.get("blocked_output") or {}).get("trained")),
                 "code": meta.get("code") or {},
+                "machine": machines.of_record(meta.get("body")),
                 "body_record": meta.get("body") or {},
                 "environment": meta.get("environment") or {},
                 "history": meta.get("history") or [],
@@ -500,8 +501,17 @@ def _load_bodies(body_file: Optional[Path]):
 
 
 def _attach_bodies(bodies, sessions, runs) -> None:
+    others: Dict[str, Any] = {}
     for session in sessions:
-        resolved = body.resolve(bodies, session.pop("body_recorded", None), session["session_id"])
+        record = session.pop("body_recorded", None)
+        machine = session["machine"] = machines.of_record(record)
+        versions = bodies
+        if machine != machines.FIRST_MACHINE:
+            # 版の名前（b1 など）は機体ごとに付くので、その機体の一覧で調べる
+            if machine not in others:
+                others[machine] = _load_bodies(machines.body_file(machine))[0]
+            versions = others[machine]
+        resolved = body.resolve(versions, record, session["session_id"])
         session["body_version"] = resolved["id"]
         session["body_source"] = resolved["source"]
         session["body_changed"] = resolved["changed"]

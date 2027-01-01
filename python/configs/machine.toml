@@ -8,7 +8,9 @@
 #   ここを書き換えても、走行サーバーの値は変わらない
 # - 装備と校正の履歴は configs/body.toml に残す（こちらは今の機体だけを書く）
 
+id = "picar-x"           # データ、モデル、走行に残る機体の名前。変えない
 name = "PiCar-X"
+adapter = "picarx"       # 動かす窓口（src/robot）
 
 [drive]
 kind = "ackermann"       # ackermann: 前輪で舵を切る。その場では回れない / differential: 左右の車輪の差で回る
@@ -20,6 +22,7 @@ max_steer_deg = 40
 [camera]
 facing = "front"
 pan_deg = 60             # 左右に振れる角度。振れないカメラは 0
+hfov_deg = 53.5          # 水平画角（度）。カメラ OV5647 の値で、この車では測っていない
 
 # facing: front / rear / down
 # kind: distance（障害物までの距離）/ floor（床までの反射。段差に使う）/ gyro / battery
