@@ -377,7 +377,14 @@ impl Runner {
                 self.cliff_escaped = false;
             }
             Err(SafetyReason::Obstacle) => {
-                self.log_cycle(json!({"phase": "obstacle", "distance_cm": distance.map(round1)}));
+                // 反射が途切れて止めた時は、測定値ではなく推測の距離を残す
+                let hidden = self.state.safety().hidden_obstacle();
+                let distance = hidden.or(distance);
+                self.log_cycle(json!({
+                    "phase": "obstacle",
+                    "distance_cm": distance.map(round1),
+                    "guessed": hidden.is_some(),
+                }));
                 return self.on_obstacle(now, distance);
             }
             Err(SafetyReason::Cliff) => {

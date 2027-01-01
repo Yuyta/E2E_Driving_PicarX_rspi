@@ -1,5 +1,6 @@
 import json
 import math
+import re
 from pathlib import Path
 
 import pytest
@@ -196,3 +197,16 @@ def test_nothing_to_open_says_what_to_do(tmp_path, capsys):
 def test_missing_run_folder_is_a_clear_error(tmp_path):
     with pytest.raises(FileNotFoundError, match="cycles.jsonl"):
         load_steps(tmp_path / "nothing")
+
+
+def test_the_pi_tracks_a_lost_echo_with_the_same_speed_and_wheelbase():
+    """Pi の安全停止の推測（echo_track.rs）も、校正した速さと軸の間隔を使う"""
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "rust/src/safety/echo_track.rs").read_text(encoding="utf-8")
+
+    def constant(name):
+        return float(re.search(rf"const {name}: f64 = ([0-9.]+);", source).group(1))
+
+    now = odometry_calibration()
+    assert constant("SPEED_CM_S_PER_UNIT") == pytest.approx(now["speed_scale"] * 100)
+    assert constant("WHEELBASE_CM") == pytest.approx(now["wheelbase_m"] * 100)
