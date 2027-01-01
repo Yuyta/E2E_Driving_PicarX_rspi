@@ -41,7 +41,9 @@ PULSE_TURN_DEG = 12.0  # 動く出力を探す短い走行で、これより曲�
 PIVOT_STEPS = 3  # 片側だけ動く出力から、あと何段上げてみるか
 HOME_CM, HOME_DEG = 20.0, 10.0  # 戻った時に許すずれ
 SIDE_CM = 25.0  # 始めの線から横へずれてよい長さ（計算での見積もり）
-JUMP_CM = 25.0  # 前の距離が1回の読み取りでこれだけ縮んだら、何かが入ってきた
+JUMP_CM = 25.0  # 前の距離が急にこれだけ縮んだまま JUMP_S 続いたら、何かが入ってきた
+JUMP_S = 0.5  # 超音波は、何もなくても 0.3 秒ほど短い値へ飛ぶことがある
+SAME_CM = 10.0  # 止まっている時に、同じ面とみる距離の違い
 STUCK_S = 1.5
 MAX_RUNS = 45
 
@@ -141,15 +143,28 @@ class Session:
     # -------------------------------------------------------- 周りを見る
 
     def gap(self) -> float:
-        """前の距離（cm）。遠ければ inf、読めなければ止める"""
-        seen = []
-        for _ in range(7):
-            seen.append(self.robot.view().distance_cm.get("front"))
-            self.robot.sleep(0.05)
-        known = [value for value in seen if value is not None]
-        if len(known) < 4:
+        """前の距離（cm）。遠ければ inf。読めないか定まらない時は、測り直してから止める"""
+        known: List[float] = []
+        for _ in range(3):
+            known = []
+            for _ in range(20):
+                value = self.robot.view().distance_cm.get("front")
+                if value is not None:
+                    known.append(value)
+                self.robot.sleep(0.05)
+            if len(known) < 12:
+                continue
+            middle = statistics.median(known)
+            if math.isinf(middle):
+                return middle
+            if sum(abs(value - middle) <= SAME_CM for value in known) >= 0.7 * len(known):
+                return middle
+        if len(known) < 12:
             raise Stop("前の距離を読めない", "前に平らな物がある場所へ置き直してください")
-        return statistics.median(known)
+        raise Stop(
+            f"前の距離が定まらない（{min(known):.0f}〜{max(known):.0f}cm の間で飛ぶ）",
+            "正面の面へまっすぐ向け、近くの物をどけるか、場所を変えてください",
+        )
 
     def room(self) -> float:
         """前へ走ってよい長さ"""
@@ -180,6 +195,7 @@ class Session:
         begin = self.compass.deg
         started: List[float] = []
         gaps: List[float] = []
+        times: List[float] = []
         self.compass.begin()
         self.compass.speed = self.speed or 0.0
 
@@ -193,7 +209,10 @@ class Session:
             now = view.distance_cm.get("front")
             if finite(now):
                 gaps.append(now)
-                if len(gaps) > 3 and max(gaps[-4:-2]) - max(gaps[-2:]) > JUMP_CM:
+                times.append(view.at)
+                late = [g for g, at in zip(gaps, times) if at > view.at - JUMP_S]
+                early = gaps[: len(gaps) - len(late)][-8:]
+                if early and max(early) - max(late) > JUMP_CM:
                     return "急に近づいた"
                 if now < self.stop_cm + 10:
                     return "近い"
@@ -201,7 +220,12 @@ class Session:
                 return "曲がりすぎ"
             # 距離でも向きでも動きが見えなければ、何かに当たって押している疑い
             still = abs(self.compass.deg - begin) < 2 and len(gaps) > 5
-            still = still and gaps[0] - gaps[-1] < 3 and math.isfinite(gap) and gap <= MAX_RANGE_CM
+            still = (
+                still
+                and max(gaps[:6]) - max(gaps[-6:]) < 3
+                and math.isfinite(gap)
+                and gap <= MAX_RANGE_CM
+            )
             if expect_motion and still and view.at - started[0] > STUCK_S:
                 return "進まない"
             return None
@@ -227,6 +251,7 @@ class Session:
                 "ended": trace.ended or trace.refused,
                 "battery_v": trace.views[-1][1].battery_v,
                 "gap_cm": None if math.isinf(gap) else round(gap, 1),
+                "gaps": [round(value, 1) for value in gaps],
                 **{
                     name: {
                         "trust": r.trust,
@@ -247,7 +272,7 @@ class Session:
         after = self.gap()
         # 止める指令の後に進んだ分。戻る時は、その分だけ早く止める
         if gaps and math.isfinite(after):
-            self.coast = max(0.0, min(40.0, gaps[-1] - after))
+            self.coast = max(0.0, min(40.0, max(gaps[-6:]) - after))
             if expect_motion:
                 self.settle_s = min(4.0, 1.5 + self.coast / 8)
         self._go_home(ran, self._moved(travel, gap, after))
@@ -303,7 +328,8 @@ class Session:
                 if target is not None:
                     if finite(front):
                         recent.append(front)
-                    near = statistics.median(recent[-3:]) if recent else 0.0
+                    # 短い値へ飛んでも、戻りすぎないようにする
+                    near = max(recent[-8:]) if recent else 0.0
                     left = target - self.coast - near
                 elif view.wheel_cm is not None:
                     rolled = sum(view.wheel_cm) / 2
@@ -365,6 +391,8 @@ def power_to_move(session: Session) -> Outcome:
                         "車輪を1つずつ指で回し、早く止まる車輪（引きずり）を探してください",
                     )
                 break
+            if run.travel is None:
+                run = session.forward(label=f"出力 {power}", expect_motion=False)
             if run.travel is None:
                 raise Stop(
                     "進んだ長さを測れない", f"前の {MAX_RANGE_CM:.0f}cm 以内に面を置いてください"

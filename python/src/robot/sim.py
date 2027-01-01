@@ -39,6 +39,7 @@ class Body:
     gyro_bias_dps: float = 0.0
     gyro_noise_dps: float = 0.0
     distance_noise_cm: float = 0.0
+    ghost_share: float = 0.0  # 前の距離が、ときどき短い値へ飛ぶ割合（2027-01-01 の実車で約45cm）
     stop_cm: float = 15.0
     hfov_deg: float = 60.0
     # センサーの不具合
@@ -68,6 +69,7 @@ class SimRobot:
         self._command = (0.0, 0.0)
         self._until = 0.0
         self._wander = 0.0
+        self._ghost = (0.0, False)  # いつまで、飛んでいるか
 
     # ------------------------------------------------------------ 窓口
 
@@ -142,6 +144,12 @@ class SimRobot:
 
     def _seen(self, way: str) -> float:
         gap = self._gap(way)
+        if way == "front" and self.body.ghost_share:
+            if self._time >= self._ghost[0]:
+                lost = self._random.random() < self.body.ghost_share
+                self._ghost = (self._time + self._random.uniform(0.05, 0.3), lost)
+            if self._ghost[1] and gap > 60:
+                gap -= 45
         if gap > RANGE_CM:
             return FAR
         return max(0.0, gap + self._random.gauss(0.0, self.body.distance_noise_cm))
