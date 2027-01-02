@@ -67,8 +67,8 @@ def test_every_text_of_control_center_has_english():
     uses = re.findall(r'\btr\.as\("([^"]+)", "([^"]+)"\)', script)
     assert uses
     assert [f"{text}（{use}）" for text, use in uses if f"{text}（{use}）" not in have] == []
-    # 使う場所の名前は画面に出ない。チャットは日本語で答えるので、質問の例も日本語のまま
-    assert len(set(bare) - {use for _, use in uses}) == 4, bare
+    # 使う場所の名前は画面に出ない
+    assert set(bare) - {use for _, use in uses} == set()
     page = html_texts((STATIC / "index.html").read_text("utf-8"))
     assert {t for t in page if t not in have} == set()
 

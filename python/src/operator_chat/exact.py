@@ -8,10 +8,12 @@
 import re
 from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional
 
+from src.operator_chat.language import listed, say, shown
 from src.operator_chat.records import (
     LEVEL_TEXT,
     SIDE_TEXT,
     STAGE_TEXT,
+    attention_text,
     gate_text,
     rate_text,
     when_text,
@@ -47,12 +49,12 @@ _ANY = r"どれ|何|なに|どの|いくつ|教えて|は[?？]?$|って[?？]?$
 
 
 def _overview(topic: str, text: str) -> ExactAnswer:
-    return ExactAnswer(topic, text, "記録: 概要", "#/overview")
+    return ExactAnswer(topic, text, say("記録: 概要"), "#/overview")
 
 
 def _about(model: Dict[str, Any], topic: str, text: str) -> ExactAnswer:
     version = model["version"]
-    return ExactAnswer(topic, text, f"記録: モデル {version}", f"#/models/{version}")
+    return ExactAnswer(topic, text, say("記録: モデル {0}", version), f"#/models/{version}")
 
 
 # ---------------------------------------------------------------------------- 全体の値
@@ -60,58 +62,65 @@ def _about(model: Dict[str, Any], topic: str, text: str) -> ExactAnswer:
 
 def _sessions(view: Dict[str, Any]) -> str:
     s = view["summary"]
-    return (
-        f"走行データは {s['sessions']} セッションです"
-        f"（{s['frames']} フレーム、合わせて {round(s['hours'] * 60, 1)} 分）。"
+    return say(
+        "走行データは {0} セッションです（{1} フレーム、合わせて {2} 分）。",
+        s["sessions"],
+        s["frames"],
+        round(s["hours"] * 60, 1),
     )
 
 
 def _unused(view: Dict[str, Any]) -> str:
-    return f"学習に使っていないセッションは {view['summary']['unused_sessions']} 個です。"
+    return say("学習に使っていないセッションは {0} 個です。", view["summary"]["unused_sessions"])
 
 
 def _runs(view: Dict[str, Any]) -> str:
-    return f"走行記録は {view['summary']['runs']} 回分あります。"
+    return say("走行記録は {0} 回分あります。", view["summary"]["runs"])
 
 
 def _models(view: Dict[str, Any]) -> str:
     s = view["summary"]
-    return f"モデルは {s['models']} 個です（うち有効なモデル {s['usable_models']} 個）。"
+    return say("モデルは {0} 個です（うち有効なモデル {1} 個）。", s["models"], s["usable_models"])
 
 
 def _latest(view: Dict[str, Any]) -> str:
     latest = view["summary"]["latest"]
-    return f"最新のモデルは {latest} です。" if latest else "モデルはまだありません。"
+    return say("最新のモデルは {0} です。", latest) if latest else say("モデルはまだありません。")
 
 
 def _usable(view: Dict[str, Any]) -> str:
     s = view["summary"]
     if not s["usable_models"]:
-        return "有効なモデルはありません（0 個）。"
-    return f"有効なモデルは {s['usable_models']} 個で、最新は {s['latest_approved']} です。"
+        return say("有効なモデルはありません（0 個）。")
+    return say(
+        "有効なモデルは {0} 個で、最新は {1} です。", s["usable_models"], s["latest_approved"]
+    )
 
 
 def _deployed(view: Dict[str, Any]) -> str:
     deployed = view["summary"]["deployed"]
     if not deployed["version"]:
-        return "Pi へモデルを配った記録はありません。"
-    return (
-        f"Pi で使用中のモデルは {deployed['version']} です"
-        f"（{when_text(deployed['at'])} にデプロイ）。"
+        return say("Pi へモデルを配った記録はありません。")
+    return say(
+        "Pi で使用中のモデルは {0} です（{1} にデプロイ）。",
+        deployed["version"],
+        when_text(deployed["at"]),
     )
 
 
 def _body(view: Dict[str, Any]) -> str:
     current = view["summary"]["body_current"]
-    return f"今の車体の版は {current} です。" if current else "車体の版は未登録です。"
+    return say("今の車体の版は {0} です。", current) if current else say("車体の版は未登録です。")
 
 
 def _attention(view: Dict[str, Any]) -> str:
     items = view["attention"]
     if not items:
-        return "今、確認した方がいいことはありません。"
-    lines = "\n".join(f"- {LEVEL_TEXT.get(i['level'], '')}: {i['text']}" for i in items)
-    return f"確認した方がいいことは {len(items)} 件です。\n{lines}"
+        return say("今、確認した方がいいことはありません。")
+    lines = "\n".join(
+        f"- {say(LEVEL_TEXT.get(i['level'], ''))}: {attention_text(i)}" for i in items
+    )
+    return say("確認した方がいいことは {0} 件です。\n{1}", len(items), lines)
 
 
 # ---------------------------------------------------------------------------- モデルの値
@@ -121,25 +130,36 @@ def _gate(model: Dict[str, Any], text: str) -> Optional[str]:
     gate, version = model["gate"], model["version"]
     sides = [
         side
-        for side, word in (("left", "左"), ("right", "右"), ("straight", "まっすぐ|直進"))
+        for side, word in (
+            ("left", "左"),
+            ("right", "右"),
+            ("straight", "まっすぐ|直進"),
+        )
         if re.search(word, text)
     ]
     if gate and gate["current"] and len(sides) == 1 and sides[0] in gate["by_kind"]:
         kind = gate["by_kind"][sides[0]]
         need = (gate["min_rate"] or {}).get(sides[0])
-        standard = f"、基準は {rate_text(need)} 以上" if need is not None else ""
-        return (
-            f"{version} のゲート試験で、「{SIDE_TEXT[sides[0]]}」の合格率は"
-            f" {rate_text(kind['rate'])} です（{kind['passed']}/{kind['cases']}{standard}）。"
+        standard = say("、基準は {0} 以上", rate_text(need)) if need is not None else ""
+        return say(
+            "{0} のゲート試験で、「{1}」の合格率は {2} です（{3}/{4}{5}）。",
+            version,
+            SIDE_TEXT[sides[0]],
+            rate_text(kind["rate"]),
+            kind["passed"],
+            kind["cases"],
+            standard,
         )
-    return f"{version} のゲート試験: {gate_text(gate)}"
+    return say("{0} のゲート試験: {1}", version, gate_text(gate))
 
 
 def _error(model: Dict[str, Any], text: str) -> Optional[str]:
     if model["validation_deg"] is None:
         return None
-    return (
-        f"{model['version']} の、検証データでの舵角の誤差は平均 {model['validation_deg']}° です。"
+    return say(
+        "{0} の、検証データでの舵角の誤差は平均 {1}° です。",
+        model["version"],
+        model["validation_deg"],
     )
 
 
@@ -147,10 +167,14 @@ def _human(model: Dict[str, Any], text: str) -> Optional[str]:
     field = model["field"]
     if field["human"] is None or not field["runs"]:
         return None
-    per = f"、10分あたり {field['human_per_10min']} 回" if field["human_per_10min"] else ""
-    return (
-        f"{model['version']} の走行では、人の介入は合わせて {field['human']} 回です"
-        f"（走行 {field['runs']} 回、自律 {field['autonomous_min']} 分{per}）。"
+    per = say("、10分あたり {0} 回", field["human_per_10min"]) if field["human_per_10min"] else ""
+    return say(
+        "{0} の走行では、人の介入は合わせて {1} 回です（走行 {2} 回、自律 {3} 分{4}）。",
+        model["version"],
+        field["human"],
+        field["runs"],
+        field["autonomous_min"],
+        per,
     )
 
 
@@ -158,9 +182,12 @@ def _safety(model: Dict[str, Any], text: str) -> Optional[str]:
     field = model["field"]
     if field["safety"] is None or not field["runs"]:
         return None
-    return (
-        f"{model['version']} の走行では、安全停止は合わせて {field['safety']} 回です"
-        f"（走行 {field['runs']} 回、自律 {field['autonomous_min']} 分）。"
+    return say(
+        "{0} の走行では、安全停止は合わせて {1} 回です（走行 {2} 回、自律 {3} 分）。",
+        model["version"],
+        field["safety"],
+        field["runs"],
+        field["autonomous_min"],
     )
 
 
@@ -174,49 +201,60 @@ def _weak(model: Dict[str, Any], text: str) -> Optional[str]:
     if not rates:
         return None
     side = min(rates, key=rates.get) if "苦手" in text else max(rates, key=rates.get)
-    word = "苦手" if "苦手" in text else "得意"
-    each = "、".join(f"{SIDE_TEXT.get(s, s)} {rate_text(r)}" for s, r in rates.items())
-    return (
-        f"{model['version']} がいちばん{word}なのは「{SIDE_TEXT.get(side, side)}」動きです"
-        f"（ゲート試験の合格率: {each}）。"
+    word = say("苦手") if "苦手" in text else say("得意")
+    each = listed(f"{say(SIDE_TEXT.get(s, s))} {rate_text(r)}" for s, r in rates.items())
+    return say(
+        "{0} がいちばん{1}なのは「{2}」動きです（ゲート試験の合格率: {3}）。",
+        model["version"],
+        word,
+        SIDE_TEXT.get(side, side),
+        each,
     )
 
 
 def _trained(model: Dict[str, Any], text: str) -> str:
-    return (
-        f"{model['version']} は {model['sessions']} セッション、"
-        f"{model['total_samples']} サンプルで学習しました。"
+    return say(
+        "{0} は {1} セッション、{2} サンプルで学習しました。",
+        model["version"],
+        model["sessions"],
+        model["total_samples"],
     )
 
 
 def _learning(model: Dict[str, Any], text: str) -> str:
     """学習状況のまとめ。学習、試験、走行の順に、記録にある値だけを並べる"""
     gate, field = model["gate"], model["field"]
-    lines = [f"採否: {STAGE_TEXT.get(model['stage'], model['stage'])}"]
+    lines = [say("採否: {0}", STAGE_TEXT.get(model["stage"], model["stage"]))]
     if model["validation_deg"] is not None:
-        lines.append(f"検証データでの舵角の誤差: 平均 {model['validation_deg']}°")
+        lines.append(say("検証データでの舵角の誤差: 平均 {0}°", model["validation_deg"]))
     if gate and gate["current"]:
         rates = []
         for side, kind in gate["by_kind"].items():
             need = (gate["min_rate"] or {}).get(side)
             short = kind["rate"] is not None and need is not None and kind["rate"] < need
             rates.append(
-                f"{SIDE_TEXT.get(side, side)} {rate_text(kind['rate'])}"
-                + (f"（基準 {rate_text(need)} に届かない）" if short else "")
+                f"{say(SIDE_TEXT.get(side, side))} {rate_text(kind['rate'])}"
+                + (say("（基準 {0} に届かない）", rate_text(need)) if short else "")
             )
-        verdict = "合格" if gate["passed"] else "不合格"
-        lines.append(f"ゲート試験: {verdict}。合格率は {'、'.join(rates)}")
+        verdict = say("合格") if gate["passed"] else say("不合格")
+        lines.append(say("ゲート試験: {0}。合格率は {1}", verdict, listed(rates)))
     else:
-        lines.append(f"ゲート試験: {gate_text(gate)}")
+        lines.append(say("ゲート試験: {0}", gate_text(gate)))
     if field["runs"]:
         lines.append(
-            f"Pi での走行: {field['runs']} 回、自律 {field['autonomous_min']} 分、"
-            f"人の介入 {field['human']} 回"
+            say(
+                "Pi での走行: {0} 回、自律 {1} 分、人の介入 {2} 回",
+                field["runs"],
+                field["autonomous_min"],
+                field["human"],
+            )
         )
     else:
-        lines.append("Pi での走行: まだ記録がない")
+        lines.append(say("Pi での走行: まだ記録がない"))
     made = when_text(model["created_at"], clock=False)
-    return "\n".join([f"{_trained(model, text)[:-1]}（{made}）。", *(f"- {x}" for x in lines)])
+    return "\n".join(
+        [say("{0}（{1}）。", _trained(model, text)[:-1], made), *(f"- {x}" for x in lines)]
+    )
 
 
 def _training_now(view: Dict[str, Any]) -> str:
@@ -224,7 +262,7 @@ def _training_now(view: Dict[str, Any]) -> str:
     for job in view["jobs"]:
         if job["status"] == "running" and "学習" in job["title"]:
             since = when_text(job["started_at"])
-            return f"\n- 今、「{job['title']}」のジョブが実行中（{since} から）"
+            return say("\n- 今、「{0}」のジョブが実行中（{1} から）", shown(job["title"]), since)
     return ""
 
 

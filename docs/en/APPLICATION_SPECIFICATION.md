@@ -679,7 +679,8 @@ The screens are in Japanese or English. Switch with the button at the top right 
 - The text of the screens is written in Japanese in the code, and the English is looked up in the dictionaries in `src/i18n/en/`, with the Japanese text as the key (`src/i18n/__init__.py`). The dictionaries are not used in Japanese
 - Qt windows translate with `tr(...)`, and the Control Center's page with `tr` in `i18n.js`. Text returned by the server is translated all at once just before it is sent
 - Saved files never contain values that depend on the language (an intent is kept as `any`, whether the way is blocked as true or false)
-- Not translated: conversations with the robot, the chat in the Control Center, the output of tools, and notes written by the user
+- Not translated: conversations with the robot, the output of tools, and notes written by the user
+- The chat in the Control Center answers in the language of the question, not of the screens (3.6 in [CHAT_DESIGN.md](CHAT_DESIGN.md))
 - When you add text to a screen, add the English to the dictionaries too (`tests/test_i18n.py` finds text without English, values that do not match, and differences in structure between the manuals)
 
 #### Control Center (browser screens for managing MLOps / Physical AI)

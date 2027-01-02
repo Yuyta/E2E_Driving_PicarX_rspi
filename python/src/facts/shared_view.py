@@ -137,7 +137,12 @@ def shared_view(catalog: Dict[str, Any], jobs: Iterable[Dict[str, Any]] = ()) ->
         ],
         "jobs": [_pick(j, JOB_FIELDS) for j in jobs][:JOB_LIMIT],
         "attention": [
-            {"level": a["level"], "text": _alert_text(a)}
+            {
+                "level": a["level"],
+                "text": _alert_text(a),
+                # 1文ずつ英語にする時に使う（text はこれをつないだもの）
+                "parts": [a["text"], *(a.get("details") or ())],
+            }
             for a in catalog.get("alerts") or ()
             if not a["local_only"]
         ],

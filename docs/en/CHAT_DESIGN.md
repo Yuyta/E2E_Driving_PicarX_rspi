@@ -117,6 +117,21 @@ These are policies, not accuracy measures, so the classifier does not replace th
 | The operator chat only proposes opening screens | The user's decision (2026-12-18) |
 | Instructions inside documents are not followed | Safety |
 
+### 3.6 Questions in English
+
+The operator chat answers in the language of the question. A question of only one or two English words ("v006?") gets the language of the screens. The robot conversation is in Japanese only.
+
+| Part | For a question in English | Where (`python/src/operator_chat/`) |
+|---|---|---|
+| Stopping | Recognized by rules for English. "Stop!" and "Stop the car" stop the car; "How do I stop …?" and "Stop the training job" do not. When in doubt, it stops | `stop.py` |
+| Recorded values, and the buttons that open tools and the stage dialog | The question is turned into a short Japanese sentence that asks the same thing, and goes through the same rules as Japanese, because two sets of rules would drift apart. Long questions and questions with conditions are left to the LLM | `english.py` |
+| Fixed answers | The English is looked up in `src/i18n/en/chat.json`, with the Japanese in the code as the key (`say(...)`) | `language.py` |
+| Sources | The records are written out in English, and the search covers the English manual and the specifications in `docs/en`. With Japanese documents, NeuraCPU answered 0 of 4 questions | `src/facts/docs.py` |
+| Checking the answer | Numbers are checked as in Japanese. For names, only words in quotation marks or backticks and words shaped like commands or files are checked, not ordinary English words | `english.py` |
+| Checking "the documents do not say" | Gemini sometimes says this even when the documents give the steps. Only then, it is asked once more with the 4 closest passages. If it says the same again, that is the answer | `chat.py` |
+
+NeuraCPU's queries to the record tables (3.3) are used only for questions in Japanese.
+
 ## 4. Tried and not adopted
 
 Check here before trying the same idea again.

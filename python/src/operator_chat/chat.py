@@ -11,6 +11,7 @@
 - LLM の答えに根拠にない数字や名前があれば、注意と、いちばん近い元の文を付ける
 - LLM が答えずに質問だけを返したら、その文は見せず、答えられなかったと伝える
 - Gemini へ送るのは、質問、プロジェクトの文書の抜粋、許可した欄の記録だけ（ROADMAP の D-10）
+- 英語の質問には英語で答える。規則と記録は日本語と共通で、英語の資料を読ませる（english.py）
 - 記憶 DB（会話と人物の事実）は読まず、書かない。Web も調べない
 """
 
@@ -26,13 +27,16 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from src.agents.answer_checks import ungrounded_numbers, ungrounded_terms
 from src.agents.body_context import format_state_answer, state_topics
 from src.config import ModelPreset, settings
-from src.facts.docs import Passage, ProjectDocs, Ranker
+from src.facts.docs import ENGLISH_DOCUMENTS, Passage, ProjectDocs, Ranker
 from src.facts.shared_view import shared_view
+from src.i18n import ENGLISH, JAPANESE
 from src.llm_factory import LLMFactory
 from src.metrics.turn_timing import report_llm
 from src.models import RobotStatus
 from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
+from src.operator_chat import english
 from src.operator_chat.exact import exact_answer, versions
+from src.operator_chat.language import answering_in, in_english, listed, say
 from src.operator_chat.proposals import (
     Proposal,
     asks_how,
@@ -58,11 +62,14 @@ CLOUD, LOCAL = "gemini", "local"
 CLOUD_TALK, CLOUD_REPLY = 12000, 2000
 LOCAL_TALK, LOCAL_REPLY = 700, 160
 CLOUD_DOCS, CLOUD_TALK_DOCS = 16, 5
+CLOSEST_DOCS = 4  # 「書いていない」と答えた時に、もう一度読ませる数
 # CPU では読ませる量がそのまま待ち時間になるので、関係のあるものだけを渡す。350 文字に縮めると、
 # 答えの語は根拠に残るのに、資料の質問の正解が 43/54 から 39/54 に減った（2026-12-22）
 LOCAL_RECORDS, LOCAL_DOCS, LOCAL_CHARS = 2, 3, 450
 LOCAL_TOKENS = 250
 NEAR_CHARS = 200
+# 英語は、同じ内容で文字数が2倍ほどになる（LLM が読む量は、日本語の同じ内容より多くならない）
+ENGLISH_CHARS = 2
 NEAR_NOTE = "資料でいちばん近い記述: "
 
 GUIDE = "それは、会話・手動操作の画面で PiCar-X に話しかけてください。"
@@ -220,15 +227,43 @@ ANSWER_HERE = (
 )
 
 
+def _chars(limit: int) -> int:
+    return limit * ENGLISH_CHARS if in_english() else limit
+
+
+def _near_note(question: str, passages: Sequence[Passage]) -> List[str]:
+    near = nearest_line(question, passages)
+    return [say(NEAR_NOTE) + near] if near else []
+
+
+def _sends_back(reply: str, text: str) -> bool:
+    """この窓口で答える質問なのに、会話の画面へ案内した返事か"""
+    if in_english():
+        return bool(english.GUIDED.search(reply)) and english.belongs_here(text)
+    return bool(_GUIDED.search(reply)) and belongs_here(text)
+
+
+def _guide() -> str:
+    return english.GUIDE if in_english() else GUIDE
+
+
+def _no_plans() -> str:
+    return english.NO_PLANS if in_english() else NO_PLANS
+
+
+def _guide_source() -> Dict[str, str]:
+    return {**GUIDE_SOURCE, "title": say(GUIDE_SOURCE["title"])}
+
+
 def nearest_line(question: str, passages: Sequence[Passage]) -> str:
     """質問の言葉を最も多く含む、根拠の1行。AI の答えが怪しい時に、元の文をそのまま見せる"""
     lines = [
         Passage("", None, line.strip())
         for passage in passages
         for line in passage.text.split("\n")
-        if 8 <= len(line.strip()) <= NEAR_CHARS
+        if 8 <= len(line.strip()) <= _chars(NEAR_CHARS)
     ]
-    found = Ranker(lines).search(question, 1)
+    found = Ranker(lines, in_english()).search(question, 1)
     return found[0].text if found else ""
 
 
@@ -241,9 +276,8 @@ def fit(text: str, question: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     lines = text.split("\n")
-    ranked = Ranker([Passage("", str(i), line) for i, line in enumerate(lines)]).search(
-        question, len(lines)
-    )
+    rows = [Passage("", str(i), line) for i, line in enumerate(lines)]
+    ranked = Ranker(rows, in_english()).search(question, len(lines))
     order = [int(p.href) for p in ranked if p.href is not None]
     order += [i for i in range(len(lines)) if i not in order]
     kept: List[int] = []
@@ -284,12 +318,14 @@ class OperatorChat:
         docs: Optional[ProjectDocs] = None,
         make_llm: Optional[Callable[[str], Any]] = None,
         make_query_llm: Optional[Callable[[str], Any]] = None,
+        english_docs: Optional[ProjectDocs] = None,
     ):
         self._catalog = catalog
         self._jobs = jobs
         self._status = status
         self._stop = stop
         self._docs = docs or ProjectDocs()
+        self._english_docs = english_docs or ProjectDocs(ENGLISH_DOCUMENTS, english=True)
         self._make_llm = make_llm or self._create_llm
         self._make_query_llm = make_query_llm or self._create_query_llm
         self._warm_lock = threading.Lock()
@@ -326,7 +362,7 @@ class OperatorChat:
             report_llm(step, getattr(reply, "response_metadata", None))
         return message_text(reply)
 
-    def warm_up(self) -> None:
+    def warm_up(self, language: str = JAPANESE) -> None:
         """PC の中の AI に、モデルと毎回同じ指示を先に読ませる（同期。背景で呼ぶ）。
 
         最初の質問だけ、読み込みと指示の読み取りで20秒ほど長くかかっていた（2026-12-22）。
@@ -339,10 +375,11 @@ class OperatorChat:
             if time.monotonic() - self._local_used < WARM_SEC:
                 return
             hello = HumanMessage(content="こんにちは")
-            for make, prompt in (
-                (self._make_llm, PROMPT),  # 短い方から。途中で質問が来た時に待たせない
-                (self._make_query_llm, query_prompt()),
-            ):
+            # 短い方から。途中で質問が来た時に待たせない
+            steps = [(self._make_llm, PROMPT), (self._make_query_llm, query_prompt())]
+            if language == ENGLISH:  # 記録の表への問い合わせは、日本語の質問だけで使う
+                steps = [(self._make_llm, english.PROMPT)]
+            for make, prompt in steps:
                 if self._local_asked:
                     return
                 make(LOCAL).invoke([SystemMessage(content=prompt), hello])
@@ -383,11 +420,17 @@ class OperatorChat:
         history: Sequence[Dict[str, Any]] = (),
         model: str = CLOUD,
         progress: Callable[[str], None] = _quiet,
+        screen: str = JAPANESE,
     ) -> Dict[str, Any]:
         """返事。kind は stop / state / answer。local_only の返事は、次の質問で LLM に渡さない
 
-        `progress` には、時間のかかる段階に入るたびに、今していること（画面に出す文）を渡す
+        `progress` には、時間のかかる段階に入るたびに、今していること（画面に出す文）を渡す。
+        答えは質問の言葉で作る。短くて決まらない時は `screen`（画面の言葉）にする
         """
+        with answering_in(english.language_of(text, screen)):
+            return self._counted(text, history, model, progress)
+
+    def _counted(self, text, history, model, progress) -> Dict[str, Any]:
         if model != LOCAL:
             return self._ask(text, history, model, progress)
         with self._count_lock:
@@ -411,21 +454,23 @@ class OperatorChat:
         # 知らない名前を Gemini とみなすと、NeuraCPU のつもりの質問が外へ出る
         if model not in (CLOUD, LOCAL):
             raise ValueError(f"使えない AI です: {model}")
-        topics = body_question(text)
+        topics = english.body_topics(text) if in_english() else body_question(text)
         if topics:
             progress(STAGE_PI)
             return self._body(topics)
-        if for_the_robot(text):
+        if english.for_the_robot(text) if in_english() else for_the_robot(text):
             return {
                 "kind": "guide",
-                "answer": GUIDE,
-                "sources": [GUIDE_SOURCE],
+                "answer": _guide(),
+                "sources": [_guide_source()],
                 "local_only": model == LOCAL,
             }
         catalog = self._catalog()
+        # 規則は日本語で1組だけ持つ。英語の質問は、同じことを聞く日本語にしてから通す
+        asked = (english.in_japanese(text) or "") if in_english() else text
         # 開く画面の提案（v1）。実行はしない。押して実行するのは利用者
-        proposals = propose(text, catalog)
-        if proposals and not asks_how(text):
+        proposals = propose(asked, catalog)
+        if proposals and not asks_how(asked):
             # 頼みには LLM を呼ばない。PC の中の AI は、ボタンの説明を書き写すか、
             # 車を動かす頼みと取り違えた（2026-12-18）。記録の値の答えより先に見る
             # （「v006 を使うことにする」に、使用中の版を答えた）
@@ -436,7 +481,7 @@ class OperatorChat:
                 "local_only": model == LOCAL,
             }
             return _with_proposals(reply, proposals)
-        missing = None if proposals else missing_version_answer(text, catalog)
+        missing = None if proposals else missing_version_answer(asked, catalog)
         if missing:
             return {
                 "kind": "record",
@@ -445,7 +490,7 @@ class OperatorChat:
                 "local_only": model == LOCAL,
             }
         view = shared_view(catalog, self._jobs())
-        exact = exact_answer(text, view, _talking_about(history))
+        exact = exact_answer(asked, view, _talking_about(history)) if asked else None
         if exact is not None:
             reply = {
                 "kind": "record",
@@ -457,7 +502,7 @@ class OperatorChat:
             return _with_proposals(reply, proposals)
         # 前のやり取りに続く質問（「じゃあ v005 は？」）は、問い合わせにすると何を指すかを落とす
         ask_records = model == LOCAL and not history and os.environ.get(QUERY_ENV) != "0"
-        if ask_records and may_ask_records(text):
+        if ask_records and not in_english() and may_ask_records(text):
             found = self._query(text, view, progress)
             if found is not None:
                 return _with_proposals(found, proposals)
@@ -467,7 +512,13 @@ class OperatorChat:
     def _body(self, topics: List[str]) -> Dict[str, Any]:
         status = self._status()
         if status is None:
-            answer = NOT_CONNECTED
+            answer = say(NOT_CONNECTED)
+        elif in_english():
+            connected = topics == ["connected"]
+            answer = "The Pi is connected. " if connected else ""
+            answer += english.format_state_answer(
+                ["battery", "mode"] if connected else topics, status
+            )
         elif topics == ["connected"]:
             answer = "Pi に接続しています。" + format_state_answer(["battery", "mode"], status)
         else:
@@ -476,14 +527,21 @@ class OperatorChat:
 
     def _evidence(self, text: str, query: str, model: str) -> Evidence:
         records = record_passages(shared_view(self._catalog(), self._jobs()))
+        docs = self._english_docs if in_english() else self._docs
         if model != LOCAL:
-            found = self._docs.search(text, CLOUD_DOCS)
+            found = docs.search(text, CLOUD_DOCS)
             # 続きの質問とは限らないので、前の話の資料は足すだけにする
-            more = self._docs.search(query, CLOUD_TALK_DOCS) if query != text else []
+            more = docs.search(query, CLOUD_TALK_DOCS) if query != text else []
             return Evidence([*records, *found, *(p for p in more if p not in found)])
-        found = Ranker(records).search(query, LOCAL_RECORDS) or records[:1]
-        found += self._docs.search(query, LOCAL_DOCS)
-        return Evidence([p._replace(text=fit(p.text, query, LOCAL_CHARS)) for p in found])
+        found = Ranker(records, in_english()).search(query, LOCAL_RECORDS) or records[:1]
+        found += docs.search(query, LOCAL_DOCS)
+        return Evidence([p._replace(text=fit(p.text, query, _chars(LOCAL_CHARS))) for p in found])
+
+    def _closest(self, query: str, evidence: Evidence) -> str:
+        """質問にいちばん近い資料。番号は、初めに渡した根拠と同じにする"""
+        found = self._english_docs.search(query, CLOSEST_DOCS)
+        rows = enumerate(evidence.passages, 1)
+        return "\n\n".join(f"[{i}] {p.title}\n{p.text}" for i, p in rows if p in found)
 
     def _answer(
         self,
@@ -509,13 +567,13 @@ class OperatorChat:
             return self._generate(text, query, talk, CLOUD, notes, proposals, progress)
         except Exception as error:
             reason = _cloud_error(error)
-        notes.append(f"{reason}。代わりに NeuraCPU で答えました（精度は下がります）")
+        notes.append(say("{0}。代わりに NeuraCPU で答えました（精度は下がります）", reason))
         try:
             return self._generate(
                 text, query, talk, LOCAL, notes, proposals, progress, lead=f"{reason}。"
             )
         except Exception as error:
-            raise RuntimeError(f"{reason}。{_local_error(error)}") from error
+            raise RuntimeError(say("{0}。{1}", reason, _local_error(error))) from error
 
     def _generate(
         self, text, query, talk, model, notes, proposals=(), progress=_quiet, lead=""
@@ -523,33 +581,46 @@ class OperatorChat:
         """`lead` は経過の文の頭に付ける言葉（Gemini から替えた理由）"""
         progress(STAGE_SEARCH)
         evidence = self._evidence(text, query, model)
-        talk = _recent(
-            talk, *((LOCAL_TALK, LOCAL_REPLY) if model == LOCAL else (CLOUD_TALK, CLOUD_REPLY))
-        )
+        total, longest = (LOCAL_TALK, LOCAL_REPLY) if model == LOCAL else (CLOUD_TALK, CLOUD_REPLY)
+        talk = _recent(talk, _chars(total), _chars(longest))
         today = date.today()
         day = f"{today.year}年{today.month}月{today.day}日"
-        prompt = PROMPT + PROMPT_TALK if talk else PROMPT
+        prompt, prompt_talk, request = (
+            PROMPT,
+            PROMPT_TALK,
+            "# 根拠（今日は {0}）\n{1}{2}\n\n# 質問\n{3}",
+        )
+        if in_english():
+            day = today.isoformat()
+            prompt, prompt_talk = english.PROMPT, english.PROMPT_TALK
+            request = "# Sources (today is {0})\n{1}{2}\n\n# Question\n{3}"
+        prompt = prompt + prompt_talk if talk else prompt
         messages: List[BaseMessage] = [SystemMessage(content=prompt)]
         for message in talk:
             kind = HumanMessage if message["role"] == "user" else AIMessage
             messages.append(kind(content=message["text"]))
         buttons = note_for_llm(proposals)
         buttons = f"\n\n{buttons}" if buttons else ""
-        messages.append(
-            HumanMessage(
-                content=f"# 根拠（今日は {day}）\n{evidence.text()}{buttons}\n\n# 質問\n{text}"
-            )
-        )
+        messages.append(HumanMessage(content=request.format(day, evidence.text(), buttons, text)))
         progress(lead + _writing(model))
         reply = self._invoke(self._make_llm(model), messages, "answer", model).strip()
-        if _GUIDED.search(reply) and belongs_here(text):
+        if _sends_back(reply, text):
             # 資料の質問を会話の画面へ送り返した。ロボットとの会話はこちらへ案内するので、
             # 利用者が2つの窓口の間を行き来することになる（2026-12-19、声の形の質問で 9/54）。
             # 一度だけ聞き直す
             messages.append(AIMessage(content=reply))
-            messages.append(HumanMessage(content=ANSWER_HERE))
+            messages.append(
+                HumanMessage(content=english.ANSWER_HERE if in_english() else ANSWER_HERE)
+            )
             progress(_writing(model, retry=True))
             reply = self._invoke(self._make_llm(model), messages, "retry", model).strip()
+        if model != LOCAL and in_english() and english.NOT_FOUND.search(reply):
+            closest = self._closest(query, evidence)
+            if closest:
+                messages.append(AIMessage(content=reply))
+                messages.append(HumanMessage(content=english.LOOK_AGAIN.format(closest, text)))
+                progress(_writing(model, retry=True))
+                reply = self._invoke(self._make_llm(model), messages, "retry", model).strip()
         if not reply:
             raise ValueError("返事が空でした")
         progress(STAGE_CHECK)
@@ -557,26 +628,27 @@ class OperatorChat:
         # Gemini の「どのモデルのことですか？」は役に立つので、書き写した質問だけを断る
         copied = CITATIONS.sub("", reply).strip() in support
         # 聞き直しても会話の画面へ送り返した時も、答えられなかったことにする
-        sent_back = _GUIDED.search(reply) and belongs_here(text)
-        if sent_back or _STUCK.search(reply) or (only_asks(reply) and (model == LOCAL or copied)):
-            near = nearest_line(text, evidence.passages)
+        asks = english.only_asks(CITATIONS.sub("", reply)) if in_english() else only_asks(reply)
+        unanswered = _sends_back(reply, text) or _STUCK.search(reply)
+        if unanswered or (asks and (model == LOCAL or copied)):
             return {
                 "kind": "answer",
-                "answer": NO_ANSWER,
+                "answer": say(NO_ANSWER),
                 "sources": [],
                 "model": model,
-                "notes": [*notes, *([f"{NEAR_NOTE}{near}"] if near else [])],
+                "notes": [*notes, *_near_note(text, evidence.passages)],
                 "local_only": False,
             }
         doubtful = unsupported_numbers(reply, support)
         if doubtful:
-            notes = [*notes, f"記録と資料で確かめられない数字があります: {'、'.join(doubtful)}"]
-        unknown = [] if GUIDE in reply or NO_PLANS in reply else ungrounded_terms(reply, support)
+            notes = [*notes, say("記録と資料で確かめられない数字があります: {0}", listed(doubtful))]
+        known = _guide() in reply or _no_plans() in reply
+        check = english.ungrounded_names if in_english() else ungrounded_terms
+        unknown = [] if known else check(reply, support)
         if unknown:
-            notes = [*notes, f"記録と資料にない言葉があります: {'、'.join(unknown[:5])}"]
+            notes = [*notes, say("記録と資料にない言葉があります: {0}", listed(unknown[:5]))]
         if doubtful or unknown:
-            near = nearest_line(text, evidence.passages)
-            notes = [*notes, *([f"{NEAR_NOTE}{near}"] if near else [])]
+            notes = [*notes, *_near_note(text, evidence.passages)]
         return {
             "kind": "answer",
             "answer": CITATIONS.sub("", reply),
@@ -596,7 +668,7 @@ def _with_proposals(reply: Dict[str, Any], proposals: Sequence[Proposal]) -> Dic
     if not proposals:
         return reply
     answer = str(reply.get("answer", ""))
-    if GUIDE in answer or answer == NO_ANSWER:
+    if _guide() in answer or answer == say(NO_ANSWER):
         reply = {**reply, "answer": proposal_answer(proposals), "sources": []}
     return {**reply, "proposals": [proposal.public() for proposal in proposals]}
 
@@ -605,14 +677,16 @@ def _cloud_error(error: Exception) -> str:
     text = str(error)
     if "429" in text or "RESOURCE_EXHAUSTED" in text:
         day = "PerDay" in text or "per day" in text
-        return f"Gemini の{'1日' if day else '1分間'}の利用回数の上限に達しました"
-    return "Gemini が使えません"
+        if day:
+            return say("Gemini の1日の利用回数の上限に達しました")
+        return say("Gemini の1分間の利用回数の上限に達しました")
+    return say("Gemini が使えません")
 
 
 def _local_error(error: Exception) -> str:
-    return (
-        "NeuraCPU で答えられませんでした。"
-        f"Ollama が動いているか確かめてください（{type(error).__name__}）"
+    return say(
+        "NeuraCPU で答えられませんでした。Ollama が動いているか確かめてください（{0}）",
+        type(error).__name__,
     )
 
 
@@ -623,16 +697,22 @@ _FOLLOWS = re.compile(
 )
 
 
+def _follows(text: str) -> bool:
+    if in_english():
+        return len(text.split()) <= 3 or bool(english.FOLLOWS.search(text))
+    return len(text) <= 12 or bool(_FOLLOWS.search(text))
+
+
 def _search_query(text: str, talk: Sequence[Dict[str, Any]], always: bool) -> str:
     """質問に、前の質問の言葉を足す。「それは？」「じゃあ右は？」と続く時は、話の始まりまで戻る"""
-    if not (always or len(text) <= 12 or _FOLLOWS.search(text)):
+    if not (always or _follows(text)):
         return text
     before: List[str] = []
     for message in reversed(talk):
         if message["role"] != "user":
             continue
         before.append(message["text"])
-        if len(before) == 3 or not (len(message["text"]) <= 12 or _FOLLOWS.search(message["text"])):
+        if len(before) == 3 or not _follows(message["text"]):
             break
     return " ".join([*reversed(before), text])
 
@@ -681,8 +761,8 @@ def _without_local_only(history: Sequence[Dict[str, Any]]) -> List[Dict[str, Any
 
 def _sources(reply: str, evidence: Evidence) -> List[Dict[str, Any]]:
     """返事に付いた番号の根拠。同じ画面は1つにする"""
-    if GUIDE in reply:
-        return [GUIDE_SOURCE]
+    if _guide() in reply:
+        return [_guide_source()]
     found: Dict[str, Dict[str, Any]] = {}
     for number in re.findall(r"\d+", " ".join(CITATIONS.findall(reply))):
         index = int(number) - 1

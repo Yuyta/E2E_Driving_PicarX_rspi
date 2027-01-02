@@ -21,6 +21,7 @@ PYTHON_DIR = Path(__file__).resolve().parents[2]
 MANUAL = PYTHON_DIR / "src" / "gui" / "web" / "static" / "manual.html"
 KNOWLEDGE = PYTHON_DIR / "src" / "agents" / "knowledge"
 SPECIFICATIONS = PYTHON_DIR.parent / "docs" / "ja"
+ENGLISH_SPECIFICATIONS = PYTHON_DIR.parent / "docs" / "en"
 DOCUMENTS: Tuple[Tuple[str, Path], ...] = (
     ("操作マニュアル", MANUAL),
     ("画面の説明", KNOWLEDGE / "picarx_screens.md"),
@@ -28,8 +29,19 @@ DOCUMENTS: Tuple[Tuple[str, Path], ...] = (
     ("仕様書", SPECIFICATIONS / "APPLICATION_SPECIFICATION.md"),
     ("自律走行と学習の仕様書", SPECIFICATIONS / "E2E_SPECIFICATION.md"),
 )
+# 英語の質問には、同じ内容の英語の文書で答える（`画面の説明` は日本語だけなので、読まない）
+ENGLISH_DOCUMENTS: Tuple[Tuple[str, Path], ...] = (
+    ("Manual", MANUAL.with_name("manual.en.html")),
+    ("Specification", ENGLISH_SPECIFICATIONS / "APPLICATION_SPECIFICATION.md"),
+    ("Autonomous driving and training", ENGLISH_SPECIFICATIONS / "E2E_SPECIFICATION.md"),
+)
 # 仕様書の中の、今の仕様ではない節（見出しに含まれる語）。下の見出しもまとめて読まない
 NOT_SPECIFICATION = ("開発ロードマップについて", "計画中の機能", "の購入と取り付け")
+ENGLISH_NOT_SPECIFICATION = (
+    "About the development roadmap",
+    "Planned features",
+    "Buying and fitting equipment",
+)
 # ロボットに話しかける時の例文。小さな LLM は、例の質問をそのまま答えに書き写す（2026-12-16）ので、
 # 会話の仕方を聞かれた時だけ見せる。「…？」「…教えて」と、表の左の列の質問
 EXAMPLES = re.compile(r"(?:「[^「」]*(?:[?？]|教えて)」[、や]?)+|(?m:(?<=^\| )[^|\n]*[?？](?= \|))")
@@ -38,6 +50,7 @@ ABOUT_TALKING = re.compile(
     r"会話|話しかけ|話す|声|聞き方|言い方|(?:何|なん)(?:と|て|って)(?:言|聞)"
 )
 MAX_PASSAGE = 700
+ENGLISH_MAX_PASSAGE = 1400  # 英語は、同じ内容で文字数が2倍ほどになる
 TITLE_WEIGHT = 4
 # BM25 の決まった値
 K1, B = 1.2, 0.6
@@ -72,6 +85,30 @@ SYNONYMS = (
     ("ラベル", "データ確認・ラベル 注釈"),
 )
 SYNONYM_WEIGHT = 0.4
+ENGLISH_SYNONYMS = (
+    ("cliff|drop|edge|stairs|fall", "floor sensor grayscale cliff drop"),
+    ("obstacle|wall|hit|crash|collision", "ultrasonic distance obstacle"),
+    ("size|resolution|big", "resolution size input"),
+    ("save|stored?|kept|keep|where", "saved stored kept folder file"),
+    ("send|upload|install|put|copy", "deploy send"),
+    ("undo|revert|previous|go back", "undo roll back previous version"),
+    ("approve|accept|reject|adopt", "stage approved rejected candidate"),
+    ("collect|record", "collect driving data session recording"),
+    ("takes? over|human|help", "human intervention"),
+    ("pass|fail", "gate test pass rate required"),
+    ("disconnect|lost|connection", "ttl connection lost stop"),
+    ("voice|speech|microphone", "voice speech recognition microphone"),
+    ("by itself|self.?driving|autonomous", "autonomous driving autopilot"),
+    ("image|picture|photo", "frame camera image"),
+    ("labell?s?|tag|annotat", "review label data annotation"),
+)
+# どの質問にも出る語。探す手がかりにならない
+ENGLISH_COMMON = frozenset(
+    "a an the i you we it its is are was were be been do does did done can could should would will "
+    "may might must have has had of to in on at for from with by as and or not no if so than then "
+    "that this these those there here what which who when where why how much many any some all "
+    "my your our me us please tell show explain about into out up get let".split()
+)
 
 
 class Passage(NamedTuple):
@@ -132,18 +169,22 @@ def _lines(text: str) -> List[str]:
     return [line for line in lines if line]
 
 
-def _split(title: str, href: Optional[str], lines: Sequence[str]) -> List[Passage]:
+def _split(
+    title: str, href: Optional[str], lines: Sequence[str], english: bool = False
+) -> List[Passage]:
     """行の切れ目で MAX_PASSAGE 文字までに分ける。1行が長い時は文の切れ目でも分ける"""
     passages, current = [], []
+    limit = ENGLISH_MAX_PASSAGE if english else MAX_PASSAGE
+    sentence = r"(?<=[.!?] )" if english else r"(?<=。)"
     pieces = (
         piece
         for line in lines
-        for piece in (re.split(r"(?<=。)", line) if len(line) > MAX_PASSAGE else [line])
+        for piece in (re.split(sentence, line) if len(line) > limit else [line])
         if piece
     )
     for line in pieces:
         # 行をつなぐ改行も1文字ずつ数える
-        if current and sum(len(part) + 1 for part in current) + len(line) > MAX_PASSAGE:
+        if current and sum(len(part) + 1 for part in current) + len(line) > limit:
             passages.append(Passage(title, href, "\n".join(current)))
             current = []
         current.append(line)
@@ -152,7 +193,7 @@ def _split(title: str, href: Optional[str], lines: Sequence[str]) -> List[Passag
     return passages
 
 
-def parse_manual(name: str, text: str) -> List[Passage]:
+def parse_manual(name: str, text: str, english: bool = False) -> List[Passage]:
     parser = _ManualParser()
     parser.feed(text)
     passages = []
@@ -160,22 +201,23 @@ def parse_manual(name: str, text: str) -> List[Passage]:
         title = re.sub(r"\s+", " ", section["title"]).strip()
         names = [name, *dict.fromkeys(n for n in (section["h2"], title) if n)]
         href = f"#/manual?s={section['id']}" if section["id"] else None
-        passages += _split(" › ".join(names), href, _lines("".join(section["text"])))
+        passages += _split(" › ".join(names), href, _lines("".join(section["text"])), english)
     return passages
 
 
-def parse_markdown(name: str, text: str) -> List[Passage]:
+def parse_markdown(name: str, text: str, english: bool = False) -> List[Passage]:
     passages: List[Passage] = []
     path: List[str] = []
     lines: List[str] = []
+    excluded = ENGLISH_NOT_SPECIFICATION if english else NOT_SPECIFICATION
     for line in [*text.splitlines(), "# "]:
         heading = re.match(r"(#{1,4}) (.*)", line)
         if not heading:
             lines.append(line)
             continue
         title = " › ".join([name, *path[1:]]) if len(path) > 1 else name
-        if not any(word in part for part in path for word in NOT_SPECIFICATION):
-            passages += _split(title, None, _lines("\n".join(lines)))
+        if not any(word in part for part in path for word in excluded):
+            passages += _split(title, None, _lines("\n".join(lines)), english)
         lines = []
         level = len(heading.group(1))
         path = [*path[: level - 1], heading.group(2).strip()]
@@ -191,21 +233,40 @@ def tokens(text: str) -> List[str]:
     return [token for token in found if token]
 
 
+def english_tokens(text: str) -> List[str]:
+    """英語の語。よく出る語を除き、複数形や -ing、-ed を落として同じ語にする"""
+    found = []
+    for word in (word.strip(".") for word in WORD.findall(text.lower())):
+        if not word or word in ENGLISH_COMMON:
+            continue
+        if word.isalpha() and len(word) > 4:
+            word = re.sub(r"(?<=[a-z]{3})(?:ings?|ed|es|s|e)$", "", word)
+            word = re.sub(r"([bdgmnprt])\1$", r"\1", word)  # stopping → stop
+        elif word.isalpha() and len(word) == 4 and word.endswith("s") and word[-2] not in "su":
+            word = word[:-1]
+        found.append(word)
+    return found
+
+
 class Ranker:
     """文の一覧を、質問との語の重なり（BM25）で並べる"""
 
-    def __init__(self, passages: Sequence[Passage]):
+    def __init__(self, passages: Sequence[Passage], english: bool = False):
+        self._english = english
+        self._tokens = split = english_tokens if english else tokens
         self.passages = list(passages)
-        self._counts = [Counter(tokens(p.text) + tokens(p.title) * TITLE_WEIGHT) for p in passages]
+        self._counts = [Counter(split(p.text) + split(p.title) * TITLE_WEIGHT) for p in passages]
         self._lengths = [sum(c.values()) for c in self._counts]
         self._mean = sum(self._lengths) / len(self._lengths) if self._lengths else 1.0
         self._documents = Counter(token for counts in self._counts for token in counts)
 
     def search(self, query: str, limit: int) -> List[Passage]:
-        wanted = dict.fromkeys(tokens(COMMON.sub(" ", query)), 1.0)
-        for pattern, words in SYNONYMS:
-            if re.search(pattern, query):
-                for token in tokens(words):
+        split = self._tokens
+        asked = query if self._english else COMMON.sub(" ", query)
+        wanted = dict.fromkeys(split(asked), 1.0)
+        for pattern, words in ENGLISH_SYNONYMS if self._english else SYNONYMS:
+            if re.search(rf"\b(?:{pattern})" if self._english else pattern, query, re.I):
+                for token in split(words):
                     wanted.setdefault(token, SYNONYM_WEIGHT)
         scored = []
         for index, counts in enumerate(self._counts):
@@ -227,8 +288,9 @@ class Ranker:
 class ProjectDocs:
     """文書を読んで探す。ファイルが変わったら読み直す。読めない文書は飛ばす"""
 
-    def __init__(self, documents: Sequence[Tuple[str, Path]] = DOCUMENTS):
+    def __init__(self, documents: Sequence[Tuple[str, Path]] = DOCUMENTS, english: bool = False):
         self._documents = documents
+        self._english = english
         self._stamp: Optional[tuple] = None
         self._ranker = Ranker([])  # 例文を伏せた文書
         self._with_examples = Ranker([])
@@ -255,10 +317,11 @@ class ProjectDocs:
                     except OSError:
                         continue
                     parse = parse_manual if path.suffix == ".html" else parse_markdown
-                    passages += parse(name, text)
-                self._with_examples = Ranker(passages)
+                    passages += parse(name, text, self._english)
+                self._with_examples = Ranker(passages, self._english)
                 self._ranker = Ranker(
-                    [p._replace(text=EXAMPLES.sub(EXAMPLE_MARK, p.text)) for p in passages]
+                    [p._replace(text=EXAMPLES.sub(EXAMPLE_MARK, p.text)) for p in passages],
+                    self._english,
                 )
                 self._stamp = stamp
 

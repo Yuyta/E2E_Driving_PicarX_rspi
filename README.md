@@ -4,7 +4,7 @@
 
 A project to build a robot that drives around the home while talking with people, using a PiCar-X on a Raspberry Pi 5 (Rust) and a PC (Python). The documents are in [docs/en](docs/en/README.md) (English) and [docs/ja](docs/ja/README.md) (Japanese), always with the same content.
 
-The screens can be switched between Japanese and English: press “English” at the top right of the Control Center or the launcher. The robot's conversation, the answers of the chat in the Control Center and the output of the command-line tools are in Japanese only.
+The screens can be switched between Japanese and English: press “English” at the top right of the Control Center or the launcher. The chat in the Control Center answers in the language of the question. The robot's conversation and the output of the command-line tools are in Japanese only.
 
 ## Getting started
 

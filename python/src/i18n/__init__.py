@@ -9,7 +9,8 @@
 - `tests/test_i18n.py` が、英語のない画面の文を見つける
 
 選んだ言語は `data/ui_language.txt` に置き、Control Center、ランチャー、各ツールで共有する。
-会話の返事と、ツールがログに出す文は訳さない。
+Control Center のチャットの答えは、質問の言葉に合わせる（src/operator_chat/language.py）。
+ロボットとの会話の返事と、ツールがログに出す文は訳さない。
 """
 
 import json
@@ -75,7 +76,8 @@ def _python_catalog() -> Tuple[Dict[str, str], List[Tuple[re.Pattern, re.Pattern
     """そのまま引く文と、値の入る文の型。型は、決まった文字が多い物から試す"""
     texts: Dict[str, str] = {}
     for path in sorted(CATALOG_DIR.glob("*.json")):
-        if path.stem != "web":  # Control Center の画面の中の文は、ブラウザが引く
+        # Control Center の画面の中の文は、ブラウザが引く。チャットの答えの文は say() が引く
+        if path.stem not in ("web", "chat"):
             texts.update(catalog(path.stem))
     slotted = [key for key in texts if SLOT.search(key)]
     slotted.sort(key=lambda key: len(SLOT.sub("", key)), reverse=True)

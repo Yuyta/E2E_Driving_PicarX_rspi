@@ -44,6 +44,8 @@ from src.gui import components, machines
 from src.gui.web.jobs import JobManager
 from src.metrics import turn_timing
 from src.operator_chat import history as chat_history
+from src.operator_chat.english import language_of
+from src.operator_chat.language import answering_in
 from src.operator_chat.stop import stopped_reply, wants_stop
 from src.workflows import PATH_ARGS, PHASES, WORKFLOWS, WORKFLOWS_BY_ID
 
@@ -292,11 +294,11 @@ class App:
         has_key = bool(os.environ.get("GEMINI_API_KEY"))
         return {"models": CHAT_MODELS, "default": "gemini" if has_key else "local"}
 
-    def warm_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    def warm_chat(self, body: Dict[str, Any], screen: str = i18n.JAPANESE) -> Dict[str, Any]:
         """PC の中の AI を選んでいる時に画面が呼ぶ。裏でモデルと指示を先に読む（待たせない）"""
         if body.get("model") != "local":
             return {"warming": False}
-        threading.Thread(target=lambda: self.operator_chat().warm_up(), daemon=True).start()
+        threading.Thread(target=lambda: self.operator_chat().warm_up(screen), daemon=True).start()
         return {"warming": True}
 
     def chat_progress(self, turn: str) -> Dict[str, Any]:
@@ -315,9 +317,10 @@ class App:
                 self._progress.pop(next(iter(self._progress)))
             self._progress[turn] = {"stage": stage, "at": time.monotonic()}
 
-    def chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    def chat(self, body: Dict[str, Any], screen: str = i18n.JAPANESE) -> Dict[str, Any]:
         """質問に答え、履歴に残す。`chat` は会話の id（画面が決める。新しい id なら新しい会話）。
-        `turn` は質問の id（あれば、答えを待つ間の経過を /api/chat/progress/<turn> で返す）
+        `turn` は質問の id（あれば、答えを待つ間の経過を /api/chat/progress/<turn> で返す）。
+        答えは質問の言葉で返し、短くて決まらない時は画面の言葉 `screen` にする
         """
         text, model = _chat_input(body)
         chat_id, asked_at = body.get("chat"), chat_history.now()
@@ -327,7 +330,7 @@ class App:
         timing = turn_timing.TurnTiming("text", surface="operator")
         box = turn_timing.track_route()
         try:
-            reply = self._chat_reply(text, model, chat_id, turn)
+            reply = self._chat_reply(text, model, chat_id, turn, screen)
         finally:
             with self._progress_lock:
                 self._progress.pop(turn, None)
@@ -345,15 +348,19 @@ class App:
             reply = {**reply, "saved": False}
         return reply
 
-    def _chat_reply(self, text: str, model: str, chat_id, turn: Optional[str]) -> Dict[str, Any]:
+    def _chat_reply(
+        self, text: str, model: str, chat_id, turn: Optional[str], screen: str
+    ) -> Dict[str, Any]:
         if wants_stop(text):
-            return stopped_reply(self.emergency_stop())
+            stopped = self.emergency_stop()
+            with answering_in(language_of(text, screen)):
+                return stopped_reply(stopped)
         if self._chat is None:  # 最初の質問だけ、読み込みに数秒かかる
             self._report(turn, CHAT_LOADING)
         try:
             history = chat_history.messages(self.chats.get(chat_id))
             return self.operator_chat().ask(
-                text, history, model, progress=lambda stage: self._report(turn, stage)
+                text, history, model, lambda stage: self._report(turn, stage), screen
             )
         except RuntimeError as exc:  # Gemini も NeuraCPU も答えられない
             return {"kind": "error", "answer": str(exc), "sources": [], "local_only": True}
@@ -678,9 +685,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[0] == "machines" and parts[2] == "causes":
                 return self._json(200, machines.record_cause(parts[1], body))
             if parts == ["chat"]:
-                return self._json(200, app.chat(body), translate=False)
+                return self._json(200, app.chat(body, self._language()), translate=False)
             if parts == ["chat", "warm"]:
-                return self._json(200, app.warm_chat(body))
+                return self._json(200, app.warm_chat(body, self._language()))
             if len(parts) == 3 and parts[0] == "chats" and parts[2] == "delete":
                 app.chats.delete(parts[1])
                 return self._json(200, {"ok": True})
