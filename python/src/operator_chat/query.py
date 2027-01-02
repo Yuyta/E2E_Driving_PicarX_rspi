@@ -11,6 +11,7 @@ NeuraCPU で、別の行や欄の値を書く、数え間違える、が外れ�
   その時は、これまでどおり根拠を読ませて LLM が答える
 """
 
+import calendar
 import json
 import re
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from functools import lru_cache
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
 from src.facts.docs import tokens
+from src.operator_chat.language import in_english, listed, say, word
 from src.operator_chat.records import ACTION_TEXT, SIDE_TEXT, STAGE_TEXT, rate_text, when_text
 
 View = Dict[str, Any]
@@ -178,6 +180,7 @@ def _bodies(view: View) -> List[Dict[str, Any]]:
 
 
 TIMES = "回"
+ENGLISH_UNITS = {"分": "min", "秒": "s", "°": "°"}
 TABLES: Dict[str, Table] = {
     "モデル": Table(
         "モデル",
@@ -549,7 +552,7 @@ def _matches(column: Column, value: str, cell: Any) -> bool:
 
 def _shown(column: Column, value: Any) -> str:
     if value is None:
-        return "不明"
+        return say("不明")
     if column.kind == "rate":
         return rate_text(value)
     if column.kind == "when":
@@ -558,9 +561,23 @@ def _shown(column: Column, value: Any) -> str:
         value = round(value, 3)
         value = int(value) if value == int(value) else value
     unit = column.unit
+    if in_english():  # 何の数かは欄の名前で分かるので、時間の単位だけを書く
+        value, unit = word(value), ENGLISH_UNITS.get(unit, "")
     if not unit:
         return str(value)
     return f"{value}{unit}" if unit in ("°", "%") else f"{value} {unit}"
+
+
+def _where_text(value: str) -> str:
+    """絞り込みの値を、答えの言葉で書く。英語では「11月15日」を「Nov 15」にする"""
+    if not in_english():
+        return value
+
+    def day(found: re.Match) -> str:
+        year, month, date = found.groups()
+        return f"{calendar.month_abbr[int(month)]} {date}" + (f", {year}" if year else "")
+
+    return re.sub(r"(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日", day, word(value))
 
 
 class QueryAnswer(NamedTuple):
@@ -610,13 +627,13 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
         if column is None:
             return None
         rows = _rows_where(table, column, value, rows)
-        where.append(f"{column.label} {value}")
+        where.append(f"{say(column.label)} {_where_text(value)}")
     if not rows:
         return None
-    subject = f"{table.label}（{'、'.join(where)}）" if where else table.label
-    source = QueryAnswer("", f"記録: {table.label}", table.href)
+    subject = say("{0}（{1}）", table.label, listed(where)) if where else say(table.label)
+    source = QueryAnswer("", say("記録: {0}", table.label), table.href)
     if query.aggregate == ROWS:
-        return source._replace(text=f"{subject}は {len(rows)} 件です。")
+        return source._replace(text=say("{0}は {1} 件です。", subject, len(rows)))
     columns = [by_label[label] for label in query.columns]
     aggregate = query.aggregate
     if aggregate == VALUE and not query.filters and len(rows) == 1:
@@ -637,8 +654,8 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
             else:
                 return None
         else:
-            parts = [f"{c.label}は {_shown(c, rows[0].get(c.key))}" for c in columns]
-            return source._replace(text=f"{subject}の{'、'.join(parts)}です。")
+            parts = [say("{0}は {1}", c.label, _shown(c, rows[0].get(c.key))) for c in columns]
+            return source._replace(text=say("{0}の{1}です。", subject, listed(parts)))
     column = columns[0]
     values = [(r.get(column.key), r) for r in rows if isinstance(r.get(column.key), (int, float))]
     if column.kind not in ("number", "rate") or not values:
@@ -646,20 +663,37 @@ def run_query(query: Query, view: View) -> Optional[QueryAnswer]:
     if aggregate == SUM:
         total = sum(v for v, _ in values)
         return source._replace(
-            text=f"{subject}の{column.label}は、合計 {_shown(column, total)}です"
-            f"（{len(values)} 件）。"
+            text=say(
+                "{0}の{1}は、合計 {2}です（{3} 件）。",
+                subject,
+                column.label,
+                _shown(column, total),
+                len(values),
+            )
         )
     if aggregate == MEAN:
         mean = sum(v for v, _ in values) / len(values)
         return source._replace(
-            text=f"{subject}の{column.label}は、平均 {_shown(column, mean)}です"
-            f"（{len(values)} 件）。"
+            text=say(
+                "{0}の{1}は、平均 {2}です（{3} 件）。",
+                subject,
+                column.label,
+                _shown(column, mean),
+                len(values),
+            )
         )
     pick = max if aggregate == MAX else min
     value, row = pick(values, key=lambda item: item[0])
     name = next(c for c in table.columns if c.key == table.name_key)
     which = _shown(name, row.get(name.key))
-    word = "一番大きい" if aggregate == MAX else "一番小さい"
+    extreme = "一番大きい" if aggregate == MAX else "一番小さい"
     return source._replace(
-        text=f"{subject}で{column.label}が{word}のは {which} で、{_shown(column, value)}です。"
+        text=say(
+            "{0}で{1}が{2}のは {3} で、{4}です。",
+            subject,
+            column.label,
+            extreme,
+            which,
+            _shown(column, value),
+        )
     )

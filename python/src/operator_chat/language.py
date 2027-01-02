@@ -29,20 +29,20 @@ def answering_in(language: str) -> Iterator[None]:
         _answering.reset(token)
 
 
-def _word(value: Any) -> Any:
-    """文に入れる値。決まった語（「合格」など）だけを英語にし、利用者が書いた文は変えない"""
+def word(value: Any) -> Any:
+    """文に入れる値の英語（英語で答える時だけ呼ぶ）。決まった語（「合格」など）だけを英語にし、利用者が書いた文は変えない"""
     return i18n.catalog("chat").get(value, value) if isinstance(value, str) else value
 
 
 def say(text: str, *values: Any) -> str:
     """決まった文を、答えの言葉で作る"""
     if in_english():
-        text, values = _word(text), tuple(_word(value) for value in values)
+        text, values = word(text), tuple(word(value) for value in values)
     return i18n.fill(text, values)
 
 
 def listed(items: Iterable[str]) -> str:
-    return ", ".join(map(_word, items)) if in_english() else "、".join(items)
+    return ", ".join(map(word, items)) if in_english() else "、".join(items)
 
 
 def shown(text: str) -> str:

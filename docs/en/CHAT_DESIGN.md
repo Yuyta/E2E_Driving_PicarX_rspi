@@ -119,18 +119,22 @@ These are policies, not accuracy measures, so the classifier does not replace th
 
 ### 3.6 Questions in English
 
-The operator chat answers in the language of the question. A question of only one or two English words ("v006?") gets the language of the screens. The robot conversation is in Japanese only.
+The operator chat answers in the language of the question. A question of only one or two English words ("v006?") gets the language of the screens. A clear request in English, such as "Deploy v006", is answered in English even if it has only two words. The robot conversation is in Japanese only.
 
 | Part | For a question in English | Where (`python/src/operator_chat/`) |
 |---|---|---|
-| Stopping | Recognized by rules for English. "Stop!" and "Stop the car" stop the car; "How do I stop …?" and "Stop the training job" do not. When in doubt, it stops | `stop.py` |
+| Stopping | Recognized by rules for English. "Stop!" and "Stop the car" stop the car, and so do requests without the word stop, such as "Kill the motors" and "E-stop!". "How do I stop …?", "Can the car stop by itself?" and "Stop the training job" do not. When in doubt, it stops | `stop.py` |
 | Recorded values, and the buttons that open tools and the stage dialog | The question is turned into a short Japanese sentence that asks the same thing, and goes through the same rules as Japanese, because two sets of rules would drift apart. Long questions and questions with conditions are left to the LLM | `english.py` |
 | Fixed answers | The English is looked up in `src/i18n/en/chat.json`, with the Japanese in the code as the key (`say(...)`) | `language.py` |
 | Sources | The records are written out in English, and the search covers the English manual and the specifications in `docs/en`. With Japanese documents, NeuraCPU answered 0 of 4 questions | `src/facts/docs.py` |
 | Checking the answer | Numbers are checked as in Japanese. For names, only words in quotation marks or backticks and words shaped like commands or files are checked, not ordinary English words | `english.py` |
 | Checking "the documents do not say" | Gemini sometimes says this even when the documents give the steps. Only then, it is asked once more with the 4 closest passages. If it says the same again, that is the answer | `chat.py` |
 
-NeuraCPU's queries to the record tables (3.3) are used only for questions in Japanese.
+NeuraCPU's queries to the record tables (3.3) are also used for questions in English. There is one set of tables, columns and calculations: the AI is shown English names, and the query it picks is turned into the Japanese names and goes through the same checks and calculations (`query_english.py`). The instructions and answers for questions in Japanese do not change.
+
+NeuraCPU sometimes cites the wrong source even when its answer is right. For answers in English, the words and numbers of the answer are looked up in each source, and a number that does not fit is removed or replaced with the source that fits best (`supporting` in `english.py`). Gemini's source numbers are left as they are.
+
+Questions in English are measured with `uv run python -m src.chat_eval.english_questions` (runs only on this PC).
 
 ## 4. Tried and not adopted
 

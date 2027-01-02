@@ -34,7 +34,7 @@ from src.llm_factory import LLMFactory
 from src.metrics.turn_timing import report_llm
 from src.models import RobotStatus
 from src.neuracpu.ollama_model import NEURACPU_KEEP_ALIVE
-from src.operator_chat import english
+from src.operator_chat import english, query_english
 from src.operator_chat.exact import exact_answer, versions
 from src.operator_chat.language import answering_in, in_english, listed, say
 from src.operator_chat.proposals import (
@@ -46,6 +46,7 @@ from src.operator_chat.proposals import (
     propose,
 )
 from src.operator_chat.query import (
+    Query,
     fits_question,
     may_ask_records,
     parse_query,
@@ -290,6 +291,14 @@ def fit(text: str, question: str, limit: int) -> str:
     return "\n".join(lines[i] for i in sorted(kept)) if kept else text[:limit]
 
 
+def _read_query(reply: str, text: str) -> Optional[Query]:
+    """LLM が選んだ問い合わせ。質問から作られていない時は None"""
+    if in_english():
+        return query_english.read_query(reply, text)
+    query = parse_query(reply)
+    return query if query is not None and fits_question(query, text) else None
+
+
 def _quiet(stage: str) -> None:
     """経過を伝える先がない時"""
 
@@ -350,7 +359,7 @@ class OperatorChat:
         return LLMFactory.create_local(
             model=settings.neuracpu_model,
             temperature=0.0,
-            format=query_schema(),
+            format=query_english.query_schema() if in_english() else query_schema(),
             num_predict=QUERY_TOKENS,
             keep_alive=NEURACPU_KEEP_ALIVE,
         )
@@ -377,12 +386,17 @@ class OperatorChat:
             hello = HumanMessage(content="こんにちは")
             # 短い方から。途中で質問が来た時に待たせない
             steps = [(self._make_llm, PROMPT), (self._make_query_llm, query_prompt())]
-            if language == ENGLISH:  # 記録の表への問い合わせは、日本語の質問だけで使う
-                steps = [(self._make_llm, english.PROMPT)]
+            if language == ENGLISH:
+                steps = [
+                    (self._make_llm, english.PROMPT),
+                    (self._make_query_llm, query_english.query_prompt()),
+                ]
             for make, prompt in steps:
                 if self._local_asked:
                     return
-                make(LOCAL).invoke([SystemMessage(content=prompt), hello])
+                with answering_in(language):
+                    llm = make(LOCAL)
+                llm.invoke([SystemMessage(content=prompt), hello])
             self._local_used = time.monotonic()
         except Exception:
             pass
@@ -398,11 +412,13 @@ class OperatorChat:
         progress(STAGE_QUERY)
         try:
             llm = self._make_query_llm(LOCAL)
-            messages = [SystemMessage(content=query_prompt()), HumanMessage(content=text)]
-            query = parse_query(self._invoke(llm, messages, "query", LOCAL))
+            prompt = query_english.query_prompt() if in_english() else query_prompt()
+            asked = query_english.in_24_hours(text) if in_english() else text
+            messages = [SystemMessage(content=prompt), HumanMessage(content=asked)]
+            query = _read_query(self._invoke(llm, messages, "query", LOCAL), text)
         except Exception:
             return None  # 問い合わせを作れない時は、これまでどおり根拠を読ませて答える
-        if query is None or not fits_question(query, text):
+        if query is None:
             return None
         found = run_query(query, view)
         if found is None:
@@ -502,7 +518,8 @@ class OperatorChat:
             return _with_proposals(reply, proposals)
         # 前のやり取りに続く質問（「じゃあ v005 は？」）は、問い合わせにすると何を指すかを落とす
         ask_records = model == LOCAL and not history and os.environ.get(QUERY_ENV) != "0"
-        if ask_records and not in_english() and may_ask_records(text):
+        may_ask = query_english.may_ask_records if in_english() else may_ask_records
+        if ask_records and may_ask(text):
             found = self._query(text, view, progress)
             if found is not None:
                 return _with_proposals(found, proposals)
@@ -640,6 +657,8 @@ class OperatorChat:
                 "local_only": False,
             }
         doubtful = unsupported_numbers(reply, support)
+        if in_english():
+            doubtful += english.unsupported_amounts(reply, support)
         if doubtful:
             notes = [*notes, say("記録と資料で確かめられない数字があります: {0}", listed(doubtful))]
         known = _guide() in reply or _no_plans() in reply
@@ -652,7 +671,7 @@ class OperatorChat:
         return {
             "kind": "answer",
             "answer": CITATIONS.sub("", reply),
-            "sources": _sources(reply, evidence),
+            "sources": _sources(reply, evidence, text if model == LOCAL and in_english() else ""),
             "model": model,
             "notes": notes,
             "local_only": False,
@@ -699,7 +718,8 @@ _FOLLOWS = re.compile(
 
 def _follows(text: str) -> bool:
     if in_english():
-        return len(text.split()) <= 3 or bool(english.FOLLOWS.search(text))
+        plain = english.NOT_FOLLOWING.sub(" ", text)
+        return len(text.split()) <= 3 or bool(english.FOLLOWS.search(plain))
     return len(text) <= 12 or bool(_FOLLOWS.search(text))
 
 
@@ -759,14 +779,19 @@ def _without_local_only(history: Sequence[Dict[str, Any]]) -> List[Dict[str, Any
     return result
 
 
-def _sources(reply: str, evidence: Evidence) -> List[Dict[str, Any]]:
-    """返事に付いた番号の根拠。同じ画面は1つにする"""
+def _sources(reply: str, evidence: Evidence, check: str = "") -> List[Dict[str, Any]]:
+    """返事に付いた番号の根拠。同じ画面は1つにする。
+
+    `check`（英語の質問）があれば、番号の根拠が答えと合うかを確かめて選び直す
+    """
     if _guide() in reply:
         return [_guide_source()]
     found: Dict[str, Dict[str, Any]] = {}
-    for number in re.findall(r"\d+", " ".join(CITATIONS.findall(reply))):
-        index = int(number) - 1
-        if 0 <= index < len(evidence.passages):
-            passage = evidence.passages[index]
-            found.setdefault(passage.title, {"title": passage.title, "href": passage.href})
+    numbers = [int(n) - 1 for n in re.findall(r"\d+", " ".join(CITATIONS.findall(reply)))]
+    numbers = [i for i in numbers if 0 <= i < len(evidence.passages)]
+    if check and _no_plans() not in reply:
+        numbers = english.supporting(check, CITATIONS.sub("", reply), evidence.passages, numbers)
+    for index in numbers:
+        passage = evidence.passages[index]
+        found.setdefault(passage.title, {"title": passage.title, "href": passage.href})
     return list(found.values())
