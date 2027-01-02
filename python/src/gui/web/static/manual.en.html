@@ -15,7 +15,7 @@
     <tbody>
       <tr><td>Open Control Center</td><td><code>cd python</code>, then <code>uv run python -m src.gui.web</code>. The browser opens by itself (<code>http://127.0.0.1:8765/</code>)</td></tr>
       <tr><td>Open it from the launcher (Qt)</td><td>Run <code>uv run python -m src.gui.launcher</code> and press “Manage records and models (Control Center)” at the top. The four buttons at the top open the windows you use most; to find another tool, type a word in the “Find a tool” box. When a tool ends, the log at the bottom shows ✓ (finished) or ✗ (stopped partway)</td></tr>
-      <tr><td>Change the language of the screens (Japanese / English)</td><td>“日本語に切り替え” at the bottom of the sidebar, or “日本語” at the top right of the launcher. The choice is kept on this PC, and other windows change the next time you open them. Conversations, chat answers, tool output and your own notes are shown in the language they were written in</td></tr>
+      <tr><td>Change the language of the screens (Japanese / English)</td><td>“日本語” at the top right of Control Center or the launcher. The choice is kept on this PC, and other windows change the next time you open them. Conversations, chat answers, tool output and your own notes are shown in the language they were written in</td></tr>
       <tr><td>Quit</td><td>Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the terminal you started it from. If you opened it from the launcher, it ends when you close the launcher</td></tr>
     </tbody>
   </table>
@@ -23,7 +23,7 @@
 
   <h3 id="start-safety">Safety rules</h3>
   <ul>
-    <li>You can press <span class="kbd-red">■ Emergency stop</span> at the top right from any page. It sends an emergency stop to the Pi and also stops any running driving job. Until you release it, the Pi refuses to drive (the car does not move). While it is active, “Release stop” appears to its left.</li>
+    <li>You can press <span class="kbd-red">■ Stop</span> at the top right from any page. It sends an emergency stop to the Pi and also stops any running driving job. Until you release it, the Pi refuses to drive (the car does not move). While it is active, “Release stop” appears to its left.</li>
     <li>A tool marked <span class="badge moves">Moves the car</span> cannot be started until you tick the safety check. Before you start it, make sure that there are no people, objects or drops nearby and that you can press the emergency stop at once.</li>
     <li>To stop a job that moves the car, use “■ Stop the car and end” on the job's page. It sends a stop to the Pi before it ends the process on the PC. <em>This matters because autonomous driving on the Pi continues even if the PC process ends</em>.</li>
   </ul>
@@ -164,7 +164,7 @@
   <ul>
     <li><b>Buttons that open a page</b>: if you ask for something or how to do it, such as “put v006 through the gate test”, “approve v007” or “how do I send it to the Pi?”, a button appears under the answer that opens the tool's start dialog or the stage dialog with the values filled in. It only opens the dialog; you press Start or Save. The checks in the dialog (such as the one before the car moves) are the same as always</li>
     <li><b>What it cannot do</b>: the chat does not start tools, change stages or deploy by itself. For asking the car to move, what the camera sees, or small talk, talk to PiCar-X in the Talk and drive manually window</li>
-    <li><b>Stopping the car</b>: send 「止めて」 (stop) or 「車を止めて」 (stop the car) to stop the car just like “Emergency stop” at the top of the page. You can send it while waiting for an earlier answer. <em>In a hurry, the “Emergency stop” button is faster and more reliable</em></li>
+    <li><b>Stopping the car</b>: send 「止めて」 (stop) or 「車を止めて」 (stop the car) to stop the car just like “■ Stop” at the top of the page. You can send it while waiting for an earlier answer. <em>In a hurry, the “■ Stop” button is faster and more reliable</em></li>
     <li><b>AI</b>: “Gemini Flash-Lite” sends your question, the conversation so far, the recorded values used in the answer and excerpts of the manual and specification to Gemini. It does not send images, audio, logs, file locations or place names. “NeuraCPU” is an AI that runs on the PC's CPU and sends nothing out, but each answer takes about 30 seconds and it makes more mistakes. When Gemini's usage limit is reached, NeuraCPU answers instead, and the answer says so</li>
     <li><b>Numbers and names</b>: a question about one recorded value, such as how many runs there are, is answered at once from the records without AI. If any other answer contains a number or name that the records and documents cannot confirm, you see a warning and the closest sentence in the documents. Check the source page before an important decision</li>
     <li><b>While you wait</b>: the chat shows what it is doing (finding sources, writing the answer with Gemini or NeuraCPU, checking the answer against the sources) and the seconds so far. NeuraCPU runs on the PC's CPU and can take about a minute. When you choose NeuraCPU, it starts loading in the background; if you wait 30–40 seconds before asking, the first answer comes faster. An answer is shown in full after it has been checked.</li>

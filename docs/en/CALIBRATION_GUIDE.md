@@ -6,7 +6,7 @@ Created: 2026-12-31. A procedure for fixing, by measurement, a small car that do
 - **Chapter 8 holds values for PiCar-X only.** Do not copy them to another car
 - The procedure was written from experience with one PiCar-X. It has not been tried on another car
 - **To look for a cause from a symptom**, use “Machine & calibration” in the Control Center or `uv run python -m src.e2e.calibration.causes`. The knowledge is in `python/configs/causes.toml`, with the machine on which each item was confirmed
-- Screen names are given as they appear in English. The screens open in Japanese at first; switch them with the button at the bottom left of the Control Center or at the top right of the launcher
+- Screen names are given as they appear in English. The screens open in Japanese at first; switch them with the button at the top right of the Control Center or the launcher
 
 ## 1. What matters most
 

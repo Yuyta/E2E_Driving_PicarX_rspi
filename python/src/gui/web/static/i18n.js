@@ -40,4 +40,5 @@ if (tr.language !== "ja") {
 // 切り替えのボタンは、今の言葉が読めない人のためにあるので、切り替えた後の言葉で書く
 const languageButton = document.getElementById("language-toggle");
 languageButton.lang = tr.language === "ja" ? "en" : "ja";
-languageButton.textContent = tr.language === "ja" ? "Switch to English" : "日本語に切り替え";
+languageButton.title = tr.language === "ja" ? "Switch to English" : "日本語に切り替え";
+/** @type {HTMLElement} */ (languageButton.querySelector("span")).textContent = tr.language === "ja" ? "English" : "日本語";
