@@ -30,6 +30,8 @@ PROMPT = (
     f'answer only "{NO_PLANS}"\n'
     "- If asked what to do or what comes next, give the records that help to decide (test results, "
     "things to check). The user makes the decision\n"
+    '- "How do I ..." and "Show me how to ..." ask for the steps. Give the steps from the '
+    "documents even if the records show nothing to do it on right now\n"
     "- Answer the question in the first sentence, in plain and short English. Use a table or a "
     "list only for comparisons or many items\n"
     "- Put the number of the source you used at the end of the sentence, like [1]\n"
@@ -51,6 +53,14 @@ ANSWER_HERE = (
     "This question belongs to this chat (the chat of Control Center). Do not send the user to the "
     "conversation window; answer from the sources. If they do not say, answer "
     '"The records and documents do not say."'
+)
+# 資料に答えがあるのに、時々「書いていない」と答える。その時だけ、近い資料に絞って聞き直す
+NOT_FOUND = re.compile(r"^\W*the records and documents do not say\b", re.I)
+LOOK_AGAIN = (
+    "Look again. These are the passages closest to the question:\n\n{0}\n\n"
+    "If they tell how to do it or answer it even in part, answer from them and cite the numbers. "
+    'If they really do not, answer only "The records and documents do not say."\n\n'
+    "# Question\n{1}"
 )
 FOLLOWS = re.compile(
     r"\b(?:it|its|that|this|those|these|them|they|then|there|more|another|else|same|instead|"
@@ -414,11 +424,16 @@ _NAME = re.compile(r"(?<![\w/.-])(?:[\w-]+[./_])+[\w-]+|--[\w-]+|\b[A-Z][A-Z0-9]
 def ungrounded_names(answer: str, support: str) -> List[str]:
     """答えにあって根拠にない、画面、コマンド、ファイルの名前（日本語は answer_checks.py）"""
     found = re.sub(r"\s+", "", support).lower()
-    names = ["".join(groups) for groups in _QUOTED.findall(answer)]
+    quoted = _QUOTED.findall(answer)
+    names = ["".join(groups) for groups in quoted]
+    commands = {code for code, *_ in quoted if code}
     names += [m.group() for m in _NAME.finditer(_QUOTED.sub(" ", answer))]
     missing = []
     for name in dict.fromkeys(names):
         plain = re.sub(r"\s+", "", name).lower().strip(".,")
+        # 資料のコマンドから、途中の引数（--host など）を省いて書くことがある
+        if name in commands and all(word.lower() in found for word in name.split()):
+            continue
         if re.search(r"[a-z]", plain) and plain not in found and plain not in ("e.g", "i.e"):
             missing.append(name)
     return missing

@@ -62,6 +62,7 @@ CLOUD, LOCAL = "gemini", "local"
 CLOUD_TALK, CLOUD_REPLY = 12000, 2000
 LOCAL_TALK, LOCAL_REPLY = 700, 160
 CLOUD_DOCS, CLOUD_TALK_DOCS = 16, 5
+CLOSEST_DOCS = 4  # 「書いていない」と答えた時に、もう一度読ませる数
 # CPU では読ませる量がそのまま待ち時間になるので、関係のあるものだけを渡す。350 文字に縮めると、
 # 答えの語は根拠に残るのに、資料の質問の正解が 43/54 から 39/54 に減った（2026-12-22）
 LOCAL_RECORDS, LOCAL_DOCS, LOCAL_CHARS = 2, 3, 450
@@ -536,6 +537,12 @@ class OperatorChat:
         found += docs.search(query, LOCAL_DOCS)
         return Evidence([p._replace(text=fit(p.text, query, _chars(LOCAL_CHARS))) for p in found])
 
+    def _closest(self, query: str, evidence: Evidence) -> str:
+        """質問にいちばん近い資料。番号は、初めに渡した根拠と同じにする"""
+        found = self._english_docs.search(query, CLOSEST_DOCS)
+        rows = enumerate(evidence.passages, 1)
+        return "\n\n".join(f"[{i}] {p.title}\n{p.text}" for i, p in rows if p in found)
+
     def _answer(
         self,
         text: str,
@@ -607,6 +614,13 @@ class OperatorChat:
             )
             progress(_writing(model, retry=True))
             reply = self._invoke(self._make_llm(model), messages, "retry", model).strip()
+        if model != LOCAL and in_english() and english.NOT_FOUND.search(reply):
+            closest = self._closest(query, evidence)
+            if closest:
+                messages.append(AIMessage(content=reply))
+                messages.append(HumanMessage(content=english.LOOK_AGAIN.format(closest, text)))
+                progress(_writing(model, retry=True))
+                reply = self._invoke(self._make_llm(model), messages, "retry", model).strip()
         if not reply:
             raise ValueError("返事が空でした")
         progress(STAGE_CHECK)

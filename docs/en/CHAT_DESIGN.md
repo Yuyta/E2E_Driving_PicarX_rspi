@@ -128,6 +128,7 @@ The operator chat answers in the language of the question. A question of only on
 | Fixed answers | The English is looked up in `src/i18n/en/chat.json`, with the Japanese in the code as the key (`say(...)`) | `language.py` |
 | Sources | The records are written out in English, and the search covers the English manual and the specifications in `docs/en`. With Japanese documents, NeuraCPU answered 0 of 4 questions | `src/facts/docs.py` |
 | Checking the answer | Numbers are checked as in Japanese. For names, only words in quotation marks or backticks and words shaped like commands or files are checked, not ordinary English words | `english.py` |
+| Checking "the documents do not say" | Gemini sometimes says this even when the documents give the steps. Only then, it is asked once more with the 4 closest passages. If it says the same again, that is the answer | `chat.py` |
 
 NeuraCPU's queries to the record tables (3.3) are used only for questions in Japanese.
 

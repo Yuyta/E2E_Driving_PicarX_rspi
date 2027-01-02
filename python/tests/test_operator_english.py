@@ -47,7 +47,7 @@ class Replies:
         self.texts, self.seen = list(texts), []
 
     def invoke(self, messages):
-        self.seen.append(messages)
+        self.seen.append(list(messages))
         return AIMessage(content=self.texts.pop(0))
 
 
@@ -217,6 +217,36 @@ def test_a_question_sent_back_to_the_robot_is_asked_again():
         "Open the model page."
     )
     assert llm.seen[1][-1].content == english.ANSWER_HERE
+
+
+NOT_SAID = "The records and documents do not say."
+
+
+def test_an_answer_of_not_written_is_checked_once_more():
+    made, llm = chat(NOT_SAID, "Press “Stop” on the job's page.")
+    reply = made.ask("Show me how to stop the training job")
+    assert reply["answer"] == "Press “Stop” on the job's page."
+    again = llm.seen[1][-1].content
+    assert "To stop a job that is running" in again and len(again) < len(llm.seen[0][-1].content)
+    number = again.split("[")[1].split("]")[0]
+    assert f"[{number}] Manual" in llm.seen[0][1].content  # 根拠の番号は変わらない
+
+    made, llm = chat(NOT_SAID, NOT_SAID)  # 本当にない時は、そのまま伝える
+    assert made.ask("What color is the box it came in?")["answer"] == NOT_SAID
+    assert len(llm.seen) == 2
+
+
+def test_the_ai_on_this_computer_is_not_asked_twice():
+    made, llm = chat(NOT_SAID)
+    made.ask("Show me how to stop the training job", model=LOCAL)
+    assert len(llm.seen) == 1
+
+
+def test_a_command_without_its_middle_arguments_is_not_doubted():
+    support = "uv run python -m src.e2e.deploy.pi --host pi@<host> pull-runs"
+    command = "`uv run python -m src.e2e.deploy.pi pull-runs`"
+    assert english.ungrounded_names(f"Run {command}.", support) == []
+    assert english.ungrounded_names("Run `uv run python -m src.magic`.", support)
 
 
 def test_plans_are_not_read_in_english():
