@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
 
+from src.operator_chat.language import listed, say, shown
 from src.workflows import WORKFLOWS, Workflow
 
 # 頼み、やり方の質問。「比べて」「教えて」だけは、チャットが答える頼みなので入れない
@@ -172,7 +173,7 @@ def _stage(text: str, catalog: Dict[str, Any]) -> Optional[Proposal]:
         return None
     for stage, words in _STAGE_WORDS:
         if re.search(words, text):
-            label = f"{named[0]} の採否の画面を開く"
+            label = say("{0} の採否の画面を開く", named[0])
             return Proposal("stage", label, version=named[0], stage=stage)
     return None
 
@@ -192,7 +193,12 @@ def propose(text: str, catalog: Dict[str, Any]) -> List[Proposal]:
     best = max(length for length, _ in scored)
     chosen = [w for length, w in scored if length == best][:MAX_PROPOSALS]
     return [
-        Proposal("launch", f"「{w.title}」の起動の画面を開く", w.id, _args(w, text, catalog))
+        Proposal(
+            "launch",
+            say("「{0}」の起動の画面を開く", shown(w.title)),
+            w.id,
+            _args(w, text, catalog),
+        )
         for w in chosen
     ]
 
@@ -211,10 +217,10 @@ def missing_version_answer(text: str, catalog: Dict[str, Any]) -> Optional[str]:
     named = list(dict.fromkeys(_VERSION.findall(text)))
     if not named or any(version in versions for version in named):
         return None
-    known = "モデルの記録はまだありません。"
+    known = say("モデルの記録はまだありません。")
     if versions:
-        known = f"今ある版は {'、'.join(versions)} です。"
-    return f"{'、'.join(named)} は記録にないので、採否を変えられません。{known}"
+        known = say("今ある版は {0} です。", listed(versions))
+    return say("{0} は記録にないので、採否を変えられません。{1}", listed(named), known)
 
 
 def asks_how(text: str) -> bool:
@@ -226,14 +232,16 @@ def proposal_answer(proposals: Sequence[Proposal]) -> str:
     """LLM の答えが使えない時の、ボタンの説明の文"""
     first = proposals[0]
     if first.kind == "stage":
-        return (
-            f"{first.version} の採否は、下のボタンで開く画面で変えられます。"
-            "理由を書いてから、保存を押してください。"
+        return say(
+            "{0} の採否は、下のボタンで開く画面で変えられます。"
+            "理由を書いてから、保存を押してください。",
+            first.version,
         )
     title = next((w.title for w in WORKFLOWS if w.id == first.workflow), first.workflow)
-    return (
-        f"「{title}」は Control Center のツールで行います。下のボタンで起動の画面を開けます。"
-        "引数を確かめてから、起動を押してください。"
+    return say(
+        "「{0}」は Control Center のツールで行います。下のボタンで起動の画面を開けます。"
+        "引数を確かめてから、起動を押してください。",
+        shown(title),
     )
 
 
@@ -241,9 +249,10 @@ def note_for_llm(proposals: Sequence[Proposal]) -> str:
     """LLM に伝える、画面が付けるボタン。引数（パス）は送らず、ツールの名前だけにする"""
     if not proposals:
         return ""
-    names = "、".join(p.label for p in proposals)
-    return (
-        f"# この返事の下に画面が付けるボタン\n{names}\n"
+    names = listed(p.label for p in proposals)
+    return say(
+        "# この返事の下に画面が付けるボタン\n{0}\n"
         "ボタンは画面を開くだけで、押して実行するのは利用者です。この節は書き写さず、"
-        "質問に答えてください。"
+        "質問に答えてください。",
+        names,
     )

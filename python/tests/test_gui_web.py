@@ -496,7 +496,8 @@ class FakeChat:
         self.asked, self.error = [], error
         self.stage, self.release = stage, release  # 答えの途中で止まって、経過を見せる
 
-    def ask(self, text, history, model, progress=lambda stage: None):
+    def ask(self, text, history, model, progress=lambda stage: None, screen="ja"):
+        self.screen = screen
         self.asked.append((text, history, model))
         if self.stage:
             progress(self.stage)
@@ -622,7 +623,7 @@ def test_only_the_model_on_this_computer_is_warmed_up(running):
     app, port, _ = running
     warmed = threading.Event()
     app._chat = FakeChat()
-    app._chat.warm_up = warmed.set
+    app._chat.warm_up = lambda language: warmed.set()
     status, data = request(port, "POST", "/api/chat/warm", {"model": "gemini"})
     assert status == 200 and json.loads(data) == {"warming": False} and not warmed.is_set()
     status, data = request(port, "POST", "/api/chat/warm", {"model": "local"})
