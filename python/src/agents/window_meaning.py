@@ -24,7 +24,7 @@ from src.neuracpu.client import EMBED_TIMEOUT_SEC
 
 DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "neuracpu"
 CACHE_FILE = DATA_DIR / "window_examples.npz"
-# 線形の判定の正則化。値は例文の中の交差検証で選んだ（docs/CHAT_RESPONSIBILITY_PLAN.md）
+# 線形の判定の正則化。値は例文の中の交差検証で選んだ（docs/ja/CHAT_DESIGN.md）
 RIDGE = 1.0
 KEEP = 256
 

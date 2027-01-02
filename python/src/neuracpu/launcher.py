@@ -89,7 +89,7 @@ class LocalLauncher:
             "--owner-pid",
             str(os.getpid()),
             # 全部の CPU を使うより、索引作りも、PC の中の AI と重なった時の埋め込みも速い
-            # （2026-12-23 計測。docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.16）
+            # （2026-12-23 計測）
             "--batch-threads",
             "auto",
             uv=uv,

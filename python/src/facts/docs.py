@@ -20,7 +20,7 @@ from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 MANUAL = PYTHON_DIR / "src" / "gui" / "web" / "static" / "manual.html"
 KNOWLEDGE = PYTHON_DIR / "src" / "agents" / "knowledge"
-SPECIFICATIONS = PYTHON_DIR.parent / "docs"
+SPECIFICATIONS = PYTHON_DIR.parent / "docs" / "ja"
 DOCUMENTS: Tuple[Tuple[str, Path], ...] = (
     ("操作マニュアル", MANUAL),
     ("画面の説明", KNOWLEDGE / "picarx_screens.md"),

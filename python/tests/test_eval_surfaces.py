@@ -53,10 +53,16 @@ def test_both_windows_have_questions_for_everything_in_the_scope():
     assert max(texts.values()) == 1
 
 
-def test_the_plan_document_has_the_same_scope():
-    plan = Path(__file__).parents[2] / "docs" / "CHAT_RESPONSIBILITY_PLAN.md"
+@pytest.mark.parametrize(
+    "language, words",
+    [
+        ("ja", {"answer": "答える", "guide": "案内する"}),
+        ("en", {"answer": "answers", "guide": "redirects"}),
+    ],
+)
+def test_the_design_document_has_the_same_scope(language, words):
+    plan = Path(__file__).parents[2] / "docs" / language / "CHAT_DESIGN.md"
     rows = re.findall(r"^\| `(\w+)` \|[^|]*\| (\S+) \| (\S+) \|$", plan.read_text("utf-8"), re.M)
-    words = {"answer": "答える", "guide": "案内する"}
     assert {t: (r, o) for t, r, o in rows} == {
         topic: (words[robot], words[operator]) for topic, (_, robot, operator) in SCOPE.items()
     }

@@ -788,7 +788,7 @@ class ResearchAgent(LocalAgent):
         return message_text(await self._answer_llm.ainvoke(messages)).strip()
 
     async def _answer(self, result: SearchResult, question: str) -> Reply:
-        # 答えが他の画面の説明にあるなら、統合チャットの担当（docs/CHAT_RESPONSIBILITY_PLAN.md）
+        # 答えが他の画面の説明にあるなら、統合チャットの担当（docs/ja/CHAT_DESIGN.md）
         if result.kind == "local" and found_in_other_window(question, result.sources):
             self.last_action = "guide"
             return Reply(GUIDE, GUIDE)

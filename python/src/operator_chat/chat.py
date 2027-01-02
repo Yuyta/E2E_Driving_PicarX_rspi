@@ -1,6 +1,6 @@
 """統合チャット（Control Center）。開発と運用を手伝う係として、記録と資料だけを根拠に答える。
 
-設計は docs/CHAT_RESPONSIBILITY_PLAN.md。ロボットとの会話（PiCar-X 本人）とは別の窓口にする。
+設計は docs/ja/CHAT_DESIGN.md。ロボットとの会話（PiCar-X 本人）とは別の窓口にする。
 
 - 自分では何も実行しない。車を動かすツールも、ジョブの起動や採否の変更の道も持たない
 - 頼みとやり方の質問には、ツールの起動や採否の画面を値を入れて開くボタンを付ける（v1、
@@ -66,7 +66,7 @@ NEAR_CHARS = 200
 NEAR_NOTE = "資料でいちばん近い記述: "
 
 GUIDE = "それは、会話・手動操作の画面で PiCar-X に話しかけてください。"
-NO_PLANS = "開発の予定には答えません。docs/ROADMAP.md を見てください。"
+NO_PLANS = "開発の予定には答えません。docs/ja/ROADMAP.md を見てください。"
 NO_ANSWER = "うまく答えられませんでした。聞き方を変えてみてください。"
 GUIDE_SOURCE = {"title": "会話・手動操作の使い方", "href": "#/manual?s=gui-app"}
 # 答えを待つ間に画面に出す、今していること（`ask` の progress に渡す）
@@ -356,7 +356,7 @@ class OperatorChat:
         """記録の数字の質問なら、LLM が選んだ問い合わせでコードが答える（段3）。迷う時は None
 
         LLM に記録の行を読ませて数を書かせると、別の行や欄の値を書き、数え間違えた
-        （docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.5）。値と計算は記録から出す
+        （docs/ja/CHAT_DESIGN.md の 3.3）。値と計算は記録から出す
         """
         progress(STAGE_QUERY)
         try:

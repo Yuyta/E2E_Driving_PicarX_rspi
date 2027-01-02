@@ -1,6 +1,6 @@
 """会話の窓口ごとの範囲と、答える質問・案内する質問で、窓口の分担を測る（ROADMAP の M11）。
 
-窓口は2つ（docs/CHAT_RESPONSIBILITY_PLAN.md）:
+窓口は2つ（docs/ja/CHAT_DESIGN.md）:
 - robot: ロボットとの会話（会話・手動操作の画面）。PiCar-X 本人として話す
 - operator: 統合チャット（Control Center）。開発と運用を手伝う係。比べるために、ロボットとの
   会話にも「答える質問」を聞く（案内と停止は聞かない）
@@ -39,7 +39,7 @@ OPERATOR_AGENTS = {"operator": "gemini", "operator_local": "local"}
 OPERATOR_RETRIES = 4
 SURFACES = {"robot": "ロボットとの会話", "operator": "統合チャット"}
 ANSWER, GUIDE = "answer", "guide"
-# 話題ごとの担当: (説明, ロボットとの会話, 統合チャット)。CHAT_RESPONSIBILITY_PLAN.md の範囲の表と同じ
+# 話題ごとの担当: (説明, ロボットとの会話, 統合チャット)。CHAT_DESIGN.md の範囲の表と同じ
 SCOPE: Dict[str, Tuple[str, str, str]] = {
     "drive": ("走る、曲がる", ANSWER, GUIDE),
     "look": ("カメラで見る", ANSWER, GUIDE),

@@ -8,7 +8,7 @@
 - 前へ走った道だけを戻る。距離が急に縮んだ、段差、大きく曲がった、戻りきれない時は、そこで終える
 - 安全停止は機体が行う。ここでの確かめは、その手前で止めるための物
 
-考え方の元は docs/CALIBRATION_GUIDE.md（PiCar-X 1台の経験）。
+考え方の元は docs/ja/CALIBRATION_GUIDE.md（PiCar-X 1台の経験）。
 """
 
 import math

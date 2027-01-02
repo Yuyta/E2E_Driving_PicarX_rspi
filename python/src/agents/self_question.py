@@ -114,7 +114,7 @@ def new_words(question: str, answer: str, sources: Iterable[str]) -> list[str]:
     ]
 
 
-# PC の中の AI に、返事が根拠から言えるかを聞く（docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.10）。
+# PC の中の AI に、返事が根拠から言えるかを聞く（docs/ja/CHAT_DESIGN.md の 3.4）。
 # 文字の重なりより、根拠から言える返事を多く通し、言えない返事を多く止めた
 CHECK_ENV = "PICARX_MODEL_CHECK"  # "0" で止めて、文字の重なりだけで確かめる
 CHECK_SECONDS = 8.0  # これより遅い時（モデルの読み込み中など）は、文字の重なりで確かめる

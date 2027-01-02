@@ -1,4 +1,4 @@
-"""発言の担当（種類）を、1つの判定器で決める（docs/CHAT_IMPROVEMENT_RESEARCH.md の 3.1、段1・段2）。
+"""発言の担当（種類）を、1つの判定器で決める（docs/ja/CHAT_DESIGN.md の 3.1）。
 
 段1: 各ターンで種類の名前と自信の差（1番と2番の点数の差）を応答時間の記録に残す。
 発言の文は残さない。
@@ -46,7 +46,7 @@ MEANING_WEIGHT = 1.0
 MAX_ERROR = 0.05
 FOLDS = 5
 # 自信があっても任せない種類。走行の語があると、頼みでなくても走行と停止を選んだ
-# （走行の語の封をした組で 16/25。docs/CHAT_IMPROVEMENT_RESEARCH.md の 5.3）
+# （走行の語の封をした組で 16/25。docs/ja/CHAT_DESIGN.md の 3.1）
 NEVER = ("drive", "stop")
 # 0 にすると段2を止め、記録だけに戻す（評価で前後を比べる時と、困った時に戻すため）
 DECIDES_ENV = "PICARX_INTENT_DECIDES"

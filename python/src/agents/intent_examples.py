@@ -1,6 +1,6 @@
 """発言の担当を1つの判定器で見分けるための、種類つきの例文（intent_judge.py が使う）。
 
-今は記録だけに使う（docs/CHAT_IMPROVEMENT_RESEARCH.md の段1）。返事は今までどおり規則で決め、
+今は記録だけに使う（docs/ja/CHAT_DESIGN.md の 3.1）。返事は今までどおり規則で決め、
 この判定の結果は応答時間の記録に種類の名前だけを残す。
 
 - 統合チャットの担当とこの車の作りは、今の例文（window_examples.py、self_examples.py）をそのまま使う

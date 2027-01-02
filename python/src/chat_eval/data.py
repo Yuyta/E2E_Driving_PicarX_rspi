@@ -8,7 +8,7 @@ expect が空のリストの質問は資料に答えがない。資料にない�
 NeuraCPU 自身の例の資料の質問は NeuraCPU のリポジトリ（qa_data.py）にある。
 
 NeuraCPU のベンチマークを PiCar-X の条件で測る時は、質問と PiCar-X の指示を書き出して渡す
-（NeuraCPU の既定の指示は特定のアプリの人格を持たない。説明は docs/APPLICATION_SPECIFICATION.md の §3.10）:
+（NeuraCPU の既定の指示は特定のアプリの人格を持たない。説明は docs/ja/APPLICATION_SPECIFICATION.md の §3.10）:
 
     uv run python -m src.chat_eval.data --write-qa picarx_qa.json
         --write-system picarx_answer.txt --write-agent-system picarx_agent.txt

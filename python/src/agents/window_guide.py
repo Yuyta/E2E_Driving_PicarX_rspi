@@ -1,6 +1,6 @@
 """ロボットとの会話の担当外の質問に、統合チャット（Control Center のチャット）を案内する。
 
-担当の表は docs/CHAT_RESPONSIBILITY_PLAN.md（他の画面の使い方、モデルとデータの管理、今の仕様）。
+担当の表は docs/ja/CHAT_DESIGN.md（他の画面の使い方、モデルとデータの管理、今の仕様）。
 どのモデルの Agent も、場所の話と学習状況の話の後、LLM の前にここを通る。
 
 - 案内するのは、はっきり担当外と分かる質問と頼みだけ。迷うものは今までどおり LLM が答える
@@ -63,7 +63,7 @@ def for_this_window(text: str) -> bool:
 # 文字の1〜3つ組が、どちらの窓口の例文に多いかを足し合わせる（単純ベイズ）。LLM も検索も使わない
 _SIZES = (1, 2, 3)
 _SMOOTHING = 0.3
-# 値の決め方は docs/CHAT_RESPONSIBILITY_PLAN.md。例文だけの交差検証で選んだ
+# 値の決め方は docs/ja/CHAT_DESIGN.md。例文だけの交差検証で選んだ
 SURE = 2.5  # 超えたら、LLM を呼ばずに案内する
 MAYBE = 0.0  # 超えた質問に、LLM がこの車や開発の話を根拠なしで答えたら、作り話とみなす
 LIKELY = 1.0  # 超えたら、LLM が根拠なしで答えようとした時に案内する
