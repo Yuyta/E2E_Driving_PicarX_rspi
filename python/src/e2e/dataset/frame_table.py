@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
+    from ...i18n import tr
     from ..intent import INTENT_ANY
     from .annotations import AnnotationStore
     from .labels import (
@@ -37,6 +38,7 @@ except ImportError:
         turn_intents,
     )
     from src.e2e.intent import INTENT_ANY
+    from src.i18n import tr
 
 
 @dataclass(frozen=True)
@@ -50,47 +52,47 @@ class Column:
 
 
 COLUMNS: Tuple[Column, ...] = (
-    Column("session", "セッション", "cat"),
-    Column("index", "番号", "num"),
-    Column("time_s", "経過秒", "num"),
-    Column("warnings", "注意", "cat"),
-    Column("tags", "タグ", "cat"),
-    Column("training", "学習", "cat"),
-    Column("motion", "動き", "cat"),
-    Column("steering_deg", "舵角°", "num"),
-    Column("direction", "向き", "cat"),
-    Column("intent", "意図(学習)", "cat"),
-    Column("distance_cm", "距離cm", "num"),
-    Column("blocked", "塞がり", "cat"),
-    Column("overrides", "手作業", "cat"),
-    Column("note", "メモ", "cat"),
-    Column("source", "種類", "cat", False),
-    Column("collector", "収集", "cat", False),
-    Column("speed", "速度", "num", False),
-    Column("intent_recorded", "意図(記録)", "cat", False),
-    Column("policy_state", "走行状態", "cat", False),
-    Column("motion_flags", "食い違い", "cat", False),
-    Column("battery_v", "電池V", "num", False),
-    Column("floor_min", "床の最小", "num", False),
-    Column("frame", "画像", "cat", False),
+    Column("session", tr("セッション"), "cat"),
+    Column("index", tr("番号"), "num"),
+    Column("time_s", tr("経過秒"), "num"),
+    Column("warnings", tr("注意"), "cat"),
+    Column("tags", tr("タグ"), "cat"),
+    Column("training", tr("学習"), "cat"),
+    Column("motion", tr("動き"), "cat"),
+    Column("steering_deg", tr("舵角°"), "num"),
+    Column("direction", tr("向き"), "cat"),
+    Column("intent", tr("意図(学習)"), "cat"),
+    Column("distance_cm", tr("距離cm"), "num"),
+    Column("blocked", tr("塞がり"), "cat"),
+    Column("overrides", tr("手作業"), "cat"),
+    Column("note", tr("メモ"), "cat"),
+    Column("source", tr("種類"), "cat", False),
+    Column("collector", tr("収集"), "cat", False),
+    Column("speed", tr("速度"), "num", False),
+    Column("intent_recorded", tr("意図(記録)"), "cat", False),
+    Column("policy_state", tr("走行状態"), "cat", False),
+    Column("motion_flags", tr("食い違い"), "cat", False),
+    Column("battery_v", tr("電池V"), "num", False),
+    Column("floor_min", tr("床の最小"), "num", False),
+    Column("frame", tr("画像"), "cat", False),
 )
 COLUMN_BY_KEY = {c.key: c for c in COLUMNS}
 # 1つのフレームに複数の値がある列（カンマ区切り）
 MULTI_VALUE_KEYS = ("tags", "overrides", "motion_flags", "warnings")
 
-USED = "使う"
-EXCLUDED_BY_HAND = "除外(手作業)"
-EXCLUDED_STOPPED = "止まっている"
-EXCLUDED_MISMATCH = "動きの食い違い"
-EXCLUDED_FLAG = "除外(記録)"
+USED = tr("使う")
+EXCLUDED_BY_HAND = tr("除外(手作業)")
+EXCLUDED_STOPPED = tr("止まっている")
+EXCLUDED_MISMATCH = tr("動きの食い違い")
+EXCLUDED_FLAG = tr("除外(記録)")
 
 # 怪しいフレームの印（`warnings_of`）。学習から自動で外すものではなく、人が確かめる手がかり
-WARN_MISMATCH = "動きの食い違い"
-WARN_STUCK = "引っかかり"
-WARN_AGAINST_INTENT = "意図と逆の舵"
-WARN_TURN_IN_CLEAR = "空いているのに曲がる"
-WARN_STRAIGHT_NEAR = "近いのに直進"
-WARN_JUMP = "舵の急変"
+WARN_MISMATCH = tr("動きの食い違い")
+WARN_STUCK = tr("引っかかり")
+WARN_AGAINST_INTENT = tr("意図と逆の舵")
+WARN_TURN_IN_CLEAR = tr("空いているのに曲がる")
+WARN_STRAIGHT_NEAR = tr("近いのに直進")
+WARN_JUMP = tr("舵の急変")
 # 意図が any で前が空いているのに、これより大きく切っている（約17°）。2026-11-16 の介入の修正は、
 # 左へ寄る車を戻すために、空いていても右へ 20〜30° 切っていた
 TURN_IN_CLEAR = 0.5
@@ -121,10 +123,10 @@ class Settings:
 
 def direction_of(steering: float) -> str:
     if steering < -STRAIGHT_LIMIT:
-        return "左"
+        return tr("左")
     if steering > STRAIGHT_LIMIT:
-        return "右"
-    return "まっすぐ"
+        return tr("右")
+    return tr("まっすぐ")
 
 
 def motion_of(record: Dict[str, Any]) -> str:
@@ -133,13 +135,13 @@ def motion_of(record: Dict[str, Any]) -> str:
     if speed is None:
         speed = record.get("throttle", record.get("speed"))
     if speed is None:
-        return "不明"
+        return tr("不明")
     speed = float(speed)
     if speed > 0:
-        return "前進"
+        return tr("前進")
     if speed < 0:
-        return "後退"
-    return "停止"
+        return tr("後退")
+    return tr("停止")
 
 
 def warnings_of(
@@ -155,7 +157,7 @@ def warnings_of(
         found.append(WARN_STUCK)
     if any(f != "no_motion" for f in flags):
         found.append(WARN_MISMATCH)
-    if motion_of(record) != "前進":
+    if motion_of(record) != tr("前進"):
         return found
     steering = float(record.get("steering", 0.0))
     if (intent == "left" and steering > STRAIGHT_LIMIT) or (
@@ -171,7 +173,7 @@ def warnings_of(
         and abs(steering) <= STRAIGHT_LIMIT
     ):
         found.append(WARN_STRAIGHT_NEAR)
-    if previous is not None and motion_of(previous) == "前進":
+    if previous is not None and motion_of(previous) == tr("前進"):
         if abs(steering - float(previous.get("steering", 0.0))) >= STEERING_JUMP:
             found.append(WARN_JUMP)
     return found
@@ -179,10 +181,10 @@ def warnings_of(
 
 def blocked_text(value: Optional[bool]) -> str:
     if value is True:
-        return "塞がり"
+        return tr("塞がり")
     if value is False:
-        return "空き"
-    return "不明"
+        return tr("空き")
+    return tr("不明")
 
 
 @dataclass
@@ -367,7 +369,7 @@ def count_by(rows: Sequence[Dict[str, Any]], key: str) -> List[Tuple[str, int]]:
         value = row.get(key)
         if key in MULTI_VALUE_KEYS:
             parts = [p for p in str(value or "").split(",") if p]
-            counter.update(parts or ["(なし)"])
+            counter.update(parts or [tr("(なし)")])
         else:
             counter[_category(value)] += 1
     return counter.most_common()
@@ -375,7 +377,7 @@ def count_by(rows: Sequence[Dict[str, Any]], key: str) -> List[Tuple[str, int]]:
 
 def _category(value: Any) -> str:
     if value is None or value == "":
-        return "(なし)"
+        return tr("(なし)")
     return str(value)
 
 

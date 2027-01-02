@@ -6,6 +6,11 @@ os.environ["PICARX_SECRET_STORE"] = "off"
 
 import pytest  # noqa: E402
 
+import src.i18n as i18n  # noqa: E402
+
+# 読み込んだ時に言葉が決まる語（表の列名など）も、利用者が選んだ言葉にしない
+i18n._language = i18n.JAPANESE
+
 import src.agents.place_talk as place_talk  # noqa: E402
 import src.local_settings as local_settings  # noqa: E402
 import src.memory.store as memory_store  # noqa: E402
@@ -21,6 +26,9 @@ def keep_test_data_out_of_the_data_directory(tmp_path, monkeypatch):
     monkeypatch.setenv(TIMINGS_ENV, str(tmp_path / "timings.jsonl"))
     monkeypatch.setenv(MEMORY_DB_ENV, str(tmp_path / "memory.db"))
     monkeypatch.setenv(DEPLOYMENTS_ENV, str(tmp_path / "deployments.jsonl"))
+    # 利用者が選んだ画面の言葉に、テストの結果を左右させない
+    monkeypatch.setattr(i18n, "CHOICE", tmp_path / "ui_language.txt")
+    monkeypatch.setattr(i18n, "_language", None)
     # 返事の確かめで、PC の中の AI（Ollama）を呼ばない。呼ぶテストは偽の AI に替えて有効にする
     monkeypatch.setenv("PICARX_MODEL_CHECK", "0")
     # アプリ全体で共有する記憶は最初に開いた DB を使い続けるので、テストごとに開き直す

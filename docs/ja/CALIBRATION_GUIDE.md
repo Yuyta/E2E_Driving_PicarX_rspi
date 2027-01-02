@@ -6,6 +6,7 @@
 - **8章は PiCar-X だけの値**。ほかの車に写さない
 - 手順は PiCar-X 1台での経験から書いた。ほかの車ではまだ試していない
 - **症状から原因を探す時**は、Control Center の「機体と校正」か `uv run python -m src.e2e.calibration.causes` を使う。知識は `python/configs/causes.toml` にあり、どの機体で確かめたかが付いている
+- 画面の名前は、画面を日本語にした時の名前で書く。英語で開いた時は、Control Center の左下か、ランチャーの右上のボタンで切り替えられる
 
 ## 1. いちばん大事なこと
 

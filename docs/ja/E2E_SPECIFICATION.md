@@ -4,7 +4,7 @@
 
 > [!NOTE]
 > - 全体の開発ロードマップ・進捗状況については [ROADMAP.md](ROADMAP.md) を参照してください。
-> - 操作の手順は、Control Center の「操作マニュアル」（`python/src/gui/web/static/manual.html`）を参照してください。コマンドは [§7](#7-実行コマンド集-uv前提) にあります。
+> - 操作の手順は、Control Center の「操作マニュアル」（`python/src/gui/web/static/manual.html`、英語は `python/src/gui/web/static/manual.en.html`）を参照してください。コマンドは [§7](#7-実行コマンド集-uv前提) にあります。
 > - 未修正の課題は [ROADMAP.md](ROADMAP.md) の §6 を参照してください。
 
 ---

@@ -110,6 +110,7 @@ from PySide6.QtWidgets import (
 
 try:
     from .. import qt_theme as theme
+    from ..i18n import tr
     from .dataset.annotations import GATE_TAG_CHOICES, AnnotationStore
     from .dataset.frame_table import (
         COLUMN_BY_KEY,
@@ -148,14 +149,15 @@ except ImportError:
         summary,
     )
     from src.e2e.intent import INTENT_TEXT, INTENTS
+    from src.i18n import tr
 
 PYTHON_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_DIRS = ("data/raw", "data/interventions")
 TRAIN_CONFIG = PYTHON_DIR / "configs" / "train.toml"
 PLAY_INTERVAL_MS = 66  # 収集と同じ 15fps
-NONE_TEXT = "(なし)"
-AUTO_TEXT = "自動"
-OTHERS_TEXT = "その他"
+NONE_TEXT = tr("(なし)")
+AUTO_TEXT = tr("自動")
+OTHERS_TEXT = tr("その他")
 # 棒グラフに出す種類の数。多い時は残りを「その他」にまとめる
 MAX_BARS = 25
 MAX_STACKS = 8
@@ -307,7 +309,7 @@ class Condition:
                 return lambda v: isinstance(v, (int, float)) and low <= v <= high
             m = _COMPARE.match(self.text)
             if not m:
-                raise ValueError(f"数値の条件が読めません: {self.text}（例: >10, <=5, 10..20）")
+                raise ValueError(tr(f"数値の条件が読めません: {self.text}（例: >10, <=5, 10..20）"))
             op, num = m.group(1) or "=", float(m.group(2))
             ops = {
                 "<": lambda v: v < num,
@@ -331,12 +333,12 @@ class Condition:
 
 # 「表示」の選択肢: 名前と、行が当てはまるか
 QUICK_FILTERS: Tuple[Tuple[str, Optional[Callable[[Dict[str, Any]], bool]]], ...] = (
-    ("すべて", None),
-    ("注意のあるフレーム", lambda r: bool(r["warnings"])),
-    ("手作業のラベルあり", lambda r: bool(r["tags"] or r["overrides"] or r["note"])),
-    ("学習に使う", lambda r: r["training"] == USED),
-    ("学習に使わない", lambda r: r["training"] != USED),
-    ("手作業で除外", lambda r: r["training"] == EXCLUDED_BY_HAND),
+    (tr("すべて"), None),
+    (tr("注意のあるフレーム"), lambda r: bool(r["warnings"])),
+    (tr("手作業のラベルあり"), lambda r: bool(r["tags"] or r["overrides"] or r["note"])),
+    (tr("学習に使う"), lambda r: r["training"] == USED),
+    (tr("学習に使わない"), lambda r: r["training"] != USED),
+    (tr("手作業で除外"), lambda r: r["training"] == EXCLUDED_BY_HAND),
 )
 
 
@@ -411,9 +413,9 @@ class FrameModel(QAbstractTableModel):
             if value is None:
                 display = ""
             elif key == "warnings" and value:
-                display = "⚠ " + str(value).replace(",", "、")
+                display = "⚠ " + str(value).replace(",", tr("、"))
             elif key in ("tags", "overrides") and value:
-                display = str(value).replace(",", "、")
+                display = str(value).replace(",", tr("、"))
             else:
                 display = str(value)
             self._display_cache[cache_key] = display
@@ -634,18 +636,18 @@ class FrameImage(QLabel):
             return
         if not path:
             self._pixmap = None
-            self.setText("画像がありません")
+            self.setText(tr("画像がありません"))
             self.setPixmap(QPixmap())
             return
         self._pixmap = None
-        self.setText("画像を読み込み中…")
+        self.setText(tr("画像を読み込み中…"))
         worker = _ImageLoadTask(request_id, path, self._image_loaded)
         self._pool.start(worker)
 
     def _image_loaded(self, request_id: int, path: str, image: QImage) -> None:
         if image.isNull():
             if request_id == self._request_id:
-                self.setText("画像を読み込めません")
+                self.setText(tr("画像を読み込めません"))
             return
         pixmap = QPixmap.fromImage(image)
         self._cache[path] = pixmap
@@ -713,8 +715,8 @@ _STATUS_COLOR = {
 
 def intent_label(intent: str) -> str:
     """「おまかせ（any）」。表と絞り込みは記録の値のままなので、両方を並べる"""
-    text = INTENT_TEXT.get(intent)
-    return f"{text}（{intent}）" if text else str(intent)
+    text = tr(INTENT_TEXT.get(intent, ""))
+    return tr(f"{text}（{intent}）") if text else str(intent)
 
 
 def frame_status(row: Dict[str, Any]) -> str:
@@ -802,7 +804,7 @@ class SessionTimeline(QWidget):
             painter.drawText(
                 self._plot_rect(),
                 Qt.AlignCenter,
-                "フレームを選ぶと、そのセッションの流れを表示します",
+                tr("フレームを選ぶと、そのセッションの流れを表示します"),
             )
             return
         cache_key = (self.session_index, self.width(), self.height())
@@ -824,13 +826,13 @@ class SessionTimeline(QWidget):
         # 見出しの実際の幅の後ろに置き、セッション名と重ならないようにする
         if self._hover is not None:
             hover = self.table.rows[self.rows[self._hover]]
-            text = f"#{hover['index']}  {hover['time_s']} 秒  舵角 {hover['steering_deg']}°"
+            text = tr(f"#{hover['index']}  {hover['time_s']} 秒  舵角 {hover['steering_deg']}°")
             painter.setPen(QColor(C_TEXT))
         else:
-            text = "ドラッグで範囲を選択"
+            text = tr("ドラッグで範囲を選択")
             painter.setPen(QColor(C_MUTED))
         metrics = painter.fontMetrics()
-        left = rect.left() + metrics.horizontalAdvance(self._header_text() + "  ・  ")
+        left = rect.left() + metrics.horizontalAdvance(self._header_text() + tr("  ・  "))
         room = max(0.0, rect.right() - left)
         painter.drawText(
             QRectF(left, 0, room, 18),
@@ -857,7 +859,7 @@ class SessionTimeline(QWidget):
     def _header_text(self) -> str:
         """見出しの前半（セッション名とフレーム数）。後半は paintEvent が状態に合わせて書く"""
         session = self.table.sessions[self.session_index].session_dir.name
-        return f"{session}  ・  {len(self.rows):,} フレーム"
+        return tr(f"{session}  ・  {len(self.rows):,} フレーム")
 
     def _render_base(self) -> QPixmap:
         """Render session-sized chart content once; selection and hover stay cheap."""
@@ -875,7 +877,7 @@ class SessionTimeline(QWidget):
         painter.drawText(
             QRectF(rect.left(), 0, rect.width(), 18),
             Qt.AlignLeft,
-            self._header_text() + "  ・  ",
+            self._header_text() + tr("  ・  "),
         )
         band_top = self.BAND_TOP
         for x in range(width):
@@ -910,8 +912,10 @@ class SessionTimeline(QWidget):
         painter.setPen(QPen(QColor("#5b6b7f"), 1.2))
         painter.drawPath(path)
         painter.setPen(QColor(C_MUTED))
-        painter.drawText(QRectF(rect.right() + 6, trace_top - 2, 40, 14), Qt.AlignLeft, "右 ↑")
-        painter.drawText(QRectF(rect.right() + 6, rect.bottom() - 13, 40, 14), Qt.AlignLeft, "左 ↓")
+        painter.drawText(QRectF(rect.right() + 6, trace_top - 2, 40, 14), Qt.AlignLeft, tr("右 ↑"))
+        painter.drawText(
+            QRectF(rect.right() + 6, rect.bottom() - 13, 40, 14), Qt.AlignLeft, tr("左 ↓")
+        )
         painter.end()
         return pixmap
 
@@ -975,7 +979,7 @@ class DataViewer(QMainWindow):
         table: Optional[FrameTable] = None,
     ):
         super().__init__()
-        self.setWindowTitle("データ確認・ラベル — PiCar-X")
+        self.setWindowTitle(tr("データ確認・ラベル — PiCar-X"))
         self.resize(1600, 960)
         # INI 形式にする（テストで置き場所を変えられ、利用者の設定に触れない）
         self.qsettings = QSettings(
@@ -992,8 +996,8 @@ class DataViewer(QMainWindow):
         self._selection_update_pending = False
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_frames_tab(), "フレーム")
-        self.tabs.addTab(self._build_stats_tab(), "統計")
+        self.tabs.addTab(self._build_frames_tab(), tr("フレーム"))
+        self.tabs.addTab(self._build_stats_tab(), tr("統計"))
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
         self._build_toolbar()
@@ -1013,22 +1017,22 @@ class DataViewer(QMainWindow):
     # ---- 構成 ----
 
     def _build_toolbar(self) -> None:
-        bar = self.addToolBar("データ")
+        bar = self.addToolBar(tr("データ"))
         bar.setMovable(False)
         # 他の画面（会話・収集・Control Center）と同じ上の帯の形にする
         mark = QLabel("D")
         mark.setObjectName("headerMark")
         bar.addWidget(mark)
-        title = QLabel("データ確認・ラベル")
+        title = QLabel(tr("データ確認・ラベル"))
         title.setObjectName("headerTitle")
         bar.addWidget(title)
         gap = QWidget()
         gap.setFixedWidth(18)
         bar.addWidget(gap)
         for text, slot in (
-            ("フォルダを追加…", self.add_folder),
-            ("読み込み直す", self.reload),
-            ("元に戻す (Ctrl+Z)", self.undo),
+            (tr("フォルダを追加…"), self.add_folder),
+            (tr("読み込み直す"), self.reload),
+            (tr("元に戻す (Ctrl+Z)"), self.undo),
         ):
             action = QAction(text, self)
             action.triggered.connect(slot)
@@ -1062,7 +1066,7 @@ class DataViewer(QMainWindow):
         self.condition_list.setFlow(QListWidget.LeftToRight)
         self.condition_list.setWrapping(True)
         self.condition_list.setMaximumHeight(34)
-        self.condition_list.setToolTip("クリックした条件を外します")
+        self.condition_list.setToolTip(tr("クリックした条件を外します"))
         self.condition_list.itemClicked.connect(self._remove_condition_item)
         self.count_label = QLabel()
         self.count_label.setObjectName("count")
@@ -1070,15 +1074,15 @@ class DataViewer(QMainWindow):
         filter_card, filter_layout = card()
         row1 = QHBoxLayout()
         row1.setSpacing(6)
-        row1.addWidget(QLabel("表示"))
+        row1.addWidget(QLabel(tr("表示")))
         row1.addWidget(self.quick_filter)
         row1.addSpacing(16)
-        row1.addWidget(QLabel("条件"))
+        row1.addWidget(QLabel(tr("条件")))
         row1.addWidget(self.filter_column)
         row1.addWidget(self.filter_op)
         row1.addWidget(self.filter_value, 1)
-        row1.addWidget(button("追加", "primary", self.add_condition))
-        row1.addWidget(button("すべて外す", "", self.clear_conditions))
+        row1.addWidget(button(tr("追加"), "primary", self.add_condition))
+        row1.addWidget(button(tr("すべて外す"), "", self.clear_conditions))
         filter_layout.addLayout(row1)
         row2 = QHBoxLayout()
         row2.addWidget(self.condition_list, 1)
@@ -1131,7 +1135,7 @@ class DataViewer(QMainWindow):
 
         # 画像、ラベル、記録
         self.image = FrameImage()
-        self.frame_title = QLabel("フレームを選んでください")
+        self.frame_title = QLabel(tr("フレームを選んでください"))
         self.frame_title.setObjectName("cardTitle")
         self.frame_info = QLabel("")
         self.frame_info.setObjectName("muted")
@@ -1143,7 +1147,7 @@ class DataViewer(QMainWindow):
 
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        details_card, details_layout = card("記録の中身")
+        details_card, details_layout = card(tr("記録の中身"))
         details_layout.addWidget(self.details)
 
         self.details.setMinimumHeight(90)
@@ -1184,11 +1188,11 @@ class DataViewer(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
         for color, text in (
-            (C_USED, "学習に使う"),
-            (C_UNUSED, "使わない（止まっている等）"),
-            ("#e0a020", "注意あり（確かめたい）"),
-            (C_DANGER, "手作業で除外"),
-            (C_ACCENT, "タグあり"),
+            (C_USED, tr("学習に使う")),
+            (C_UNUSED, tr("使わない（止まっている等）")),
+            ("#e0a020", tr("注意あり（確かめたい）")),
+            (C_DANGER, tr("手作業で除外")),
+            (C_ACCENT, tr("タグあり")),
         ):
             swatch = QLabel()
             swatch.setFixedSize(12, 12)
@@ -1199,7 +1203,7 @@ class DataViewer(QMainWindow):
             layout.addWidget(label)
         layout.addStretch(1)
         # 操作のヒントは別の行にする（同じ行だと画面の幅が 1500px 近く要る）
-        hint = QLabel("範囲の選択: Shift+クリック / 下の帯をドラッグ / I と O")
+        hint = QLabel(tr("範囲の選択: Shift+クリック / 下の帯をドラッグ / I と O"))
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         box = QWidget()
@@ -1211,8 +1215,8 @@ class DataViewer(QMainWindow):
         return box
 
     def _build_editor(self) -> QWidget:
-        frame, layout = card("ラベル（選んだすべてのフレームに付きます）")
-        self.selection_label = QLabel("フレームを選んでください")
+        frame, layout = card(tr("ラベル（選んだすべてのフレームに付きます）"))
+        self.selection_label = QLabel(tr("フレームを選んでください"))
         self.selection_label.setObjectName("muted")
         layout.addWidget(self.selection_label)
 
@@ -1223,39 +1227,41 @@ class DataViewer(QMainWindow):
 
         self.tag_input = QComboBox()
         self.tag_input.setEditable(True)
-        self.tag_input.lineEdit().setPlaceholderText("例: 脚, 布団, ぶれ, 要確認")
+        self.tag_input.lineEdit().setPlaceholderText(tr("例: 脚, 布団, ぶれ, 要確認"))
         self.tag_input.lineEdit().returnPressed.connect(self.add_tag)
-        grid.addWidget(QLabel("タグ"), 0, 0)
+        grid.addWidget(QLabel(tr("タグ")), 0, 0)
         grid.addWidget(self.tag_input, 0, 1)
-        grid.addWidget(button("付ける", "primary", self.add_tag), 0, 2)
-        grid.addWidget(button("外す", "", self.remove_tag), 0, 3)
+        grid.addWidget(button(tr("付ける"), "primary", self.add_tag), 0, 2)
+        grid.addWidget(button(tr("外す"), "", self.remove_tag), 0, 3)
 
-        grid.addWidget(QLabel("学習"), 1, 0)
-        grid.addWidget(button("除外する (X)", "danger", lambda: self.set_exclude(True)), 1, 1, 1, 2)
-        grid.addWidget(button("除外を戻す", "", lambda: self.set_exclude(False)), 1, 3)
+        grid.addWidget(QLabel(tr("学習")), 1, 0)
+        grid.addWidget(
+            button(tr("除外する (X)"), "danger", lambda: self.set_exclude(True)), 1, 1, 1, 2
+        )
+        grid.addWidget(button(tr("除外を戻す"), "", lambda: self.set_exclude(False)), 1, 3)
 
         self.intent_box = QComboBox()
         self.intent_box.addItem(AUTO_TEXT, None)
         for intent in INTENTS:
             self.intent_box.addItem(intent_label(intent), intent)
-        grid.addWidget(QLabel("意図"), 2, 0)
+        grid.addWidget(QLabel(tr("意図")), 2, 0)
         grid.addWidget(self.intent_box, 2, 1, 1, 2)
-        grid.addWidget(button("設定", "", self.apply_intent), 2, 3)
+        grid.addWidget(button(tr("設定"), "", self.apply_intent), 2, 3)
 
         self.blocked_box = QComboBox()
         self.blocked_box.addItem(AUTO_TEXT, "auto")
-        self.blocked_box.addItem("塞がり", True)
-        self.blocked_box.addItem("空き", False)
-        self.blocked_box.addItem("不明", None)
-        grid.addWidget(QLabel("前方"), 3, 0)
+        self.blocked_box.addItem(tr("塞がり"), True)
+        self.blocked_box.addItem(tr("空き"), False)
+        self.blocked_box.addItem(tr("不明"), None)
+        grid.addWidget(QLabel(tr("前方")), 3, 0)
         grid.addWidget(self.blocked_box, 3, 1, 1, 2)
-        grid.addWidget(button("設定", "", self.apply_blocked), 3, 3)
+        grid.addWidget(button(tr("設定"), "", self.apply_blocked), 3, 3)
 
         self.note_input = QLineEdit()
-        self.note_input.setPlaceholderText("自由なメモ")
-        grid.addWidget(QLabel("メモ"), 4, 0)
+        self.note_input.setPlaceholderText(tr("自由なメモ"))
+        grid.addWidget(QLabel(tr("メモ")), 4, 0)
         grid.addWidget(self.note_input, 4, 1, 1, 2)
-        grid.addWidget(button("保存", "", self.apply_note), 4, 3)
+        grid.addWidget(button(tr("保存"), "", self.apply_note), 4, 3)
         layout.addLayout(grid)
 
         self._refresh_tag_choices()
@@ -1264,7 +1270,7 @@ class DataViewer(QMainWindow):
     def _build_stats_tab(self) -> QWidget:
         self.stats_field = QComboBox()
         self.stats_cross = QComboBox()
-        self.stats_cross.addItem("(なし)", None)
+        self.stats_cross.addItem(tr("(なし)"), None)
         for column in COLUMNS:
             self.stats_field.addItem(column.title, column.key)
             if column.kind == "cat":
@@ -1275,10 +1281,10 @@ class DataViewer(QMainWindow):
 
         controls_card, controls_layout = card()
         controls = QHBoxLayout()
-        controls.addWidget(QLabel("集計する列"))
+        controls.addWidget(QLabel(tr("集計する列")))
         controls.addWidget(self.stats_field)
         controls.addSpacing(16)
-        controls.addWidget(QLabel("組み合わせる列"))
+        controls.addWidget(QLabel(tr("組み合わせる列")))
         controls.addWidget(self.stats_cross)
         controls.addStretch(1)
         controls_layout.addLayout(controls)
@@ -1304,7 +1310,7 @@ class DataViewer(QMainWindow):
         self.share_delegate = ShareDelegate(self.stats_table)
         table_card, table_layout = card()
         table_layout.addWidget(self.stats_table, 1)
-        hint = QLabel("行をダブルクリックすると、その値で絞り込んでフレームの一覧へ戻ります")
+        hint = QLabel(tr("行をダブルクリックすると、その値で絞り込んでフレームの一覧へ戻ります"))
         hint.setObjectName("muted")
         table_layout.addWidget(hint)
 
@@ -1333,7 +1339,7 @@ class DataViewer(QMainWindow):
             action.setChecked(not header.isSectionHidden(i))
             action.toggled.connect(lambda checked, i=i: self._set_column_visible(i, checked))
         menu.addSeparator()
-        menu.addAction("最初の表示に戻す", self._default_columns)
+        menu.addAction(tr("最初の表示に戻す"), self._default_columns)
         menu.exec(header.mapToGlobal(pos))
 
     def _set_column_visible(self, i: int, visible: bool) -> None:
@@ -1368,10 +1374,10 @@ class DataViewer(QMainWindow):
         key = self.filter_column.currentData()
         self.filter_value.clear()
         if COLUMN_BY_KEY[key].kind == "num":
-            self.filter_value.lineEdit().setPlaceholderText("例: >10, <=5, 10..20, (なし)")
+            self.filter_value.lineEdit().setPlaceholderText(tr("例: >10, <=5, 10..20, (なし)"))
             self.filter_value.addItem(NONE_TEXT)
         else:
-            self.filter_value.lineEdit().setPlaceholderText("値を選ぶか入力")
+            self.filter_value.lineEdit().setPlaceholderText(tr("値を選ぶか入力"))
             values = [v for v, _ in count_by(self.table.rows, key)][:300]
             self.filter_value.addItems(values)
         self.filter_value.setCurrentText("")
@@ -1390,7 +1396,7 @@ class DataViewer(QMainWindow):
                 self.filter_column.currentData(), self.filter_op.currentText() == "≠", text
             )
         except ValueError as e:
-            QMessageBox.warning(self, "絞り込み", str(e))
+            QMessageBox.warning(self, tr("絞り込み"), str(e))
             return
         self._push_condition(condition)
         self.model.apply()
@@ -1420,8 +1426,10 @@ class DataViewer(QMainWindow):
             used += row["training"] == USED
             warned += bool(row["warnings"])
         self.count_label.setText(
-            f"{self.model.rowCount():,} / {len(self.table):,} フレーム ・ 学習に使う {used:,}"
-            f" ・ 注意 {warned:,}"
+            tr(
+                f"{self.model.rowCount():,} / {len(self.table):,} フレーム ・ 学習に使う {used:,}"
+                f" ・ 注意 {warned:,}"
+            )
         )
         if self.tabs.currentIndex() == 1:
             self.update_stats()
@@ -1460,23 +1468,23 @@ class DataViewer(QMainWindow):
             return
         row = self.table.rows[current]
         self.image.show_frame(self.table.image_path(current), float(row["steering_deg"] or 0.0))
-        self.frame_title.setText(f"{row['session']}  #{row['index']}  ・  {row['time_s']} 秒")
-        info = (
+        self.frame_title.setText(tr(f"{row['session']}  #{row['index']}  ・  {row['time_s']} 秒"))
+        info = tr(
             f"{row['motion']} ・ 舵 {row['steering_deg']}° ・ 意図 {intent_label(row['intent'])}"
             f" ・ 距離 {row['distance_cm'] if row['distance_cm'] is not None else '-'} cm"
             f" ・ 前方 {row['blocked']} ・ 学習 {row['training']}"
         )
         if row["warnings"]:
-            info += f"\n⚠ {row['warnings'].replace(',', '、')}"
+            info += f"\n⚠ {row['warnings'].replace(',', tr('、'))}"
         if row["tags"]:
-            info += f"\nタグ: {row['tags'].replace(',', '、')}"
+            info += tr(f"\nタグ: {row['tags'].replace(',', '、')}")
         self.frame_info.setText(info)
         note = self.table.note(current)
         self.note_input.setText(note.get("note", ""))
         record = self.table.record(current)
         self.details.setPlainText(
-            "手作業のラベル: "
-            + (json.dumps(note, ensure_ascii=False) if note else "なし")
+            tr("手作業のラベル: ")
+            + (json.dumps(note, ensure_ascii=False) if note else tr("なし"))
             + "\n\n"
             + json.dumps(record, ensure_ascii=False, indent=1)
         )
@@ -1488,22 +1496,22 @@ class DataViewer(QMainWindow):
 
     def _describe_selection(self, selected: List[int]) -> None:
         if not selected:
-            self.selection_label.setText("フレームを選んでください")
+            self.selection_label.setText(tr("フレームを選んでください"))
             return
         groups = self.table.by_session(selected)
         if len(groups) == 1:
             ((s, rows),) = groups.items()
             positions = [self.table.keys[r][1] for r in rows]
             first = self.table.rows[rows[0]]
-            text = (
+            text = tr(
                 f"{len(selected):,} フレームを選択中 ・ {first['session']}"
                 f" の #{self.table.record(self._row_at(s, min(positions)))['index']}"
                 f"〜#{self.table.record(self._row_at(s, max(positions)))['index']}"
             )
         else:
-            text = f"{len(selected):,} フレームを選択中 ・ {len(groups)} セッション"
+            text = tr(f"{len(selected):,} フレームを選択中 ・ {len(groups)} セッション")
         if self.range_start is not None:
-            text += " ・ 範囲の始まりを決めています（O で終わり）"
+            text += tr(" ・ 範囲の始まりを決めています（O で終わり）")
         self.selection_label.setText(text)
 
     def _row_at(self, session_index: int, position: int) -> int:
@@ -1549,7 +1557,7 @@ class DataViewer(QMainWindow):
         self.timeline.set_selection((start, end))
         if hidden:
             self.statusBar().showMessage(
-                f"絞り込みで隠れている {hidden:,} フレームは選ばれていません", 6000
+                tr(f"絞り込みで隠れている {hidden:,} フレームは選ばれていません"), 6000
             )
         self._on_selection()
 
@@ -1558,7 +1566,7 @@ class DataViewer(QMainWindow):
         self._on_selection()
         if self.range_start is not None:
             self.statusBar().showMessage(
-                "範囲の始まりを決めました。終わりのフレームで O を押します", 6000
+                tr("範囲の始まりを決めました。終わりのフレームで O を押します"), 6000
             )
 
     def mark_range_end(self) -> None:
@@ -1569,7 +1577,7 @@ class DataViewer(QMainWindow):
         (s0, p0), (s1, p1) = self.table.keys[start], self.table.keys[end]
         if s0 != s1:
             QMessageBox.information(
-                self, "範囲", "範囲の始まりと終わりは同じセッションで選んでください"
+                self, tr("範囲"), tr("範囲の始まりと終わりは同じセッションで選んでください")
             )
             return
         self.select_frame_range(s0, min(p0, p1), max(p0, p1))
@@ -1596,7 +1604,7 @@ class DataViewer(QMainWindow):
     def _change(self, rows: Sequence[int], apply: Callable[[Any, List[str]], int]) -> int:
         """選んだ行の注釈を変えて保存し、元に戻せるよう前の値を残す"""
         if not rows:
-            QMessageBox.information(self, "ラベル", "フレームを選んでください")
+            QMessageBox.information(self, tr("ラベル"), tr("フレームを選んでください"))
             return 0
         before = []
         for notes, frames in self.table.frames(rows):
@@ -1609,14 +1617,14 @@ class DataViewer(QMainWindow):
         if changed:
             self.undo_stack.append(before)
             self._commit(rows)
-            self.statusBar().showMessage(f"{changed:,} フレームを変更して保存しました", 4000)
+            self.statusBar().showMessage(tr(f"{changed:,} フレームを変更して保存しました"), 4000)
         return changed
 
     def _commit(self, rows: Sequence[int]) -> None:
         try:
             self.store.save()
         except OSError as e:
-            QMessageBox.critical(self, "保存できません", str(e))
+            QMessageBox.critical(self, tr("保存できません"), str(e))
         self.table.refresh(rows)
         self.model.refresh_rows(rows)
         self._refresh_tag_choices()
@@ -1643,7 +1651,7 @@ class DataViewer(QMainWindow):
             in touched
         ]
         self._commit(rows)
-        self.statusBar().showMessage(f"{len(rows):,} フレームを元に戻しました", 4000)
+        self.statusBar().showMessage(tr(f"{len(rows):,} フレームを元に戻しました"), 4000)
 
     def add_tag(self) -> None:
         tag = self.tag_input.currentText().strip()
@@ -1709,14 +1717,15 @@ class DataViewer(QMainWindow):
         filters = [c.label().rstrip(" ✕") for c in self.model.conditions]
         if self.model.quick is not None:
             filters.insert(0, self.quick_filter.currentText())
-        text = (
+        shown = tr("、").join(filters) or tr("なし")
+        text = tr(
             f"対象 {total:,} フレーム ・ 学習に使う {used:,} ・ 注意 {warned:,}"
-            f" ・ 手作業のラベルあり {by_hand:,} ・ 絞り込み: {'、'.join(filters) or 'なし'}"
+            f" ・ 手作業のラベルあり {by_hand:,} ・ 絞り込み: {shown}"
         )
         column = COLUMN_BY_KEY[key]
         if column.kind == "num" and not cross:
             s = summary(rows, key)
-            text += (
+            text += tr(
                 f"\n{column.title}: 値あり {s['count']:,} ・ 最小 {s['min']}"
                 f" ・ 中央値 {s['median']} ・ 平均 {s['mean']} ・ 最大 {s['max']}"
             )
@@ -1756,7 +1765,7 @@ class DataViewer(QMainWindow):
         table = self.stats_table
         table.clear()
         table.setColumnCount(3)
-        table.setHorizontalHeaderLabels([title, "フレーム数", "割合"])
+        table.setHorizontalHeaderLabels([title, tr("フレーム数"), tr("割合")])
         table.setRowCount(len(labels))
         for i, (label, n) in enumerate(zip(labels, counts)):
             table.setItem(i, 0, QTableWidgetItem(label))
@@ -1783,7 +1792,7 @@ class DataViewer(QMainWindow):
         table.setItemDelegateForColumn(2, None)
         shown_cols = col_labels[:MAX_STACKS]
         table.setColumnCount(len(shown_cols) + 2)
-        table.setHorizontalHeaderLabels([COLUMN_BY_KEY[key].title] + shown_cols + ["計"])
+        table.setHorizontalHeaderLabels([COLUMN_BY_KEY[key].title] + shown_cols + [tr("計")])
         table.setRowCount(len(row_labels))
         for i, a in enumerate(row_labels):
             table.setItem(i, 0, QTableWidgetItem(a))
@@ -1905,7 +1914,7 @@ class DataViewer(QMainWindow):
         y_axis.applyNiceNumbers()
         self._style_axis(x_axis, grid=False)
         self._style_axis(y_axis, grid=True)
-        x_axis.setTitleText(f"{title}（区間の始まり）")
+        x_axis.setTitleText(tr(f"{title}（区間の始まり）"))
         x_axis.setTitleFont(QFont(FONT_FAMILY, 9))
         chart.addAxis(x_axis, Qt.AlignBottom)
         chart.addAxis(y_axis, Qt.AlignLeft)
@@ -1936,12 +1945,13 @@ class DataViewer(QMainWindow):
 
     def _update_source_label(self) -> None:
         self.source_label.setText(
-            ", ".join(str(d) for d in self.data_dirs) + f"（{len(self.table.sessions)} セッション）"
+            ", ".join(str(d) for d in self.data_dirs)
+            + tr(f"（{len(self.table.sessions)} セッション）")
         )
 
     def add_folder(self) -> None:
         start = str(PYTHON_DIR / "data")
-        folder = QFileDialog.getExistingDirectory(self, "走行データのフォルダ", start)
+        folder = QFileDialog.getExistingDirectory(self, tr("走行データのフォルダ"), start)
         if folder:
             self.data_dirs.append(Path(folder))
             self.reload()
@@ -1952,7 +1962,7 @@ class DataViewer(QMainWindow):
             store = AnnotationStore()
             table = FrameTable(self.data_dirs, self.label_settings, store)
         except (OSError, ValueError) as e:
-            QMessageBox.critical(self, "読み込めません", str(e))
+            QMessageBox.critical(self, tr("読み込めません"), str(e))
             return
         self.store = store
         self.undo_stack.clear()
@@ -2014,12 +2024,14 @@ class ViewerStartup(QMainWindow):
 
     def __init__(self, data_dirs: Sequence[Path]):
         super().__init__()
-        self.setWindowTitle("データ確認・ラベル — PiCar-X")
+        self.setWindowTitle(tr("データ確認・ラベル — PiCar-X"))
         self.resize(520, 180)
         self.viewer: Optional[DataViewer] = None
         panel = QWidget(self)
         layout = QVBoxLayout(panel)
-        layout.addWidget(QLabel("走行データを読み込んでいます。件数により少し時間がかかります。"))
+        layout.addWidget(
+            QLabel(tr("走行データを読み込んでいます。件数により少し時間がかかります。"))
+        )
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setTextVisible(False)
@@ -2036,7 +2048,7 @@ class ViewerStartup(QMainWindow):
         self.close()
 
     def _on_failed(self, message: str) -> None:
-        QMessageBox.critical(self, "読み込めません", message)
+        QMessageBox.critical(self, tr("読み込めません"), message)
         self.close()
 
     def closeEvent(self, event) -> None:

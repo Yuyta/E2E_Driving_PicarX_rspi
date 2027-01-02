@@ -19,7 +19,7 @@ The Python GUI passes the battery level and other state to the agent on every tu
 > - For end-to-end (E2E) autonomous driving and the MLOps pipeline, see [E2E_SPECIFICATION.md](E2E_SPECIFICATION.md).
 > - For open issues see §6 of [ROADMAP.md](ROADMAP.md), and for the design of the two chat windows see [CHAT_DESIGN.md](CHAT_DESIGN.md).
 
-The user interface and the robot's conversation are in Japanese. This document quotes them as they appear, in 「」 or code formatting, with an English gloss.
+The screens can be switched between Japanese and English ([§10](#language-of-the-screens)). The robot's conversation is in Japanese. This document uses the English names of the screens, and quotes what is said to or by the robot as it is, in 「」 or code formatting, with an English gloss.
 
 ## 2. System structure
 
@@ -113,7 +113,7 @@ The direction of imports between packages is fixed: a lower layer never imports 
 | 4 | `e2e` | Driving, data, training, places. Its Qt screens share their look through `qt_theme` |
 | 3 | `vision`, `voice`, `memory` | Camera recognition, voice, memory |
 | 2 | `picarx_client`, `neuracpu` | Communication with the car (Pi) and the search engine |
-| 1 | `config`, `local_settings`, `models`, `llm_factory`, `llm_setup`, `token_optimizer`, `metrics`, `qt_theme`, `workflows` | Used from anywhere: settings, data shapes, the look of screens, the list of tools |
+| 1 | `config`, `local_settings`, `models`, `llm_factory`, `llm_setup`, `token_optimizer`, `metrics`, `qt_theme`, `workflows`, `i18n` | Used from anywhere: settings, data shapes, the look of screens, the list of tools, the language of the screens |
 
 ### 2.2 Raspberry Pi side
 
@@ -169,11 +169,11 @@ The driving loop's headroom and the sound volume have been checked on the real c
 
 ### 3.1 Screen layout
 
-The window is called 「会話・手動操作」 (conversation and manual control). It has a bar at the top and two columns. Once a style is applied, Qt no longer draws the arrow of a selection box, so the arrow is added with `src/assets/arrow_down.svg` (without it, people cannot tell that the box offers choices). The look is shared with the other screens (`src/qt_theme.py`, the same colors as the Control Center).
+The window is called “Talk and drive manually”. It has a bar at the top and two columns. Once a style is applied, Qt no longer draws the arrow of a selection box, so the arrow is added with `src/assets/arrow_down.svg` (without it, people cannot tell that the box offers choices). The look is shared with the other screens (`src/qt_theme.py`, the same colors as the Control Center).
 
 Top bar (visible however far you scroll):
 
-- State of the car (the table in §5, shown by color and text. Until the car has answered it says 「車を確認しています…」, "checking the car", and never claims to be safe)
+- State of the car (the table in §5, shown by color and text. Until the car has answered it says “Checking the car…” and never claims to be safe)
 - Emergency stop button
 
 Left column (fully visible at the initial window size; scrolls when the window is smaller):
@@ -185,7 +185,7 @@ Right column:
 
 - AI model (choosing the LLM)
 - Conversation history (text is shown as written, keeping line breaks. The screen's wording is collected in `src/gui/messages.py`. For failures it gives the reason and what to do next)
-- Input box, send button, 「🎤 押して話す」 (press to talk)
+- Input box, send button, “🎤 Press to talk”
 
 ### 3.2 Choosing a model
 
@@ -227,7 +227,7 @@ For replies from any model, the following mistakes are stopped without relying o
 A request to Gemini is cut off after 20 seconds, and the library does not retry. When Gemini cannot answer, the fallback order is:
 
 1. On congestion (503), no response, or the free-tier limit (429), ask `gemini-3.5-flash-lite` instead. This step is skipped when Flash-Lite is the chosen model
-2. If that fails too, and on a lost connection or an API key error, answer with the local LLM. The chat shows 「Geminiが使えないため、ローカルLLMで応答します」 ("Gemini is unavailable, so the local LLM will answer")
+2. If that fails too, and on a lost connection or an API key error, answer with the local LLM. The chat shows “Gemini is not available, so the AI on this PC will answer…”
 3. The switch lasts for that turn only. The next turn tries the chosen model again
 
 429 `RESOURCE_EXHAUSTED` means the API quota is exceeded, and the application cannot raise the quota. The time limit for the whole agent is 60 seconds with Gemini and 120 seconds with the local LLM.
@@ -236,7 +236,7 @@ A request to Gemini is cut off after 20 seconds, and the library does not retry.
 
 An ordinary message is processed as follows.
 
-1. Show the user's input in the GUI and stop any reply being read aloud (`Speaker.interrupt()`). Voice input is transcribed when you finish speaking (or release 「🎤 押して話す」) and joins the same flow here
+1. Show the user's input in the GUI and stop any reply being read aloud (`Speaker.interrupt()`). Voice input is transcribed when you finish speaking (or release “🎤 Press to talk”) and joins the same flow here
 2. An instruction that only asks to stop, such as 「止まって」 ("stop"), stops the car without the LLM. The same goes for the imperative and inviting forms (「止まれ」「止まりましょう」「止まろう」). Words that can mean something else, such as 「待って」 ("wait"), 「待て」, 「止めて」, 「動くな」 ("don't move") and 「危ない」 ("watch out"), stop the car when they are the whole utterance (`agents/stop_intent.py`)
 3. Add it to the conversation history as a `HumanMessage`
 4. Run the agent. Gemini is a single agent that goes back and forth between the LLM and tools; the local LLM has a dedicated agent that decides actions in JSON. Fetching the car state for Gemini is cut off after 1 second. If the last attempt could not connect, it is cut off after 0.3 seconds, but only for utterances unrelated to the car. If Gemini returns an empty reply after using a tool, a reply is built from the tool's result
@@ -248,7 +248,7 @@ All speech goes through `Speaker`. The LLM has no speech tool; the agent's reply
 
 Reading aloud stops in the following cases. Sentences that the Pi finishes generating after the stop are not played.
 
-- When a new message is sent, or 「🎤 押して話す」 is pressed
+- When a new message is sent, or “🎤 Press to talk” is pressed
 - When the emergency stop button is pressed
 
 Conversation memory survives a restart. The history inside the agent process disappears when the application exits.
@@ -294,7 +294,7 @@ The VLM misses thin objects, so it is not used to decide whether it is safe to d
 
 ### 3.7 Voice input
 
-- Press 「🎤 押して話す」 once to start recording with the PC's microphone; when you finish speaking it stops and sends automatically (`SpeechEnd`). Press again to send what has been said so far. If there is no voice within 6 seconds of pressing, recording stops and it tells you. It sends after 30 seconds at the latest
+- Press “🎤 Press to talk” once to start recording with the PC's microphone; when you finish speaking it stops and sends automatically (`SpeechEnd`). Press again to send what has been said so far. If there is no voice within 6 seconds of pressing, recording stops and it tells you. It sends after 30 seconds at the latest
 - When held down (longer than 0.4 seconds), it records until you release and then sends. Pausing to think does not cut you off
 - The end of speech is found by checking the last 3 seconds every 0.1 seconds with Silero VAD (included in faster-whisper, so nothing more to download), and deciding after 0.8 seconds of silence following speech. The threshold is 0.3. In 90 samples of synthesized speech, none were cut off partway, and the end was noticed about 1.0 second after speech ended (1.1 at most). With a real voice, short phrases were sent without being cut off all three times. Long sentences and speech with pauses have not been measured yet. How it was sent is recorded in `sent` (`auto` / `button`). When sent automatically, `stt_sec` includes the 0.8 seconds of waiting
 - Pressing once makes the reply slower than hold-and-release by the roughly 1 second spent waiting for the end of speech. To stop in a hurry, use the emergency stop button
@@ -306,7 +306,7 @@ The VLM misses thin objects, so it is not used to decide whether it is safe to d
 
 ### 3.8 Measuring response time
 
-For every turn, the GUI records the time from the end of input (sending, releasing 「🎤 押して話す」, or the end of speech when sent automatically).
+For every turn, the GUI records the time from the end of input (sending, releasing “🎤 Press to talk”, or the end of speech when sent automatically).
 
 | Record | Meaning |
 |---|---|
@@ -316,7 +316,7 @@ For every turn, the GUI records the time from the end of input (sending, releasi
 | Reply written | When the agent finishes writing the reply |
 | Reply starts playing | When the Pi has turned the first sentence of the reply into audio and put it in the playback queue |
 
-- Each turn's values are shown in the chat in light text (for example 「返事の作成 1.2秒」, "reply written 1.2 s")
+- Each turn's values are shown in the chat in light text (for example “reply written 1.2 s”)
 - The content of the conversation is not saved. Only the type (`llm`, `look`, `stop`, `speech_command`), the model that actually answered, the kind of input and the times are appended to `python/data/turn_timings/timings.jsonl` (not tracked by git)
 - Turns with the robot also record the utterance type `intent` decided by the single classifier (`agents/intent_judge.py`) and the margin between the first and second scores, `intent_margin`. When the classifier was not confident, its type is not used for the reply. Comparing it with `route`, the path the rules took, shows how much can be left to the classifier (3.1 in [CHAT_DESIGN.md](CHAT_DESIGN.md))
 - Turns in the operator chat (Control Center) go to the same file with the window field `surface` set to `operator`. In summaries the type is prefixed with `operator:` and is not counted toward the targets below. Turns answered by NeuraCPU record, for every LLM call, the seconds spent loading, reading and writing and the token counts in `llm` (the question and answer text are not kept)
@@ -586,7 +586,7 @@ Main environment variables on the Python side:
 | `PICARX_SSH_HOST` | Needed to operate the Pi | None. Used for deploying models and starting and stopping the driving server |
 | `PICARX_BACKUP_DIR` | Needed for backups | None. Where "take a backup" (`src.backup`) copies to |
 
-Values that differ per PC are not put in the repository; they are set in 「設定」 (Settings) of the Control Center. Ordinary values go to `python/.env`, and API keys and tokens go to the OS credential store (`python/src/local_settings.py`).
+Values that differ per PC are not put in the repository; they are set in “Settings” in the Control Center. Ordinary values go to `python/.env`, and API keys and tokens go to the OS credential store (`python/src/local_settings.py`).
 
 The HTTP timeout on the PC is 5 seconds.
 
@@ -672,13 +672,23 @@ uv run python -m src.gui.launcher
 
 The launcher shows the tools in the order of the MLOps phases (prepare the car → collect data → prepare data → train → evaluate → deploy → drive → back to collecting data, plus shared tools), with an icon and color per phase (the list and phases are defined in `WORKFLOWS`, `PHASES` and `PHASE_ICONS` of `src/workflows.py`, shared with the Control Center, including colors and icons). When the window is narrow the cards form two columns. At the top are large buttons for the screens used most (conversation and manual control, collecting driving data, data review and labeling, the Control Center), and the "find a tool" box filters by name and description. Screens without arguments open immediately without asking for launch settings. Existing tools run as separate processes, and the launcher's log shows their standard output, errors, and whether they succeeded or failed at the end. The output of a tool that stopped partway is kept in `python/data/logs/`. The launch environment is built by `gui/tool_process.py` and is the same for the launcher and the Control Center (this PC's environment variables and settings, Japanese output, the line running when it crashed, and Qt's last warnings). Driving tools that move the car, and operations that change the model on the Pi, ask for confirmation before starting. To start the conversation and manual control GUI directly, use `uv run python -m src.gui.app`.
 
+#### Language of the screens
+
+The screens are in Japanese or English. Switch with the button at the bottom of the sidebar in the Control Center, or at the top right of the launcher. The choice is kept in `python/data/ui_language.txt` and shared by the Control Center, the launcher and the windows of the tools. Screens already open change when you reopen them.
+
+- The text of the screens is written in Japanese in the code, and the English is looked up in the dictionaries in `src/i18n/en/`, with the Japanese text as the key (`src/i18n/__init__.py`). The dictionaries are not used in Japanese
+- Qt windows translate with `tr(...)`, and the Control Center's page with `tr` in `i18n.js`. Text returned by the server is translated all at once just before it is sent
+- Saved files never contain values that depend on the language (an intent is kept as `any`, whether the way is blocked as true or false)
+- Not translated: conversations with the robot, the chat in the Control Center, the output of tools, and notes written by the user
+- When you add text to a screen, add the English to the dictionaries too (`tests/test_i18n.py` finds text without English, values that do not match, and differences in structure between the manuals)
+
 #### Control Center (browser screens for managing MLOps / Physical AI)
 
 ```powershell
 uv run python -m src.gui.web        # opens http://127.0.0.1:8765/ in the default browser
 ```
 
-It can also be started from 「記録・モデルを管理する（Control Center）」 (manage records and models) in the launcher. It runs on the standard library's HTTP server and on HTML / CSS / JavaScript without external libraries or a CDN (`src/gui/web/static`). The JavaScript is type-checked only, with TypeScript (`python/tsconfig.json`; no files are generated and the served `app.js` stays as is). The shapes of values returned by the API are written in `src/gui/web/api.d.ts`; update it whenever the server's response shape changes.
+It can also be started from “Manage records and models (Control Center)” in the launcher. It runs on the standard library's HTTP server and on HTML / CSS / JavaScript without external libraries or a CDN (`src/gui/web/static`). The JavaScript is type-checked only, with TypeScript (`python/tsconfig.json`; no files are generated and the served `app.js` stays as is). The shapes of values returned by the API are written in `src/gui/web/api.d.ts`; update it whenever the server's response shape changes.
 
 The sidebar lists the overview, the development flow (screens in phase order) and the cross-cutting screens, in that order. In the flow part the phases are stacked and particles of light move along the line connecting their icons. The overview and phase screens show a flow diagram at the top with the stages connected by lines. Particles move along sections with records (both neighboring stages have records), and the loop from operation back to collection is drawn too (stopped under `prefers-reduced-motion`). A phase screen highlights the current phase and shows buttons for its tools (phases are read from `src/workflows.py` through `/api/phases`). Screens:
 
@@ -693,7 +703,7 @@ The sidebar lists the overview, the development flow (screens in phase order) an
 - Tools / jobs (shared): start tools, listed in phase order and searchable by words, and keep their output and results (`data/jobs`)
 - Launch screen: arguments that point to a folder or file (`PATH_ARGS` in `src/workflows.py`: settings files, data folders, output locations, models and so on) get a field filled with the default and a "choose…" button. A browser cannot return paths on the PC, so the server's `/api/browse` returns a list limited to the project (`python/`) and you choose on the screen (paths leading outside are refused). The launcher uses Qt's file dialog. Other arguments go in "other arguments", and the command to run is shown below
 - Chat (button at the top of the screen; the operator chat): answers questions about usage and records (below)
-- Manual (bottom of the sidebar): a quick table by what you want to do, the usual development flow, how to use each screen, and when to use each tool with its arguments (`src/gui/web/static/manual.html`, in Japanese). The launch screen and the list of tools link to each tool's description. When adding a tool, add its description too (`tests/test_gui_web.py` checks that every tool has one)
+- Manual (bottom of the sidebar): a quick table by what you want to do, the usual development flow, how to use each screen, and when to use each tool with its arguments (`src/gui/web/static/manual.html`, and `manual.en.html` in English). The launch screen and the list of tools link to each tool's description. When adding a tool, add its description too (`tests/test_gui_web.py` checks that every tool has one)
 
 For safety it listens only on 127.0.0.1 and checks a per-start token and the Host header (so pages from other sites cannot operate it). A screen left open across a restart fetches the new token by itself and resends (so the emergency stop also gets through). Tools that move the car do not start without confirmation. When stopping a job that moves the car, and with the emergency stop at the top of the screen, autonomous driving and motion on the Pi are stopped first and the PC process after that (the Pi's autonomous driving continues even if the PC process stops). For lineage and stages see §4.4 of E2E_SPECIFICATION.md.
 
@@ -717,7 +727,7 @@ It helps with development and operation and speaks of PiCar-X and the models in 
 - With NeuraCPU chosen, opening the chat or changing the AI loads the model and the instructions common to every question in the background (`warm_up`, 30–40 seconds; not repeated while in continuous use). When a question arrives, it gives way without reading the rest. The model stays in memory for 30 minutes after last use. With Gemini chosen it does nothing
 - Within one chat, earlier exchanges are passed to the LLM so it can answer follow-up questions: up to 12,000 characters in total from the newest for Gemini, and up to 700 for NeuraCPU (up to 160 per answer, because it can read only 4096 tokens). Documents are searched with the words of the previous question added. A question without a version ("what is the error?") is answered for the model just discussed; if there are two or more versions, the LLM decides
 - While waiting, the bubble shows what it is doing (searching the record tables, collecting evidence from records and documents, writing the answer with NeuraCPU, asking Gemini again, checking that the answer matches the evidence, and the reason if it switched from Gemini) and the seconds waited. The screen creates an id (`turn`) per question, attaches it to `POST /api/chat`, and reads `GET /api/chat/progress/<turn>` every second until the answer arrives (`progress` of `ask` in `chat.py`). The answer is shown in full only after it has been checked against the evidence (partial text is not shown)
-- History is kept per conversation in `python/data/chats/<id>.json` (`history.py`, not in Git) and can be reopened and continued from 「履歴」 (History). It is never erased automatically. It is separate from the memory DB, and other chats are not used in answers. The time records (§3.8) do not keep the content of questions
+- History is kept per conversation in `python/data/chats/<id>.json` (`history.py`, not in Git) and can be reopened and continued from “History”. It is never erased automatically. It is separate from the memory DB, and other chats are not used in answers. The time records (§3.8) do not keep the content of questions
 
 ### 10.3 Checking the connection
 
@@ -801,7 +811,7 @@ The current state is injected every turn instead of relying on tool calls. Unkno
 
 - **Storage**: a single SQLite database on the Brain side, implemented in `python/src/memory/store.py`
 - **Search**: FTS5 (trigrams for Japanese) and recency
-- **Summaries**: `python -m src.memory.summarize` condenses finished conversations (also available as 「会話の要約を作る」, "create conversation summaries", in the Control Center). Only the LLM on the PC creates them and only local agents read them. They are not passed to Gemini
+- **Summaries**: `python -m src.memory.summarize` condenses finished conversations (also available as “Summarize conversations” in the Control Center). Only the LLM on the PC creates them and only local agents read them. They are not passed to Gemini
   - Small models add things that were not said, so a summary is kept only if every kanji, katakana and alphanumeric word in it appears in the original conversation. Paraphrases such as "movement" and "change" are accepted only if the conversation contains the underlying wording, such as "move" or "switch". The user's "I" is changed to "the user" (so the car's agent does not read it as itself). The original conversation is not erased
   - Quality is measured with `src.chat_eval.summaries` (16 made-up conversations). Compare before and after when changing the instructions or the checks (the rules are in 5 of CHAT_DESIGN)
   - Conversations in use, those within 30 minutes of the last utterance and those shorter than 4 utterances are excluded. A conversation that continued is summarized again

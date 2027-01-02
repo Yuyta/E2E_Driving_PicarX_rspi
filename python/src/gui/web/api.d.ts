@@ -5,6 +5,9 @@
  * 記録の全体像（/api/catalog）は大きく、変わりやすいので、ここでは形を決めない。
  */
 
+/** 画面の文の辞書（server.py が texts.js として返す）。日本語の時は空 */
+declare const TEXTS: Record<string, string>;
+
 /** ツールのジョブ（jobs.py の Job.public） */
 interface Job {
   id: string;

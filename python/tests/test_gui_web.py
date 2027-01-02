@@ -8,6 +8,7 @@ import pytest
 
 from src.gui.web import server
 from src.gui.web.jobs import JobManager, produced_path
+from src.i18n import HAS_JAPANESE
 from src.llm_eval import FIXED_STATUS
 from src.models import RobotStatus
 from src.workflows import WORKFLOWS, WORKFLOWS_BY_ID, Workflow
@@ -633,3 +634,20 @@ def test_chat_model_choices_match_the_agent():
     from src.operator_chat.chat import CLOUD, LOCAL
 
     assert [choice["id"] for choice in server.CHAT_MODELS] == [CLOUD, LOCAL]
+
+
+def test_the_language_can_be_switched(running):
+    _, port, _ = running
+    status, page = request(port, "GET", "/")
+    assert b'<html lang="ja"' in page
+    assert request(port, "GET", "/texts.js")[1] == b"const TEXTS = {};"
+    japanese = request(port, "GET", "/api/machines/nothing/causes")
+    assert request(port, "POST", "/api/language", {"language": "fr"})[0] == 400
+    assert request(port, "POST", "/api/language", {"language": "en"})[0] == 200
+    _, page = request(port, "GET", "/")
+    assert b'<html lang="en"' in page
+    assert "操作マニュアル" in request(port, "GET", "/texts.js")[1].decode("utf-8")
+    english = request(port, "GET", "/api/machines/nothing/causes")
+    assert english[0] == japanese[0]
+    assert not HAS_JAPANESE.search(english[1].decode("utf-8"))
+    assert HAS_JAPANESE.search(japanese[1].decode("utf-8"))

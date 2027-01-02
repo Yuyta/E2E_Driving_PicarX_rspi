@@ -37,6 +37,7 @@ from src.agents.stop_intent import StopIntent, parse_stop_intent
 from src.config import ModelPreset, settings
 from src.gui import messages
 from src.gui.async_runner import AsyncRunner
+from src.i18n import tr
 from src.memory.events import EventRecorder
 from src.memory.store import get_memory_store
 from src.metrics import turn_timing
@@ -70,14 +71,14 @@ AGENT_TIMEOUT_SEC = 60.0
 LOCAL_AGENT_TIMEOUT_SEC = 120.0
 # PC の CPU で動かすモデル。Gemini が使えない時の切り替え先にはならない
 LOCAL_PRESETS = (ModelPreset.OLLAMA_LOCAL, ModelPreset.NEURACPU)
-MODEL_LABELS = {ModelPreset.NEURACPU: "NeuraCPU（CPU・資料と Web を自動で検索）"}
+MODEL_LABELS = {ModelPreset.NEURACPU: tr("NeuraCPU（CPU・資料と Web を自動で検索）")}
 # 検索の準備中に聞かれた質問の答えは、会話がこの秒数だけ静かになってから話す
 # （考え中・録音中・読み上げ中でなく、最後の発言や返事から数秒たってから）
 DEFERRED_GAP_SEC = 3.0
 DEFERRED_POLL_SEC = 0.5
 # 手動操作の1回分。車が動く最低の速度で、5cm ほど進む時間（2026-12-31 に測った。0.4 秒だと約12cm）
 MANUAL_DRIVE_MS = 250
-TALK_LABEL = "🎤 押して話す"
+TALK_LABEL = tr("🎤 押して話す")
 # 1回押して話している間に、話し終わったかを見る間隔。1回の計算は約5ミリ秒
 LISTEN_CHECK_MS = 100
 
@@ -140,7 +141,7 @@ class PicarxMainWindow(QMainWindow):
 
     def _init_ui(self):
         self.setStyleSheet(APP_STYLE)
-        self.setWindowTitle("会話・手動操作 — PiCar-X")
+        self.setWindowTitle(tr("会話・手動操作 — PiCar-X"))
         self.setMinimumSize(980, 700)
         central_widget = QWidget(self)
         self.setCentralWidget(central_widget)
@@ -149,13 +150,15 @@ class PicarxMainWindow(QMainWindow):
         page.setSpacing(0)
 
         # 上の帯: 画面の名前、安全の状態、緊急停止（いつでも押せる場所に置く）
-        bar, bar_right = theme.header("会話・手動操作", "PiCar-X と話す・カメラを見る・手で動かす")
+        bar, bar_right = theme.header(
+            tr("会話・手動操作"), tr("PiCar-X と話す・カメラを見る・手で動かす")
+        )
         # つながるまでは「安全」と言わない
         self.lbl_safety = theme.pill(messages.CHECKING)
         bar_right.addWidget(self.lbl_safety)
-        header_stop = QPushButton("■ 緊急停止")
+        header_stop = QPushButton(tr("■ 緊急停止"))
         header_stop.setObjectName("estop")
-        header_stop.setToolTip("車体を止めます。解除するまで走行を受け付けません")
+        header_stop.setToolTip(tr("車体を止めます。解除するまで走行を受け付けません"))
         header_stop.clicked.connect(self._on_emergency_stop)
         bar_right.addWidget(header_stop)
         page.addWidget(bar)
@@ -170,11 +173,11 @@ class PicarxMainWindow(QMainWindow):
         left_layout.setSpacing(14)
         left_layout.setContentsMargins(0, 0, 6, 0)
 
-        camera_group = QGroupBox("車の今")
+        camera_group = QGroupBox(tr("車の今"))
         camera_group.setObjectName("cameraGroup")
         camera_layout = QVBoxLayout(camera_group)
         camera_layout.setSpacing(10)
-        self.camera_label = QLabel("カメラに接続しています…")
+        self.camera_label = QLabel(tr("カメラに接続しています…"))
         self.camera_label.setObjectName("cameraPreview")
         self.camera_label.setAlignment(Qt.AlignCenter)
         self.camera_label.setWordWrap(True)
@@ -193,15 +196,15 @@ class PicarxMainWindow(QMainWindow):
         self.lbl_floor = QLabel("—")
         self.lbl_battery = QLabel("—")
         for label, value in (
-            ("前方の距離", self.lbl_distance),
-            ("床", self.lbl_floor),
-            ("電池", self.lbl_battery),
+            (tr("前方の距離"), self.lbl_distance),
+            (tr("床"), self.lbl_floor),
+            (tr("電池"), self.lbl_battery),
         ):
             sensor_layout.addWidget(theme.tile(label, value, small=True), 1)
         camera_layout.addLayout(sensor_layout)
         left_layout.addWidget(camera_group)
 
-        control_group = QGroupBox("手動操作")
+        control_group = QGroupBox(tr("手動操作"))
         control_group.setObjectName("manualControlsGroup")
         grid = QGridLayout(control_group)
         grid.setSpacing(8)
@@ -217,11 +220,25 @@ class PicarxMainWindow(QMainWindow):
 
         speed, seconds = MIN_MOVING_SPEED, MANUAL_DRIVE_MS / 1000
         pads = (
-            ("▲", f"前進（速さ {speed}、{seconds:g} 秒）", "前進", 0, 1, DriveDirection.FORWARD),
-            ("◀", "舵を左へ", "舵を左へ", 1, 0, -30),
-            ("●", "舵を中央へ", "舵を中央へ", 1, 1, 0),
-            ("▶", "舵を右へ", "舵を右へ", 1, 2, 30),
-            ("▼", f"後退（速さ {speed}、{seconds:g} 秒）", "後退", 2, 1, DriveDirection.BACKWARD),
+            (
+                "▲",
+                tr(f"前進（速さ {speed}、{seconds:g} 秒）"),
+                tr("前進"),
+                0,
+                1,
+                DriveDirection.FORWARD,
+            ),
+            ("◀", tr("舵を左へ"), tr("舵を左へ"), 1, 0, -30),
+            ("●", tr("舵を中央へ"), tr("舵を中央へ"), 1, 1, 0),
+            ("▶", tr("舵を右へ"), tr("舵を右へ"), 1, 2, 30),
+            (
+                "▼",
+                tr(f"後退（速さ {speed}、{seconds:g} 秒）"),
+                tr("後退"),
+                2,
+                1,
+                DriveDirection.BACKWARD,
+            ),
         )
         pad_grid = QGridLayout()
         pad_grid.setSpacing(8)
@@ -243,17 +260,17 @@ class PicarxMainWindow(QMainWindow):
         grid.addLayout(pad_row, 0, 0)
 
         # 押した結果をボタンのすぐ下に出す（動かない理由を探さなくて済むように）
-        self.lbl_manual = QLabel("▲▼ は押すたびに少しだけ動きます")
+        self.lbl_manual = QLabel(tr("▲▼ は押すたびに少しだけ動きます"))
         self.lbl_manual.setObjectName("hint")
         self.lbl_manual.setAlignment(Qt.AlignCenter)
         self.lbl_manual.setWordWrap(True)
         grid.addWidget(self.lbl_manual, 1, 0)
 
         # 緊急停止は上の帯にだけ置く。解除は、止まっている時に目立たせる
-        self.btn_reset = QPushButton("緊急停止を解除")
+        self.btn_reset = QPushButton(tr("緊急停止を解除"))
         self.btn_reset.clicked.connect(self._on_emergency_reset)
-        btn_calibrate = QPushButton("床を校正")
-        btn_calibrate.setToolTip("車体を床に置いた状態で、段差検知の基準を測ります")
+        btn_calibrate = QPushButton(tr("床を校正"))
+        btn_calibrate.setToolTip(tr("車体を床に置いた状態で、段差検知の基準を測ります"))
         btn_calibrate.clicked.connect(self._on_calibrate_floor)
         actions = QHBoxLayout()
         actions.addWidget(self.btn_reset)
@@ -274,18 +291,18 @@ class PicarxMainWindow(QMainWindow):
         main_layout.addWidget(left_scroll, 2)
 
         # 右の列: 会話と Agent の考えた過程
-        chat_group = QGroupBox("会話")
+        chat_group = QGroupBox(tr("会話"))
         chat_group.setObjectName("chatGroup")
         chat_vbox = QVBoxLayout(chat_group)
         chat_vbox.setSpacing(10)
 
         model_layout = QHBoxLayout()
-        model_label = QLabel("使うモデル")
+        model_label = QLabel(tr("使うモデル"))
         model_label.setObjectName("muted")
         model_layout.addWidget(model_label)
         self.model_combo = QComboBox()
         for preset in ModelPreset:
-            is_default = "（既定）" if preset == settings.default_model else ""
+            is_default = tr("（既定）") if preset == settings.default_model else ""
             self.model_combo.addItem(f"{preset_name(preset)}{is_default}", preset)
         # 一覧の先頭ではなく、実際に使う既定のモデルを表示する
         self.model_combo.setCurrentIndex(self.model_combo.findData(self.current_model))
@@ -302,7 +319,7 @@ class PicarxMainWindow(QMainWindow):
             f"b {{ color: {theme.ACCENT_HOVER}; }} i {{ color: {theme.MUTED}; }}"
         )
         self.chat_history.setPlaceholderText(
-            "下の欄に入力するか、「🎤 押して話す」を押して話しかけてください"
+            tr("下の欄に入力するか、「🎤 押して話す」を押して話しかけてください")
         )
         chat_vbox.addWidget(self.chat_history)
 
@@ -310,11 +327,11 @@ class PicarxMainWindow(QMainWindow):
         input_layout.setSpacing(8)
         self.chat_input = QLineEdit()
         self.chat_input.setObjectName("chatInput")
-        self.chat_input.setPlaceholderText("話しかける（例: 前の障害物までの距離を測って）")
+        self.chat_input.setPlaceholderText(tr("話しかける（例: 前の障害物までの距離を測って）"))
         self.chat_input.returnPressed.connect(self._on_send_chat)
         input_layout.addWidget(self.chat_input, 1)
 
-        btn_send = QPushButton("送信")
+        btn_send = QPushButton(tr("送信"))
         btn_send.setObjectName("primary")
         btn_send.clicked.connect(self._on_send_chat)
         input_layout.addWidget(btn_send)
@@ -323,8 +340,10 @@ class PicarxMainWindow(QMainWindow):
         self.btn_talk = QPushButton(TALK_LABEL)
         self.btn_talk.setObjectName("talk")
         self.btn_talk.setToolTip(
-            "1回押して話すと、話し終わった時に自動で送ります。\n"
-            "押し続けて話し、離した時に送ることもできます。"
+            tr(
+                "1回押して話すと、話し終わった時に自動で送ります。\n"
+                "押し続けて話し、離した時に送ることもできます。"
+            )
         )
         self.btn_talk.pressed.connect(self._on_talk_pressed)
         self.btn_talk.released.connect(self._on_talk_released)
@@ -350,7 +369,7 @@ class PicarxMainWindow(QMainWindow):
             self._agent_graph = None
             self._agent_model = None
             self.chat_history.append(
-                messages.note_html(f"モデルを {preset_name(preset)} に切り替えました")
+                messages.note_html(tr(f"モデルを {preset_name(preset)} に切り替えました"))
             )
             self._warm_up_model(preset)
 
@@ -385,7 +404,9 @@ class PicarxMainWindow(QMainWindow):
             message = str(error)
             if message != self._event_error:
                 self._event_error = message
-                self._append_chat(messages.error_html(f"出来事を記憶に保存できません: {message}"))
+                self._append_chat(
+                    messages.error_html(tr(f"出来事を記憶に保存できません: {message}"))
+                )
         else:
             self._event_error = None
 
@@ -413,9 +434,9 @@ class PicarxMainWindow(QMainWindow):
             try:
                 await action()
             except Exception as exc:
-                text, level = f"{name}できません: {messages.explain(exc)}", "bad"
+                text, level = tr(f"{name}できません: {messages.explain(exc)}"), "bad"
             else:
-                text, level = f"{name}を送りました", ""
+                text, level = tr(f"{name}を送りました"), ""
             self._ui(lambda: self._show_manual(text, level))
 
         self._async_call(task())
@@ -431,7 +452,7 @@ class PicarxMainWindow(QMainWindow):
 
     def _on_speech_stop_failed(self, error):
         self._append_chat(
-            messages.error_html(f"読み上げを止められません: {messages.explain(error)}")
+            messages.error_html(tr(f"読み上げを止められません: {messages.explain(error)}"))
         )
 
     def _send_emergency_stop(self):
@@ -442,8 +463,10 @@ class PicarxMainWindow(QMainWindow):
             self._ui(
                 lambda: self._append_chat(
                     messages.error_html(
-                        f"緊急停止に失敗しました: {messages.explain(error)}。"
-                        "車が動いていたら、車体の電源を切ってください"
+                        tr(
+                            f"緊急停止に失敗しました: {messages.explain(error)}。"
+                            "車が動いていたら、車体の電源を切ってください"
+                        )
                     )
                 )
             )
@@ -464,7 +487,9 @@ class PicarxMainWindow(QMainWindow):
                 error = exc
                 self._ui(
                     lambda: self._append_chat(
-                        messages.error_html(f"緊急停止を解除できません: {messages.explain(error)}")
+                        messages.error_html(
+                            tr(f"緊急停止を解除できません: {messages.explain(error)}")
+                        )
                     )
                 )
             else:
@@ -480,11 +505,11 @@ class PicarxMainWindow(QMainWindow):
                 error = exc
                 self._ui(
                     lambda: self._append_chat(
-                        messages.error_html(f"床を校正できません: {messages.explain(error)}")
+                        messages.error_html(tr(f"床を校正できません: {messages.explain(error)}"))
                     )
                 )
             else:
-                self._ui(lambda: self._append_chat(messages.note_html("床を校正しました")))
+                self._ui(lambda: self._append_chat(messages.note_html(tr("床を校正しました"))))
 
         self._async_call(task())
 
@@ -511,10 +536,10 @@ class PicarxMainWindow(QMainWindow):
                 data = await self.client.get_camera_snapshot()
                 image = QImage.fromData(base64.b64decode(data.image_base64), "JPEG")
                 if image.isNull():
-                    raise ValueError("Pi側から有効なJPEG画像が返されませんでした")
+                    raise ValueError(tr("Pi側から有効なJPEG画像が返されませんでした"))
                 self._ui(lambda: self._show_camera(image))
             except Exception as e:
-                message = f"カメラの画像を取得できません\n{messages.explain(e)}"
+                message = tr(f"カメラの画像を取得できません\n{messages.explain(e)}")
                 self._ui(lambda: self.camera_label.setText(message))
             finally:
                 self._camera_request_active = False
@@ -545,13 +570,13 @@ class PicarxMainWindow(QMainWindow):
             self._transcriber.load()
         except Exception as error:
             message = str(error)
-            self._append_chat(messages.error_html(f"音声認識を準備できません: {message}"))
+            self._append_chat(messages.error_html(tr(f"音声認識を準備できません: {message}")))
             return
         try:
             self._speech_end.load()
         except Exception as error:
             # 押し続ければ話せるので、使い方だけを伝える
-            note = (
+            note = tr(
                 f"話し終わりを自動で見つけられないので、ボタンを押し続けて話してください: {error}"
             )
             self._append_chat(messages.note_html(note))
@@ -571,10 +596,10 @@ class PicarxMainWindow(QMainWindow):
         try:
             self._recorder.start()
         except Exception as error:
-            self._append_chat(messages.error_html(f"マイクを使えません: {error}"))
+            self._append_chat(messages.error_html(tr(f"マイクを使えません: {error}")))
             return
         self._talk_started = time.monotonic()
-        self._show_talk("● 録音中（離すと送信）")
+        self._show_talk(tr("● 録音中（離すと送信）"))
 
     def _on_talk_released(self):
         if self._recorder is None or not self._recorder.recording or self._listen_timer.isActive():
@@ -582,7 +607,7 @@ class PicarxMainWindow(QMainWindow):
         if time.monotonic() - self._talk_started < CLICK_SECONDS and self._speech_end.ready:
             self._speech_end.start()
             self._listen_timer.start()
-            self._show_talk("● 聞いています（話し終わると送信）")
+            self._show_talk(tr("● 聞いています（話し終わると送信）"))
             return
         self._finish_talk()
 
@@ -619,7 +644,7 @@ class PicarxMainWindow(QMainWindow):
                 stt_sec = round(time.monotonic() - released, 3)
             except Exception as error:
                 message = str(error)
-                self._append_chat(messages.error_html(f"声を文字にできません: {message}"))
+                self._append_chat(messages.error_html(tr(f"声を文字にできません: {message}")))
                 return
             if result.problem:
                 self._append_chat(messages.note_html(result.problem))
@@ -663,7 +688,7 @@ class PicarxMainWindow(QMainWindow):
         try:
             turn_timing.save(timing)
         except OSError as error:
-            self._append_chat(messages.error_html(f"応答時間を保存できません: {error}"))
+            self._append_chat(messages.error_html(tr(f"応答時間を保存できません: {error}")))
         if ok and timing.summary():
             self._append_chat(messages.note_html(timing.summary()))
 
@@ -674,7 +699,7 @@ class PicarxMainWindow(QMainWindow):
             stopped = self.client.stop_sync()
             if stopped and timing:
                 timing.mark(STOPPED)
-            failure = None if stopped else "Pi が停止を受け付けませんでした"
+            failure = None if stopped else tr("Pi が停止を受け付けませんでした")
         except Exception as exc:
             stopped = False
             failure = messages.explain(exc)
@@ -695,12 +720,14 @@ class PicarxMainWindow(QMainWindow):
             return
         if stopped:
             self._ui(
-                lambda: self._append_chat(messages.note_html("停止しました。続きを考えています…"))
+                lambda: self._append_chat(
+                    messages.note_html(tr("停止しました。続きを考えています…"))
+                )
             )
         else:
             self._ui(
                 lambda: self._append_chat(
-                    messages.error_html(f"停止に失敗しました: {failure}。AI からも試します")
+                    messages.error_html(tr(f"停止に失敗しました: {failure}。AI からも試します"))
                 )
             )
         self._ui(lambda: self._start_agent_turn(text))
@@ -708,7 +735,7 @@ class PicarxMainWindow(QMainWindow):
     def _start_agent_turn(self, text):
         timing = self._take_turn_timing()
         self.chat_history.append(
-            messages.note_html(f"考えています…（{preset_name(self.current_model)}）")
+            messages.note_html(tr(f"考えています…（{preset_name(self.current_model)}）"))
         )
         if self._is_look_turn(text):
             timing.kind = "look"
@@ -774,7 +801,7 @@ class PicarxMainWindow(QMainWindow):
                 self._remove_pending_user_message(text)
                 self._append_chat(
                     messages.error_html(
-                        "AI の返事が時間内に来ませんでした。もう一度話しかけてください"
+                        tr("AI の返事が時間内に来ませんでした。もう一度話しかけてください")
                     )
                 )
                 self._finish_turn_timing(timing, ok=False)
@@ -853,7 +880,7 @@ class PicarxMainWindow(QMainWindow):
         try:
             get_memory_store().add_message("assistant", response)
         except (OSError, sqlite3.Error) as error:
-            self._append_chat(messages.error_html(f"会話を記憶に保存できません: {error}"))
+            self._append_chat(messages.error_html(tr(f"会話を記憶に保存できません: {error}")))
 
     async def _say(self, text, timing=None, mark=None):
         """発話はすべて Speaker を通す。読み上げに失敗しても会話は続ける。"""
@@ -861,7 +888,9 @@ class PicarxMainWindow(QMainWindow):
         try:
             await self._speaker.say(text, on_first_sentence=on_first)
         except Exception as error:
-            self._append_chat(messages.error_html(f"読み上げできません: {messages.explain(error)}"))
+            self._append_chat(
+                messages.error_html(tr(f"読み上げできません: {messages.explain(error)}"))
+            )
 
     @classmethod
     def _reply_from_messages(cls, messages):
@@ -887,7 +916,7 @@ class PicarxMainWindow(QMainWindow):
             memory.add_message("user", user_text)
             memory.add_message("assistant", response)
         except (OSError, sqlite3.Error) as error:
-            self._append_chat(messages.error_html(f"会話を記憶に保存できません: {error}"))
+            self._append_chat(messages.error_html(tr(f"会話を記憶に保存できません: {error}")))
 
     async def _invoke_agent_with_recovery(self):
         state = {"messages": self._chat_messages}
@@ -910,7 +939,9 @@ class PicarxMainWindow(QMainWindow):
         # 混雑、応答なし、上限超過は、Flash-Lite なら答えられることがある。通信断は直らない
         if self._should_try_flash_lite(first_error):
             self._append_chat(
-                messages.note_html("Gemini が混雑中か上限に達しています。Flash-Lite で答えます…")
+                messages.note_html(
+                    tr("Gemini が混雑中か上限に達しています。Flash-Lite で答えます…")
+                )
             )
             self._agent_graph = self._create_agent_graph(ModelPreset.GEMINI_FLASH_LITE)
             try:
@@ -919,7 +950,7 @@ class PicarxMainWindow(QMainWindow):
                 if not self._is_model_unavailable(error):
                     raise
 
-        self._append_chat(messages.note_html("Gemini が使えないため、PC の中の AI で答えます…"))
+        self._append_chat(messages.note_html(tr("Gemini が使えないため、PC の中の AI で答えます…")))
         self._agent_graph = self._create_agent_graph(ModelPreset.OLLAMA_LOCAL)
         return await invoke(LOCAL_AGENT_TIMEOUT_SEC)
 
