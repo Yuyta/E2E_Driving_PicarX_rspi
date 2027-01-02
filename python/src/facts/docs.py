@@ -46,8 +46,14 @@ ENGLISH_NOT_SPECIFICATION = (
 # 会話の仕方を聞かれた時だけ見せる。「…？」「…教えて」と、表の左の列の質問
 EXAMPLES = re.compile(r"(?:「[^「」]*(?:[?？]|教えて)」[、や]?)+|(?m:(?<=^\| )[^|\n]*[?？](?= \|))")
 EXAMPLE_MARK = "（質問の例）"
+ENGLISH_EXAMPLE_MARK = "(an example question)"
 ABOUT_TALKING = re.compile(
     r"会話|話しかけ|話す|声|聞き方|言い方|(?:何|なん)(?:と|て|って)(?:言|聞)"
+)
+ENGLISH_ABOUT_TALKING = re.compile(
+    r"\b(?:talk\w*|speak\w*|spoken|say|voice|conversations?|"
+    r"ask (?:it|the (?:car|robot)|picar-?x))\b",
+    re.I,
 )
 MAX_PASSAGE = 700
 ENGLISH_MAX_PASSAGE = 1400  # 英語は、同じ内容で文字数が2倍ほどになる
@@ -240,6 +246,7 @@ def english_tokens(text: str) -> List[str]:
         if not word or word in ENGLISH_COMMON:
             continue
         if word.isalpha() and len(word) > 4:
+            word = re.sub(r"ies$", "y", word)  # memories → memory
             word = re.sub(r"(?<=[a-z]{3})(?:ings?|ed|es|s|e)$", "", word)
             word = re.sub(r"([bdgmnprt])\1$", r"\1", word)  # stopping → stop
         elif word.isalpha() and len(word) == 4 and word.endswith("s") and word[-2] not in "su":
@@ -319,13 +326,15 @@ class ProjectDocs:
                     parse = parse_manual if path.suffix == ".html" else parse_markdown
                     passages += parse(name, text, self._english)
                 self._with_examples = Ranker(passages, self._english)
+                mark = ENGLISH_EXAMPLE_MARK if self._english else EXAMPLE_MARK
                 self._ranker = Ranker(
-                    [p._replace(text=EXAMPLES.sub(EXAMPLE_MARK, p.text)) for p in passages],
+                    [p._replace(text=EXAMPLES.sub(mark, p.text)) for p in passages],
                     self._english,
                 )
                 self._stamp = stamp
 
     def search(self, query: str, limit: int) -> List[Passage]:
         self._load()
-        ranker = self._with_examples if ABOUT_TALKING.search(query) else self._ranker
+        about_talking = ENGLISH_ABOUT_TALKING if self._english else ABOUT_TALKING
+        ranker = self._with_examples if about_talking.search(query) else self._ranker
         return ranker.search(query, limit)

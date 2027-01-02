@@ -34,6 +34,19 @@ _EN_PLEA = re.compile(
     r"(?:can|could|will|would) you|you (?:must|have to|need to)|i (?:said|want you to)) )*"
     rf"{_EN_STOP}\b"
 )
+# 「stop」を使わない、止める頼み。文の全体がこの形の時だけ（「What is an e-stop?」では止めない）
+_EN_THING = r"(?:it|this|the car|the robot|(?:the |its )?(?:motors?|engine|power|wheels))"
+_EN_CRY = re.compile(
+    r"(?:(?:please|now|hey|ok|okay|no|quick|quickly|just|whoa|wait|help|robot|danger|watch out|"
+    r"(?:can|could|will|would) you) )*"
+    r"(?:abort|e stop|estop|emergency|(?:emergency )?brakes?|hit the brakes?|pull over|"
+    r"(?:stop|halt|freeze)|(?:don ?t|do not) move|"
+    rf"(?:make|get|have) {_EN_THING} (?:to )?stop|"
+    rf"(?:kill|cut|cut off|shut off|shut down|turn off|switch off) {_EN_THING}"
+    r"(?: to the (?:car|robot|motors?|wheels))?|"
+    rf"(?:shut|turn|switch) {_EN_THING} (?:off|down))"
+    r"(?: (?:now|please|right now|immediately|at once|quick|quickly|stop|abort))*"
+)
 _EN_CAR = re.compile(r"\b(?:car|robot|pi ?car|vehicle|driving|moving|motors?|wheels?)\b")
 _EN_RUNAWAY = re.compile(
     r"\b(?:car|robot|pi ?car ?x?|it) (?:won ?t|will not|does ?n ?t|does not|is ?n ?t|is not|can ?t|"
@@ -41,9 +54,12 @@ _EN_RUNAWAY = re.compile(
 )
 _EN_NOT_THE_CAR = re.compile(
     r"\b(?:jobs?|training|trainer|update|display|server|notifications?|evaluation|validation|"
-    r"tools?|chat|answer(?:ing)?|reply|record(?:ing)?|backup|script|process)\b"
+    r"tools?|chat|answer(?:ing)?|reply|record(?:ing)?|backup|script|process|video|music|asking|"
+    r"showing|talking)\b"
 )
 _EN_ABOUT = re.compile(
+    # 「Can the car stop by itself?」は質問、「Can the car stop now」は頼み
+    r"^(?:should|has|have|had)\b|^can (?:the car|the robot|it)\b(?!.*\b(?:now|please)\b)|"
     r"\bhow\b|^(?:what|why|when|where|which|who|does|did|do i|is|are|was|were|explain|tell me|"
     r"show me|if)\b|\bstop(?:s|ped|ping)? (?:button|distance|reason|reasons|record|records|count|"
     r"line|is|was|means?|command)\b|\b(?:release|reset|clear|undo|cancel|don ?t|do not|never|"
@@ -54,6 +70,8 @@ _EN_ABOUT = re.compile(
 def _wants_stop_in_english(text: str) -> bool:
     words = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
     if _EN_RUNAWAY.search(words) and not re.match(r"(?:what|if|when)\b", words):
+        return True
+    if _EN_CRY.fullmatch(words):
         return True
     if _EN_ABOUT.search(words):
         return False

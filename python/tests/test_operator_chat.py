@@ -853,6 +853,26 @@ def test_the_records_compute_what_the_query_asks():
     assert ask("モデル", [], q.MAX, ["学習率"]) is not None
 
 
+def test_the_computed_answers_stay_in_japanese():
+    """英語の答えと同じ処理で作るので、日本語の時に英語が混ざらないことを文の全体で確かめる"""
+    view = shared_view(catalog())
+    q = query_module
+
+    def ask(*query):
+        return q.run_query(q.Query(*query), view)
+
+    assert ask("モデル", [("版", "v006")], q.VALUE, ["Pi で使用中", "学習率"]).text == (
+        "モデル（版 v006）のPi で使用中は はい、学習率は 0.001です。"
+    )
+    assert ask("ゲート試験", [("動き", "右へ避ける")], q.VALUE, ["動き", "合格した数"]).text == (
+        "ゲート試験（動き 右へ避ける）の動きは 右へ避ける、合格した数は 4 回です。"
+    )
+    found = ask("走行記録", [("日時", "11月16日")], q.ROWS, [])
+    assert found.text == "走行記録（日時 11月16日）は 1 件です。"
+    assert found.title == "記録: 走行記録"
+    assert ask("モデル", [], q.MAX, ["学習率"]).text == "モデルの学習率は 0.001です。"
+
+
 def test_a_query_that_does_not_fit_the_table_is_not_used():
     parse = query_module.parse_query
     assert parse("{}") is None and parse("not json") is None

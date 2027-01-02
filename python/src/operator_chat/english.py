@@ -5,9 +5,11 @@
 その規則に渡す。当てはまらない質問は None で、英語の資料と記録を読ませて LLM が答える。
 """
 
+import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
+from src.facts.docs import Passage, english_tokens
 from src.i18n import ENGLISH, HAS_JAPANESE, JAPANESE, tr
 from src.models import REASON_TEXT, RobotStatus
 from src.operator_chat.exact import versions
@@ -62,6 +64,12 @@ LOOK_AGAIN = (
     'If they really do not, answer only "The records and documents do not say."\n\n'
     "# Question\n{1}"
 )
+# 前の話を指していない「there」「this」（「How many models are there?」）
+NOT_FOLLOWING = re.compile(
+    r"\b(?:is|are|was|were) there\b|\bthere (?:is|are|was|were)\b|"
+    r"\bthis (?:chat|page|screen|app|window|computer|pc|project)\b",
+    re.I,
+)
 FOLLOWS = re.compile(
     r"\b(?:it|its|that|this|those|these|them|they|then|there|more|another|else|same|instead|"
     r"previous|earlier|before)\b|^(?:and|so|but|ok|what about|how about)\b",
@@ -87,8 +95,13 @@ def language_of(text: str, screen: str = JAPANESE) -> str:
     """質問の言葉。「v006?」「battery?」のように短くて決まらない時は、画面の言葉"""
     if HAS_JAPANESE.search(text):
         return JAPANESE
-    sentence = len(_WORDS.findall(text)) >= 3 or _SENTENCE.search(text)
-    return ENGLISH if sentence else screen
+    words = len(_WORDS.findall(text))
+    if words >= 3 or _SENTENCE.search(text):
+        return ENGLISH
+    # 「Start training」「Deploy v006」は2語でも、英語の頼みだと分かる
+    plain = _plain(text)
+    asks = len(plain.split()) >= 2 and (_REQUEST.search(plain) or _DRIVE.search(plain))
+    return ENGLISH if asks else screen
 
 
 def _plain(text: str) -> str:
@@ -104,16 +117,21 @@ _NOT_NOW = re.compile(
     r"\b(?:why|when|where|if|how (?:do|can|should|to|long|does|is .* (?:measured|calculated))|"
     r"what (?:happens|does|type|kind)|threshold|limit|mean|means|screen|page|window|record|records|"
     r"recorded|log|logs|data|dataset|model|models|replace|change|set|setting|settings|yesterday|"
-    r"last|before|after|stops?|capacity|sensor|sensors|closest|minimum)\b"
+    r"last|before|after|stops?|pan|tilt|turn|camera|capacity|sensor|sensors|closest|minimum)\b"
 )
 _STATE = {
     "battery": r"\bbattery\b|\bvoltage\b|\bcharged?\b",
     "distance": r"\bdistance\b|\bhow far\b|\b(?:anything|something|obstacle) (?:ahead|in front)\b",
     "floor": r"\bfloor\b|\bcliff\b",
-    "movable": r"\bcan (?:the car|the robot|it|picar-?x) (?:move|drive|go|back up|reverse)\b",
+    "movable": (
+        r"\bready to drive\b|"
+        r"\bcan (?:the car|the robot|it|picar-?x) (?:move|drive|go|back up|reverse)\b"
+    ),
+    "mode": r"^is (?:the |my )?(?:car|robot|picar-?x) (?:moving|driving|stopped)\b",
+    "emergency": r"\b(?:emergency |e-?)stop (?:still )?(?:on|active|engaged|released|off)\b",
     "summary": (
         r"\b(?:status|state|condition) of (?:the )?(?:car|robot|picar-?x)\b|"
-        r"\bhow is (?:the )?(?:car|robot|picar-?x)(?: doing)?(?: now)?$|"
+        r"\bhow(?: is|'s) (?:the )?(?:car|robot|picar-?x)(?: doing)?(?: now)?$|"
         r"\b(?:car|robot|picar-?x)(?:'s)? (?:status|state|condition)\b"
     ),
 }
@@ -126,7 +144,9 @@ _CONNECTED = re.compile(
 def body_topics(text: str) -> List[str]:
     """今の電池やセンサーの質問なら、その話題。接続の質問は ["connected"]"""
     plain = _plain(text)
-    if _NOT_NOW.search(plain) or not re.search(_ASKS, text.strip().lower()):
+    if _NOT_NOW.search(re.sub(r"\b(?:emergency |e-?)stop\b", "", plain)) or not re.search(
+        _ASKS, text.strip().lower()
+    ):
         return []
     if _CONNECTED.search(plain):
         return ["connected"]
@@ -154,6 +174,13 @@ def _state(topic: str, status: RobotStatus) -> str:
         if battery.voltage is None or battery.percent is None:
             return "The battery level is unknown."
         return f"The battery is at {battery.voltage:.2f} V, about {battery.percent}% left."
+    if topic == "emergency":
+        on = status.mode == "emergency_stop"
+        return (
+            "The emergency stop is on. The car cannot drive until it is released."
+            if on
+            else "The emergency stop is off."
+        )
     if topic == "mode":
         return f"The car is {_MODES.get(status.mode, status.mode)}."
     if topic == "distance":
@@ -188,10 +215,16 @@ def format_state_answer(topics: List[str], status: RobotStatus) -> str:
 # ---------------------------------------------------------------------------- ロボットの担当
 
 _POLITE = r"^(?:(?:please|now|hey|ok|robot|picar-?x|(?:can|could|will|would) you|let's) )*"
+# 走る頼みではない言い方（「Turn off …」「Look into …」「Go over …」）は除く
 _DRIVE = re.compile(
-    _POLITE + r"(?:(?:drive|go|move|turn|back up|reverse|spin|steer|come|look)\b)"
+    _POLITE + r"(?:drive|go(?! (?:over|through|on|into)\b)|move(?! on\b)|turn(?! (?:on|off|to)\b)|"
+    r"back up|reverse|spin|steer|come (?:here|back here|to me|closer|forward|over here|back$)|"
+    r"look(?: (?:left|right|around|ahead|behind|forward|down|up|at (?:me|this|that))\b|$)|"
+    r"follow me|park|take a (?:picture|photo))\b"
     r"(?!.*\b(?:page|screen|window|tab|data|model|models|training|record|records|setting|settings|"
-    r"language|logs?|mode|file|folder|up the)\b)"
+    r"language|logs?|mode|file|folder|up the|results?|tests?|threshold|angle|range|specs?|topic|"
+    r"questions?|steps?|deployment|calibration|overview|speaker|microphone|volume|v\d{3}|"
+    r"motor specs?)\b)"
 )
 _LOOK = re.compile(
     r"\bwhat (?:do|can) you see\b|\bwhat(?:'s| is) (?:in front of|ahead of) (?:you|the car)\b|"
@@ -216,27 +249,44 @@ MAX_CHARS = 110  # 長い質問は条件が多いので、LLM に任せる
 _NEEDS_THOUGHT = re.compile(
     r"\b(?:how (?:do|can|should|to|does)|compare|compared|difference|between|than|yesterday|today|"
     r"(?:last|this|next) (?:week|month|year|night)|on (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|"
-    r"nov|dec)\w*|longest|shortest|most|least|average|mean|means|criteria|need|needs|required|"
-    r"must|threshold|page|screen|button|file|folder|command|should i (?:use|approve|deploy))\b|"
+    r"nov|dec)\w*|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d+|"
+    r"\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|"
+    r"(?:in|of|from|by) (?:the )?cross[- ]?validation|longest|shortest|largest|smallest|"
+    r"biggest|highest|"
+    r"lowest|fewest|maximum|minimum|most|least|average|mean|means|criteria|need|needs|required|"
+    r"must|good (?:\w+ )?error|good (?:is|are) (?:a|an)|per second|each|"
+    r"threshold|page|screen|button|file|folder|command|should i (?:use|approve|deploy))\b|"
     r"\b\d{1,4}[-/]\d{1,2}|\bb\d|[a-z0-9]+_[a-z0-9_]+"
 )
 _MODEL = r"(?:model|models|version)"
 _HOW_MANY = r"(?:how many|number of|count of)"
 # 英語の言い方と、同じことを聞く日本語。{v} には、名指しした版が「v006の」の形で入る
+_NOT_DRIVING_MODEL = (
+    r"(?!.*\b(?:gemini|ollama|neuracpu|ai|llm|chat\w*|speech|voice|whisper|transcri\w*|"
+    r"camera|hardware|vision|recogni\w*|model of)\b)"
+)
 _FACTS = (
     (
-        r"\b(?:anything|something|what|things?)\b.*\b(?:check|attention|look at|watch out|"
-        r"worry about|review)\b",
+        # 何かについて聞く質問（「What does the gate test check?」）ではなく、することを聞く時だけ
+        r"\b(?:anything|something|what|things?)\b.*\b(?:should i|should we|i should|we should|"
+        r"(?:i|we) (?:need|have) to|to)\b(?: \w+)? (?:check|look at|watch out for|worry about|"
+        r"review)(?: (?:now|right now|today|first|next))?$|"
+        r"\b(?:anything|something|what|things?)\b.*\bneeds? (?:my |our |your )?attention\b",
         "確認することを教えて",
     ),
     (r"\bwhen\b.*\b(?:model )?(?:last )?deploy(?:ed|ment)\b", "最後にデプロイしたのはいつ？"),
     (
-        rf"\b(?:which|what)\b.*\b{_MODEL}\b.*\b(?:in use|us(?:ed|es|ing)|running|runs?|deployed|"
-        r"active|installed|loaded|on the (?:pi|car))\b",
+        rf"^{_NOT_DRIVING_MODEL}.*\b(?:which|what)\b.*\b{_MODEL}\b.*\b(?:in use|"
+        r"us(?:ed|es|ing)|running|runs?|deployed|active|installed|loaded|on the (?:pi|car))\b",
         "Pi で使っているモデルはどれ？",
     ),
     (r"\b(?:newest|latest|most recent) (?:model|version)\b$", "最新のモデルはどれ？"),
-    (rf"\b(?:which|what|{_HOW_MANY})\b.*\bapproved\b", "有効なモデルはどれ？"),
+    (
+        rf"\b(?:which|what|{_HOW_MANY})\b.*\bapproved\b|"
+        rf"^(?:is|are)\b.*\b(?:any|an)\b.*\b(?:{_MODEL} approved|approved {_MODEL})\b",
+        "有効なモデルはどれ？",
+    ),
+    (r"\bhow much (?:driving |training |recorded )?data\b.*\bhave\b", "セッションはいくつ？"),
     (
         rf"\b{_HOW_MANY}\b.*\bsessions\b.*\b(?:unused|not (?:been )?used)\b|"
         rf"\b{_HOW_MANY}\b.*\bunused\b.*\bsessions\b",
@@ -255,6 +305,7 @@ _FACTS = (
     ),
     (rf"\b{_HOW_MANY}\b (?:\w+ )?(?:runs|drives)\b", "走行記録はいくつ？"),
     (rf"\b{_HOW_MANY}\b (?:trained )?models\b", "モデルは何個？"),
+    (r"\b(?:what|which) body version\b.*\b(?:on|using|have)$", "今の車体の版は？"),
     (r"\b(?:current|present) body(?: version)?\b|\bbody version\b.*\bnow\b", "今の車体の版は？"),
     (
         r"\bpass rate\b.*\bleft\b|\bleft\b.*\bpass rate\b",
@@ -265,14 +316,17 @@ _FACTS = (
     (r"\bwhy\b.*\b(?:fail|failed|not pass)\b.*\bgate\b", "{v}ゲート試験に落ちた理由は？"),
     (
         r"\bgate test results?\b|\bresults? of (?:the |its )?gate\b|"
-        r"\b(?:did|has)\b.*\bpass(?:ed)?\b.*\bgate\b",
+        r"\b(?:did|has)\b.*\bpass(?:ed)?\b.*\bgate\b|"
+        r"\bhow did\b.*\bdo\b.*\bgate test\b",
         "{v}ゲート試験の結果は？",
     ),
     (r"\bsteering error\b|\bvalidation error\b", "{v}誤差はいくつ？"),
     (r"\b(?:bad|worst|weak|weakest|struggles?|poor)\b", "{v}苦手な動きは何？"),
     (r"\b(?:good|best|strong|strongest) at\b", "{v}得意な動きは何？"),
     (
-        r"\bhow (?:is|are|was)\b.*\b(?:training|learning|model)\b.*\b(?:going|doing)\b",
+        r"\bhow(?: is| are| was|'s)\b.*\b(?:training|learning|model|v\d{3})\b.*"
+        r"\b(?:going|doing)\b|"
+        r"\b(?:training|learning) (?:status|progress)\b",
         "{v}学習状況は？",
     ),
 )
@@ -348,10 +402,10 @@ _TOOLS: Dict[str, str] = {
 }
 _BY_TITLE_TOO_COMMON = {"registry_compare", "app"}
 _STAGES = (
-    (r"\b(?:un-?approve|back to candidate|as (?:a )?candidate)\b", "候補に"),
-    (r"\b(?:reject|as rejected)\b", "却下"),
-    (r"\b(?:archive|retire|as archived)\b", "廃止に"),
-    (r"\b(?:approve|accept|as approved)\b", "有効に"),
+    (r"\b(?:un-?approve|(?:back )?to candidate|as (?:a )?candidate)\b", "候補に"),
+    (r"\b(?:reject|(?:as|to) rejected)\b", "却下"),
+    (r"\b(?:archive|retire|(?:as|to) archived)\b", "廃止に"),
+    (r"\b(?:approve|accept|(?:as|to) approved)\b", "有効に"),
 )
 
 
@@ -416,6 +470,34 @@ def in_japanese(text: str) -> Optional[str]:
 
 # ---------------------------------------------------------------------------- 答えの検査
 
+_NUMBER_WORDS = "one two three four five six seven eight nine ten eleven twelve".split()
+_AMOUNT = re.compile(
+    rf"\b(\d+(?:\.\d+)?|{'|'.join(_NUMBER_WORDS)})[ -]"
+    r"(year|month|week|day|hour|kilogram|kg|people|person)s?\b",
+    re.I,
+)
+
+
+def _amounts(text: str) -> Dict[str, str]:
+    """「one year」「1-year」→ {"1 year": 書いてあるとおりの文字}"""
+    found = {}
+    for m in _AMOUNT.finditer(text):
+        word = m[1].lower()
+        number = str(_NUMBER_WORDS.index(word) + 1) if word in _NUMBER_WORDS else word
+        found.setdefault(f"{number} {m[2].lower()}", m[0])
+    return found
+
+
+def unsupported_amounts(answer: str, support: str) -> List[str]:
+    """根拠にない期間、重さ、人数（「The warranty period is one year」）。
+
+    小さな数は根拠のどこかにあり、単語で書いた数は数とみなされないので、単位と組で照らす。
+    引用符の中は、仕様書が挙げる作り話の例（"the warranty is one year"）なので、元にしない
+    """
+    known = _amounts(re.sub(r'"[^"\n]{2,80}"', " ", support))
+    return [written for amount, written in _amounts(answer).items() if amount not in known]
+
+
 _QUOTED = re.compile(r"`([^`\n]{2,80})`|“([^“”\n]{2,40})”|\"([^\"\n]{2,40})\"")
 # コマンド、ファイル、設定の名前の形をした語。普通の英単語は調べない
 _NAME = re.compile(r"(?<![\w/.-])(?:[\w-]+[./_])+[\w-]+|--[\w-]+|\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b")
@@ -437,6 +519,43 @@ def ungrounded_names(answer: str, support: str) -> List[str]:
         if re.search(r"[a-z]", plain) and plain not in found and plain not in ("e.g", "i.e"):
             missing.append(name)
     return missing
+
+
+# 1桁の数は、どの資料にもあるので手がかりにしない
+_NUMBER = re.compile(r"(?<![\w.])(?:\d{2,}(?:[.,]\d+)*|\d(?:[.,]\d+)+)")
+NUMBER_WEIGHT = 2.0
+# いちばん合う根拠の点数に対して、この割合より低い根拠は出さない。測った答えでは、合わない番号は
+# 0.36 以下、合う番号は 0.49 以上だった（2027-01-02）
+NEAR_BEST = 0.45
+
+
+def supporting(
+    question: str, answer: str, passages: Sequence[Passage], cited: Sequence[int]
+) -> List[int]:
+    """答えの元として見せる根拠の番号（0 から）。
+
+    PC の中の AI は、正しく答えても、別の根拠の番号を付けることがある（セッションの割合を答えて
+    モデルの記録の番号を付けた）。答えと質問の語、答えの数がどの根拠にあるかを数え、いちばん合う
+    根拠と同じくらい合う番号だけを残す。1つも残らなければ、いちばん合う根拠にする
+    """
+    if NOT_FOUND.search(answer) or not passages:
+        return []
+    numbers = {n.replace(",", "") for n in _NUMBER.findall(answer)}
+    words = set(english_tokens(f"{question} {answer}")) - numbers
+    texts = [f"{p.title}\n{p.text}" for p in passages]
+    have_words = [set(english_tokens(text)) for text in texts]
+    have_numbers = [{n.replace(",", "") for n in _NUMBER.findall(text)} for text in texts]
+    scores = [0.0] * len(passages)
+    for wanted, have, weight in ((words, have_words, 1.0), (numbers, have_numbers, NUMBER_WEIGHT)):
+        for term in wanted:
+            holders = [i for i, terms in enumerate(have) if term in terms]
+            for i in holders:  # どの根拠にもある語は、手がかりにならない
+                scores[i] += weight * math.log((len(passages) + 1) / len(holders))
+    best = max(scores)
+    if best <= 0:
+        return list(cited)
+    kept = [i for i in cited if scores[i] >= best * NEAR_BEST]
+    return kept or [scores.index(best)]
 
 
 def only_asks(answer: str) -> bool:
