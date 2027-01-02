@@ -44,8 +44,6 @@
       </nav>
       <div class="sidebar-foot">
         <a href="#/manual" data-route="manual" class="manual-link"><i data-icon="book"></i>操作マニュアル</a>
-        <button id="theme-toggle" class="ghost small" type="button" title="表示の明暗を切り替え">明暗の切り替え</button>
-        <button id="language-toggle" class="ghost small" type="button"></button>
       </div>
     </aside>
     <div class="main">
@@ -57,8 +55,10 @@
           <span id="robot-pill" class="pill neutral" title="Pi の API サーバーへの接続"><span class="dot"></span>Pi 確認中…</span>
           <button id="chat-toggle" class="ghost small" type="button" title="使い方や記録をチャットで聞く" aria-controls="chat" aria-expanded="false"><i data-icon="chat"></i><span>チャット</span></button>
           <button id="refresh" class="ghost small" type="button" title="モデル・データ・走行の記録を読み直して、この画面に反映します"><i data-icon="reload"></i><span>表示を最新に</span></button>
+          <button id="theme-toggle" class="ghost small" type="button"><i></i><span></span></button>
+          <button id="language-toggle" class="ghost small" type="button"><i data-icon="globe"></i><span></span></button>
           <button id="estop-reset" type="button" hidden>停止を解除</button>
-          <button id="estop" class="estop" type="button" title="車をすぐに止めます。走行中のジョブも止まり、解除するまで車は走りません">■ 車を緊急停止</button>
+          <button id="estop" class="estop" type="button" title="車をすぐに止めます。走行中のジョブも止まり、解除するまで車は走りません">■ 緊急停止</button>
         </div>
       </header>
       <main id="view" tabindex="-1"></main>
