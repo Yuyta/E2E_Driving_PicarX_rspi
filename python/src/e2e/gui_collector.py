@@ -38,6 +38,7 @@ from src.e2e.motion.monitor import (
     record_motion_event,
 )
 from src.e2e.registry import body as body_versions
+from src.i18n import tr
 from src.models import DRIVE_SPEED, MIN_MOVING_SPEED, DriveDirection, RobotStatus
 from src.picarx_client.client import PicarxClient
 from src.qt_theme import APP_STYLE
@@ -132,7 +133,7 @@ class CameraWorker(QThread):
 class E2ECollectorWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("走行データ収集 — PiCar-X")
+        self.setWindowTitle(tr("走行データ収集 — PiCar-X"))
         self.resize(1180, 800)
 
         # 既存クライアントの再利用
@@ -197,7 +198,7 @@ class E2ECollectorWindow(QMainWindow):
         if self.gamepad.available:
             self.pad_timer.start()
         else:
-            self.lbl_pad.setText("pygame-ce なし（uv sync --extra e2e）")
+            self.lbl_pad.setText(tr("pygame-ce なし（uv sync --extra e2e）"))
 
     def _init_ui(self):
         self.setStyleSheet(APP_STYLE)
@@ -210,14 +211,14 @@ class E2ECollectorWindow(QMainWindow):
 
         # 上の帯: 画面の名前、記録先、録画の状態、届いている画像の速さ、緊急停止
         bar, bar_right = theme.header(
-            "走行データ収集", f"記録先 {self.session_dir.as_posix()}", mark="R"
+            tr("走行データ収集"), tr(f"記録先 {self.session_dir.as_posix()}"), mark="R"
         )
-        self.lbl_rec_state = theme.pill("録画していない")
+        self.lbl_rec_state = theme.pill(tr("録画していない"))
         bar_right.addWidget(self.lbl_rec_state)
         self.lbl_fps = theme.pill("-- fps")
-        self.lbl_fps.setToolTip("直近1秒に届いたカメラの画像の数（10fps 以上で集める）")
+        self.lbl_fps.setToolTip(tr("直近1秒に届いたカメラの画像の数（10fps 以上で集める）"))
         bar_right.addWidget(self.lbl_fps)
-        header_stop = QPushButton("■ 緊急停止")
+        header_stop = QPushButton(tr("■ 緊急停止"))
         header_stop.setObjectName("estop")
         header_stop.clicked.connect(self._emergency_stop)
         bar_right.addWidget(header_stop)
@@ -232,9 +233,9 @@ class E2ECollectorWindow(QMainWindow):
         left_layout = QVBoxLayout()
         left_layout.setSpacing(14)
 
-        camera_group = QGroupBox("カメラ")
+        camera_group = QGroupBox(tr("カメラ"))
         cam_box = QVBoxLayout(camera_group)
-        self.camera_label = QLabel("カメラに接続しています…")
+        self.camera_label = QLabel(tr("カメラに接続しています…"))
         self.camera_label.setAlignment(Qt.AlignCenter)
         self.camera_label.setScaledContents(True)
         self.camera_label.setMinimumSize(320, 240)
@@ -244,15 +245,15 @@ class E2ECollectorWindow(QMainWindow):
         cam_box.addWidget(self.camera_label)
         left_layout.addWidget(camera_group, 1)
 
-        rec_group = QGroupBox("録画")
+        rec_group = QGroupBox(tr("録画"))
         rec_layout = QHBoxLayout(rec_group)
         rec_layout.setSpacing(14)
-        self.rec_btn = QPushButton("● 録画を始める（R）")
+        self.rec_btn = QPushButton(tr("● 録画を始める（R）"))
         self.rec_btn.setObjectName("record")
         self.rec_btn.clicked.connect(self._toggle_recording)
         rec_layout.addWidget(self.rec_btn)
 
-        self.lbl_rec_count = QLabel("保存 0 フレーム")
+        self.lbl_rec_count = QLabel(tr("保存 0 フレーム"))
         self.lbl_rec_count.setObjectName("tileValue")
         rec_layout.addWidget(self.lbl_rec_count)
         rec_layout.addStretch(1)
@@ -264,33 +265,34 @@ class E2ECollectorWindow(QMainWindow):
         right_layout = QVBoxLayout()
         right_layout.setSpacing(14)
 
-        telem_group = QGroupBox("走行の状態")
+        telem_group = QGroupBox(tr("走行の状態"))
         telem_layout = QGridLayout(telem_group)
         telem_layout.setSpacing(10)
         self.lbl_steer = QLabel("0° (0.00)")
         self.lbl_speed = QLabel("0")
         self.lbl_dist = QLabel("-- cm")
-        self.lbl_intent = QLabel(INTENT_TEXT[INTENT_ANY])
+        self.lbl_intent = QLabel(tr(INTENT_TEXT[INTENT_ANY]))
         self.lbl_motion = QLabel("--")
         self.lbl_motion.setWordWrap(True)
-        self.lbl_pad = QLabel("未接続")
+        self.lbl_pad = QLabel(tr("未接続"))
         self.lbl_pad.setWordWrap(True)
-        telem_layout.addWidget(theme.tile("舵角", self.lbl_steer), 0, 0)
-        telem_layout.addWidget(theme.tile("速さ", self.lbl_speed), 0, 1)
-        telem_layout.addWidget(theme.tile("前方の距離", self.lbl_dist), 1, 0)
-        telem_layout.addWidget(theme.tile("行きたい向き（意図）", self.lbl_intent), 1, 1)
-        telem_layout.addWidget(theme.tile("動きの確認", self.lbl_motion, small=True), 2, 0)
-        telem_layout.addWidget(theme.tile("プロコン", self.lbl_pad, small=True), 2, 1)
+        telem_layout.addWidget(theme.tile(tr("舵角"), self.lbl_steer), 0, 0)
+        telem_layout.addWidget(theme.tile(tr("速さ"), self.lbl_speed), 0, 1)
+        telem_layout.addWidget(theme.tile(tr("前方の距離"), self.lbl_dist), 1, 0)
+        telem_layout.addWidget(theme.tile(tr("行きたい向き（意図）"), self.lbl_intent), 1, 1)
+        telem_layout.addWidget(theme.tile(tr("動きの確認"), self.lbl_motion, small=True), 2, 0)
+        telem_layout.addWidget(theme.tile(tr("プロコン"), self.lbl_pad, small=True), 2, 1)
         telem_layout.setColumnStretch(0, 1)
         telem_layout.setColumnStretch(1, 1)
         right_layout.addWidget(telem_group)
 
-        speed_group = QGroupBox("前進の速さ")
+        speed_group = QGroupBox(tr("前進の速さ"))
         speed_layout = QHBoxLayout(speed_group)
         speed_hint = QLabel(
-            f"{MIN_MOVING_SPEED}〜100（{MIN_MOVING_SPEED} より遅いと車輪が回らない）"
+            tr(f"{MIN_MOVING_SPEED}〜100（{MIN_MOVING_SPEED} より遅いと車輪が回らない）")
         )
         speed_hint.setObjectName("hint")
+        speed_hint.setWordWrap(True)
         self.spin_speed = QSpinBox()
         self.spin_speed.setRange(MIN_MOVING_SPEED, 100)
         self.spin_speed.setValue(DRIVE_SPEED)
@@ -312,29 +314,33 @@ class E2ECollectorWindow(QMainWindow):
         speed_layout.addWidget(speed_hint, 1)
         right_layout.addWidget(speed_group)
 
-        guide_group = QGroupBox("操作")
+        guide_group = QGroupBox(tr("操作"))
         guide_layout = QVBoxLayout(guide_group)
         guide_layout.setSpacing(6)
         for keys, text in (
-            (["W"], "前進（押している間）"),
-            (["S"], "停止"),
-            (["A", "D"], "舵を左 / 右へ"),
-            (["X"], "舵を中央へ"),
-            (["Q", "E"], "押している間、意図を左 / 右にする"),
-            (["R"], "録画の開始 / 一時停止"),
+            (["W"], tr("前進（押している間）")),
+            (["S"], tr("停止")),
+            (["A", "D"], tr("舵を左 / 右へ")),
+            (["X"], tr("舵を中央へ")),
+            (["Q", "E"], tr("押している間、意図を左 / 右にする")),
+            (["R"], tr("録画の開始 / 一時停止")),
         ):
             guide_layout.addWidget(theme.key_row(keys, text))
         pad_text = QLabel(
-            "プロコン: A/ZR 前進、B/ZL 後退、X 停止、左スティック 舵、十字←→ 舵いっぱい、"
-            "L / R 意図 左 / 右、＋ 録画、－ 舵を中央へ、HOME 緊急停止"
+            tr(
+                "プロコン: A/ZR 前進、B/ZL 後退、X 停止、左スティック 舵、十字←→ 舵いっぱい、"
+                "L / R 意図 左 / 右、＋ 録画、－ 舵を中央へ、HOME 緊急停止"
+            )
         )
         pad_text.setWordWrap(True)
         pad_text.setObjectName("hint")
         guide_layout.addSpacing(4)
         guide_layout.addWidget(pad_text)
         notes = QLabel(
-            "意図は「その先の分かれ道でどちらへ行きたいか」。基本はまっすぐ、塞がれたら空いている"
-            "側へ曲がる。後退中のフレームは学習に使わない。ウィンドウを選んだ状態で操作する。"
+            tr(
+                "意図は「その先の分かれ道でどちらへ行きたいか」。基本はまっすぐ、塞がれたら空いている"
+                "側へ曲がる。後退中のフレームは学習に使わない。ウィンドウを選んだ状態で操作する。"
+            )
         )
         notes.setWordWrap(True)
         notes.setObjectName("hint")
@@ -356,12 +362,12 @@ class E2ECollectorWindow(QMainWindow):
         right_column.addWidget(right_scroll, 1)
 
         stop_row = QHBoxLayout()
-        stop_btn = QPushButton("■ 緊急停止")
+        stop_btn = QPushButton(tr("■ 緊急停止"))
         stop_btn.setObjectName("estop")
         stop_btn.clicked.connect(self._emergency_stop)
         stop_row.addWidget(stop_btn, 2)
 
-        reset_btn = QPushButton("緊急停止を解除")
+        reset_btn = QPushButton(tr("緊急停止を解除"))
         reset_btn.clicked.connect(self._reset_emergency_stop)
         stop_row.addWidget(reset_btn, 1)
         right_column.addLayout(stop_row)
@@ -374,12 +380,12 @@ class E2ECollectorWindow(QMainWindow):
     def _toggle_recording(self):
         self.is_recording = not self.is_recording
         if self.is_recording:
-            self.rec_btn.setText("⏸ 一時停止（R）")
-            self.lbl_rec_state.setText("● 録画中")
+            self.rec_btn.setText(tr("⏸ 一時停止（R）"))
+            self.lbl_rec_state.setText(tr("● 録画中"))
             theme.set_level(self.lbl_rec_state, "bad")
         else:
-            self.rec_btn.setText("● 録画を始める（R）")
-            self.lbl_rec_state.setText("録画していない")
+            self.rec_btn.setText(tr("● 録画を始める（R）"))
+            self.lbl_rec_state.setText(tr("録画していない"))
             theme.set_level(self.lbl_rec_state, "")
         theme.set_property(self.rec_btn, "recording", self.is_recording)
 
@@ -399,7 +405,7 @@ class E2ECollectorWindow(QMainWindow):
 
     def _show_intent(self) -> None:
         intent = self.current_intent()
-        self.lbl_intent.setText(INTENT_TEXT[intent])
+        self.lbl_intent.setText(tr(INTENT_TEXT[intent]))
         theme.set_level(self.lbl_intent, "" if intent == INTENT_ANY else "accent")
 
     def _update_drive(self) -> None:
@@ -463,7 +469,9 @@ class E2ECollectorWindow(QMainWindow):
         self._last_pad = state
         if state is None:
             error = self.gamepad.error
-            self.lbl_pad.setText(f"未接続（{error}。開き直しています）" if error else "未接続")
+            self.lbl_pad.setText(
+                tr(f"未接続（{error}。開き直しています）") if error else tr("未接続")
+            )
             if last is not None:
                 # 抜けた。押していた操作は離したことにする
                 self._pad_drive = 0
@@ -473,7 +481,7 @@ class E2ECollectorWindow(QMainWindow):
                 self._update_drive()
             return
         if last is None:
-            self.lbl_pad.setText(self.gamepad.name or "接続")
+            self.lbl_pad.setText(self.gamepad.name or tr("接続"))
         self._pad_steer = state.steer
         if state.intent != self._pad_intent:
             self._pad_intent = state.intent
@@ -594,14 +602,14 @@ class E2ECollectorWindow(QMainWindow):
         self._frame_times = [t for t in self._frame_times if now - t < 1.0]
         self._frame_times.append(now)
         fps = len(self._frame_times)
-        self.setWindowTitle(f"走行データ収集 — PiCar-X - {fps} fps")
+        self.setWindowTitle(tr(f"走行データ収集 — PiCar-X - {fps} fps"))
         self.lbl_fps.setText(f"{fps} fps")
         theme.set_level(self.lbl_fps, "good" if fps >= 10 else "warn")
 
     def _show_motion(self, update: MonitorUpdate) -> None:
         check = update.check
         if check.flags:
-            text = " / ".join(describe(flag) for flag in check.flags)
+            text = " / ".join(tr(describe(flag)) for flag in check.flags)
             theme.set_level(self.lbl_motion, "bad")
         else:
             text = f"OK (unknown: {check.unknown})" if check.unknown else "OK"
@@ -652,7 +660,7 @@ class E2ECollectorWindow(QMainWindow):
             f.write(json.dumps(record) + "\n")
 
         self.frame_count += 1
-        self.lbl_rec_count.setText(f"保存 {self.frame_count:,} フレーム")
+        self.lbl_rec_count.setText(tr(f"保存 {self.frame_count:,} フレーム"))
 
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()

@@ -5,7 +5,7 @@ Created: 2026-12-31. A procedure for fixing, by measurement, a small car that do
 - **Chapters 1–7 can be used for other cars.** They assume a car pushed by its rear wheels and steered by the direction of its front wheels (RC-type cars, educational robots). For a car that turns only by the speed difference between left and right wheels, skip the parts about steering
 - **Chapter 8 holds values for PiCar-X only.** Do not copy them to another car
 - The procedure was written from experience with one PiCar-X. It has not been tried on another car
-- **To look for a cause from a symptom**, use 「機体と校正」 (Machine and calibration) in the Control Center or `uv run python -m src.e2e.calibration.causes`. The knowledge is in `python/configs/causes.toml`, with the machine on which each item was confirmed
+- **To look for a cause from a symptom**, use “Machine & calibration” in the Control Center or `uv run python -m src.e2e.calibration.causes`. The knowledge is in `python/configs/causes.toml`, with the machine on which each item was confirmed
 
 ## 1. What matters most
 
@@ -203,7 +203,7 @@ Run all of these in `python/`. `run`, `wheel_check` and `speed_check` move the c
 
 | What you want to know | Command |
 |---|---|
-| Whether both rear wheels can push | `uv run python -m src.e2e.wheel_check --i-understand-the-car-will-move` (「後輪の点検」, rear wheel check, in the launcher) |
+| Whether both rear wheels can push | `uv run python -m src.e2e.wheel_check --i-understand-the-car-will-move` (“Rear wheel check” in the launcher) |
 | Whether the car goes straight | `uv run python -m src.e2e.m3_check run --scenario forward --seconds 3 --i-understand-the-car-will-move` |
 | How steering relates to turning | `uv run python -m src.e2e.m3_check steering` (only reads logs) |
 | The lowest output that moves the car | `uv run python -m src.e2e.speed_check --i-understand-the-car-will-move` |

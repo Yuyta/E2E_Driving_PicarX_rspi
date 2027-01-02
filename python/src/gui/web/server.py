@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from src import local_settings
+from src import i18n, local_settings
 from src.e2e.registry import lineage, stages
 from src.e2e.registry.body import calibration_note
 from src.e2e.registry.probe import parts_note
@@ -530,7 +530,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, status: int, data: Any) -> None:
+    def _language(self) -> str:
+        """画面を開いた時の言語。別の画面で切り替えても、開いている画面の言葉を混ぜない"""
+        given = self.headers.get("X-PicarX-Language")
+        return given if given in i18n.LANGUAGES else i18n.language()
+
+    def _json(self, status: int, data: Any, translate: bool = True) -> None:
+        if translate:
+            data = i18n.translated(data, self._language())
         body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
         self._send(status, body, "application/json; charset=utf-8")
 
@@ -637,12 +644,12 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[:2] == ["chat", "progress"]:
                 return self._json(200, app.chat_progress(parts[2]))
             if parts == ["chats"]:
-                return self._json(200, app.chats.list())
+                return self._json(200, app.chats.list(), translate=False)
             if len(parts) == 2 and parts[0] == "chats":
                 found = app.chats.get(parts[1])
                 if found is None:
                     raise KeyError("チャット")
-                return self._json(200, found)
+                return self._json(200, found, translate=False)
             if len(parts) == 3 and parts[0] == "runs" and parts[2] == "map":
                 drift = float((query.get("drift") or ["0"])[0])
                 corrections = (query.get("corrections") or ["1"])[0] != "0"
@@ -671,7 +678,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) == 3 and parts[0] == "machines" and parts[2] == "causes":
                 return self._json(200, machines.record_cause(parts[1], body))
             if parts == ["chat"]:
-                return self._json(200, app.chat(body))
+                return self._json(200, app.chat(body), translate=False)
             if parts == ["chat", "warm"]:
                 return self._json(200, app.warm_chat(body))
             if len(parts) == 3 and parts[0] == "chats" and parts[2] == "delete":
@@ -685,6 +692,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, app.emergency_stop())
             if parts == ["robot", "emergency_stop", "reset"]:
                 return self._json(200, app.reset_emergency_stop())
+            if parts == ["language"]:
+                chosen = i18n.set_language(str(body.get("language")))
+                return self._json(200, {"language": chosen})
             if parts == ["settings"]:
                 return self._json(200, app.update_settings(body))
             if parts == ["settings", "migrate_secrets"]:
@@ -699,6 +709,11 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path: str) -> None:
         if path in ("", "/"):
             path = "/index.html"
+        if path == "/texts.js":
+            texts = i18n.catalog("web") if i18n.refresh() != i18n.JAPANESE else {}
+            script = f"const TEXTS = {json.dumps(texts, ensure_ascii=False)};"
+            self._send(200, script.encode("utf-8"), "text/javascript; charset=utf-8")
+            return
         target = (STATIC_DIR / path.lstrip("/")).resolve()
         if STATIC_DIR.resolve() not in target.parents or not target.is_file():
             self._error(HTTPStatus.NOT_FOUND, "見つかりません")
@@ -706,6 +721,7 @@ class Handler(BaseHTTPRequestHandler):
         body = target.read_bytes()
         if target.name == "index.html":
             body = body.replace(b"__PICARX_TOKEN__", self.app.token.encode("ascii"))
+            body = body.replace(b"__PICARX_LANGUAGE__", i18n.refresh().encode("ascii"))
         content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type.endswith("javascript"):
             content_type += "; charset=utf-8"

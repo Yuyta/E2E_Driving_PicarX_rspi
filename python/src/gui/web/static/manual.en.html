@@ -1,0 +1,795 @@
+<!-- The user manual (shown by “User manual” in Control Center; app.js loads it and builds the contents). The Japanese version is manual.html: always change both together -->
+<article class="manual">
+
+<section id="start">
+  <h2>Getting started</h2>
+  <p>You use two kinds of screens when developing with PiCar-X.</p>
+  <ul>
+    <li><b>Control Center (this page, in the browser)</b>: manage models and data, start tools and keep job records. <em>Open this first.</em></li>
+    <li><b>Qt windows (on the desktop)</b>: Talk and drive manually, Collect driving data, Collect place images, and Review and label data. These are for work that uses the camera, a gamepad or a microphone. Open them from “Tools” in Control Center.</li>
+  </ul>
+
+  <h3 id="start-launch">Starting and quitting</h3>
+  <table>
+    <thead><tr><th>To do this</th><th>Do this</th></tr></thead>
+    <tbody>
+      <tr><td>Open Control Center</td><td><code>cd python</code>, then <code>uv run python -m src.gui.web</code>. The browser opens by itself (<code>http://127.0.0.1:8765/</code>)</td></tr>
+      <tr><td>Open it from the launcher (Qt)</td><td>Run <code>uv run python -m src.gui.launcher</code> and press “Manage records and models (Control Center)” at the top. The four buttons at the top open the windows you use most; to find another tool, type a word in the “Find a tool” box. When a tool ends, the log at the bottom shows ✓ (finished) or ✗ (stopped partway)</td></tr>
+      <tr><td>Change the language of the screens (Japanese / English)</td><td>“日本語に切り替え” at the bottom of the sidebar, or “日本語” at the top right of the launcher. The choice is kept on this PC, and other windows change the next time you open them. Conversations, chat answers, tool output and your own notes are shown in the language they were written in</td></tr>
+      <tr><td>Quit</td><td>Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the terminal you started it from. If you opened it from the launcher, it ends when you close the launcher</td></tr>
+    </tbody>
+  </table>
+  <div class="note warn"><b>An open page does not work once its server has stopped.</b> If you see “The Control Center server has stopped”, start the server again and reload the page. Do the same when “Server stopped” appears at the top right.</div>
+
+  <h3 id="start-safety">Safety rules</h3>
+  <ul>
+    <li>You can press <span class="kbd-red">■ Emergency stop</span> at the top right from any page. It sends an emergency stop to the Pi and also stops any running driving job. Until you release it, the Pi refuses to drive (the car does not move). While it is active, “Release stop” appears to its left.</li>
+    <li>A tool marked <span class="badge moves">Moves the car</span> cannot be started until you tick the safety check. Before you start it, make sure that there are no people, objects or drops nearby and that you can press the emergency stop at once.</li>
+    <li>To stop a job that moves the car, use “■ Stop the car and end” on the job's page. It sends a stop to the Pi before it ends the process on the PC. <em>This matters because autonomous driving on the Pi continues even if the PC process ends</em>.</li>
+  </ul>
+</section>
+
+<section id="which">
+  <h2>What do you want to do?</h2>
+  <p>If you are not sure what to use, look it up in this table. Start tools with the buttons at the top of each phase's page, or from “Tools” in the sidebar.</p>
+  <table>
+    <thead><tr><th>What you want to do</th><th>What to use</th><th>Car</th></tr></thead>
+    <tbody>
+      <tr><td>Talk to the Pi, see the camera, drive a little by hand</td><td><a href="#/manual?s=gui-app">Talk and drive manually</a></td><td>You move it</td></tr>
+      <tr><td>Drive yourself to collect training data</td><td><a href="#/manual?s=gui-collector">Collect driving data</a></td><td>You move it</td></tr>
+      <tr><td>Let the car drive by rules to collect data</td><td><a href="#/manual?s=tool-auto_collector">Automatic data collection</a></td><td class="moves-cell">Moves</td></tr>
+      <tr><td>Collect images for telling rooms apart</td><td><a href="#/manual?s=gui-places">Collect place images</a></td><td>Does not move (you carry it)</td></tr>
+      <tr><td>Look at collected data, exclude bad frames, correct intents</td><td><a href="#/manual?s=gui-viewer">Review and label data</a></td><td>—</td></tr>
+      <tr><td>Check that data has not changed since training</td><td><a href="#/manual?s=tool-manifest">Create / verify manifests</a> / “Verify data” on a model's page</td><td>—</td></tr>
+      <tr><td>Make a new model</td><td><a href="#/manual?s=tool-train">Train</a></td><td>—</td></tr>
+      <tr><td>Check without bias whether a changed setting helps</td><td><a href="#/manual?s=tool-cross_validate">Cross-validation</a> → <a href="#/manual?s=tool-compare_cv">Compare cross-validations</a></td><td>—</td></tr>
+      <tr><td>Decide whether to adopt a model</td><td>“Change stage” on the <a href="#/manual?s=cc-models">Models</a> page</td><td>—</td></tr>
+      <tr><td>Check that a new model avoids the obstacles an earlier one hit</td><td>Add gate test tags in <a href="#/manual?s=gui-viewer">Review and label data</a> → <a href="#/manual?s=tool-gate">Gate test</a></td><td>—</td></tr>
+      <tr><td>Start or stop the Pi driving server (without logging in over ssh)</td><td><a href="#/manual?s=tool-pi_server_start">Start the Pi driving server</a> (for driving on the floor, the <a href="#/manual?s=tool-pi_server_start_floor">floor version</a>), <a href="#/manual?s=tool-pi_server_stop">Stop</a></td><td>—</td></tr>
+      <tr><td>Update the driving server</td><td><a href="#/manual?s=tool-pi_server_install">Update the Pi driving server</a> (if it goes wrong, <a href="#/manual?s=tool-pi_server_rollback">roll back</a>)</td><td>—</td></tr>
+      <tr><td>Put a model on the Pi and use it</td><td><a href="#/manual?s=tool-deploy_push">Deploy to Pi</a> (if it drives badly, <a href="#/manual?s=tool-deploy_rollback">Roll back the Pi's model</a>)</td><td>—</td></tr>
+      <tr><td>Let the car drive itself</td><td><a href="#/manual?s=tool-pi_autopilot">Autonomous driving on the Pi</a></td><td class="moves-cell">Moves</td></tr>
+      <tr><td>Compare how well each model drives</td><td><a href="#/manual?s=tool-deploy_pull_runs">Fetch run logs</a> → <a href="#/manual?s=cc-runs">Runs</a> page</td><td>—</td></tr>
+      <tr><td>Ask in words how to do something, or about models, data and runs</td><td><a href="#/manual?s=cc-chat">Chat</a> (“Chat” at the top of the page)</td><td>—</td></tr>
+      <tr><td>Set the values of this PC: the Pi's address, API keys, folders and so on</td><td><a href="#/manual?s=cc-settings">Settings</a> page</td><td>—</td></tr>
+      <tr><td>See what each part does, how safety functions are separated and their state, and the versions on the Pi and the PC</td><td><a href="#/manual?s=cc-components">Structure</a> page</td><td>—</td></tr>
+      <tr><td>See which data a model was made from</td><td><a href="#/manual?s=cc-lineage">Traceability</a> page, or the “Traceability” tab of a model</td><td>—</td></tr>
+      <tr><td>Check that the car's safety functions work</td><td><a href="#/manual?s=tool-m1_check">Safety check</a></td><td>Moves in some checks</td></tr>
+      <tr><td>Calibrate the detection of motion mismatches</td><td><a href="#/manual?s=tool-m3_check">Motion measurement</a></td><td>Moves in some checks</td></tr>
+      <tr><td>Measure the speed at which the wheels start to turn</td><td><a href="#/manual?s=tool-speed_check">Speed check</a></td><td class="moves-cell">Moves</td></tr>
+      <tr><td>You repaired a part, added a sensor or changed the calibration</td><td><a href="#/manual?s=tool-body_add">Register a body version</a> (before you collect more data)</td><td>—</td></tr>
+      <tr><td>See which body some data or a model belongs to</td><td><a href="#/manual?s=cc-body">Body</a> page, or the “Body” column of the data and models</td><td>—</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="flow">
+  <h2>The usual development flow (MLOps phases)</h2>
+  <p>Development goes through phases from preparing the car to driving, and the records from driving lead back to collecting data, so the phases form a loop. <em>Icons and colors show which phase each page and tool belongs to</em>. The sidebar lists the phases in this order, and the flow diagram at the top of each page shows the current phase and the tools you use in it. The light that moves along the lines marks the stretch that already has records (it stops before a phase that has none yet).</p>
+  <table class="phase-table">
+    <thead><tr><th>Phase</th><th>To do this</th><th>Page</th><th>Main tools</th></tr></thead>
+    <tbody>
+      <tr><td><span class="ph-icon" data-phase="prepare" style="--ph: #6f7a8c"></span> Prepare</td><td>Check the car's safety functions and motion. Register a body version when the equipment or calibration changes</td><td><a href="#/manual?s=cc-body">Body</a></td><td><a href="#/manual?s=tool-m1_check">Safety check</a>, <a href="#/manual?s=tool-body_add">Register a body version</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="collect" style="--ph: #2a78d6"></span> Collect</td><td>Drive and record driving data. One drive takes about 150 seconds and makes a session in <code>data/raw/&lt;date and time&gt;</code></td><td><a href="#/manual?s=cc-data">Data</a></td><td><a href="#/manual?s=gui-collector">Collect driving data</a>, <a href="#/manual?s=tool-auto_collector">Automatic data collection</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="curate" style="--ph: #13899a"></span> Curate</td><td>Check the quality of the records, exclude bad frames and seal the data with a manifest</td><td><a href="#/manual?s=cc-data">Data</a></td><td><a href="#/manual?s=tool-session_report">Session report</a>, <a href="#/manual?s=gui-viewer">Review and label data</a>, <a href="#/manual?s=tool-manifest">Manifests</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="train" style="--ph: #7b5fd6"></span> Train</td><td>Make a model. The next version (such as <code>models/v007</code>) is filled in as the output</td><td><a href="#/manual?s=cc-models">Models</a></td><td><a href="#/manual?s=tool-train">Train</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="evaluate" style="--ph: #c46f1a"></span> Evaluate</td><td>Compare with the current settings by cross-validation, then use “Change stage” on the model's page to set it to <span class="badge stage-approved">Approved</span> or <span class="badge stage-rejected">Rejected</span> (with a reason)</td><td><a href="#/manual?s=cc-compare">Compare &amp; evaluate</a></td><td><a href="#/manual?s=tool-cross_validate">Cross-validation</a>, <a href="#/manual?s=tool-compare_cv">Compare cross-validations</a>, <a href="#/manual?s=tool-gate">Gate test</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="deploy" style="--ph: #2f9e5b"></span> Deploy</td><td>Send an approved model to the Pi and put it in use. Roll back if it drives badly</td><td><a href="#/manual?s=cc-deploy">Deploy</a></td><td><a href="#/manual?s=tool-deploy_push">Deploy to Pi</a>, <a href="#/manual?s=tool-deploy_rollback">Roll back the Pi's model</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="operate" style="--ph: #c8467f"></span> Drive</td><td>Drive autonomously, fetch the run logs and compare how often a person had to step in. Then go back to Collect for the situations that needed the most interventions</td><td><a href="#/manual?s=cc-runs">Runs</a></td><td><a href="#/manual?s=tool-pi_autopilot">Autonomous driving on the Pi</a>, <a href="#/manual?s=tool-deploy_pull_runs">Fetch run logs</a></td></tr>
+      <tr><td><span class="ph-icon" data-phase="common" style="--ph: #898781"></span> General</td><td>Used in every phase</td><td><a href="#/manual?s=cc-lineage">Traceability</a>, <a href="#/manual?s=cc-tools">Tools &amp; jobs</a></td><td><a href="#/manual?s=gui-app">Talk and drive manually</a></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="cc">
+  <h2>Control Center pages</h2>
+
+  <p>The sidebar lists “Overview”, then “Development flow” (the pages in phase order), then “General”. Each phase's page has the flow diagram at the top, with the current phase lit in its color, and buttons for the tools used in that phase. Press an icon in the diagram to go to that phase's page.</p>
+
+  <h3 id="cc-overview">Overview</h3>
+  <p>Shows the overall state on one page. The “Development flow” diagram at the top shows the current state of each phase (the current body, the number of sessions and models, the version in use on the Pi, the number of runs and so on); press one to go to its page. Next, check the four items under “Model status”.</p>
+  <table>
+    <thead><tr><th>Item</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td>In use on the Pi</td><td>The version last put in use from Control Center or <code>src.e2e.deploy.pi</code>. It is no longer right if you change the Pi in any other way</td></tr>
+      <tr><td>Version used in the Pi's last run</td><td>The version of the last run among the fetched run logs (<code>data/runs</code>). If it differs from the one above, check with “List models on the Pi”</td></tr>
+      <tr><td>Latest model</td><td>The version made most recently</td></tr>
+      <tr><td>Latest approved model</td><td>The newest version that is “Approved” and has no traceability errors. <em>This is the one to drive with</em></td></tr>
+    </tbody>
+  </table>
+  <p>“Needs attention” lists models not reviewed yet, traceability errors, sessions without labels and so on, with the most pressing first. The warnings about one model are gathered into one entry: the bold text is what to decide now, and the reasons are below it. Press “Review it” or a similar link to go to the page. Warnings about a model you decided not to use appear only while it is in use on the Pi.</p>
+
+  <h3 id="cc-body"><span class="ph-icon" data-phase="prepare" style="--ph: #6f7a8c"></span> Body</h3>
+  <p>Shows the body versions: the equipment and calibration at the time driving data was collected. Versions are kept in <code>configs/body.toml</code> in the order they came into use.</p>
+  <ul>
+    <li><b>Current body</b>: the equipment and calibration values of the version in use, and how much data was collected with it</li>
+    <li><b>Body mismatches</b>: lists models trained on data from different versions, models trained with a different body from the current one, and versions whose content was changed after they were recorded. <em>After the body changes, check how the car moves before you drive with a model trained on data from the old body</em></li>
+    <li><b>Body version history</b>: the data, trained models and number of runs of each version</li>
+  </ul>
+  <p>When you collect data, the version at that time is written to the session's <code>body.json</code>. For old sessions and runs without <code>body.json</code>, the version is worked out from the date (marked “inferred”).</p>
+
+  <h3 id="cc-models">Models</h3>
+  <p>The list of trained models. Use the buttons at the top to filter by stage, and press a row to see its details.</p>
+  <table>
+    <thead><tr><th>Stage</th><th>When to use it</th></tr></thead>
+    <tbody>
+      <tr><td><span class="badge stage-candidate">Candidate</span></td><td>Only trained, not decided yet (every new model starts here)</td></tr>
+      <tr><td><span class="badge stage-approved">Approved</span></td><td>Judged fit for driving. A reason is required</td></tr>
+      <tr><td><span class="badge stage-rejected">Rejected</span></td><td>Not to be used (a problem with performance or traceability). A reason is required</td></tr>
+      <tr><td><span class="badge stage-archived">Archived</span></td><td>Used in the past, now replaced by a newer version</td></tr>
+    </tbody>
+  </table>
+  <p>Each change of stage is recorded in <code>models/registry.json</code> with the stage before and after, the time and the reason. A model whose traceability check says <span class="health error">Action needed</span> is not treated as an approved model even if you set it to “Approved”.</p>
+  <p>Tabs on a model's page:</p>
+  <ul>
+    <li><b>Overview</b>: results of the checks (whether the ONNX file exists, which commit it was trained from, whether the data is unchanged since training), key facts and the stage history</li>
+    <li><b>Traceability</b>: which sessions were used for training and validation, whether the data is still the same as at training, and the command, code, parameters and hashes</li>
+    <li><b>Training</b>: loss over time (move along the line to see the values) and the best epoch, which was saved</li>
+    <li><b>Evaluation</b>: errors by direction and by intent, cross-validation on the same data, and a comparison with the baselines (always straight, mean per intent)</li>
+    <li><b>Runs &amp; deployment</b>: runs on the Pi and their interventions, and the deployment history</li>
+    <li><b>Environment</b>: versions of the software used for training, and the preprocessing values</li>
+  </ul>
+  <p>Buttons at the top: “Verify data” recomputes the hashes of all files of the sessions used for training (this takes a few seconds). “Build bundle” and “Deploy to Pi…” open the tool with this model filled in.</p>
+
+  <h3 id="cc-compare">Compare &amp; evaluate</h3>
+  <p>Puts the values and parameters of the models you choose at the top side by side (up to three are easy to read). Parameters that differ are marked “Differs”, and the best value has a ◀. Below are the cross-validation results and the decisions of Compare cross-validations (OK to adopt / Do not adopt / Not comparable). <em>For an unbiased comparison, use the cross-validation results, not a model's own validation values.</em></p>
+
+  <h3 id="cc-data">Data</h3>
+  <p>The page for the Collect and Curate phases. For each session it shows the body version, the number of frames, the duration, the steering distribution (left, straight, right), the manifest, the manual labels and the models that used it. Press a row to see images taken at even intervals. A session without labels (<code>labels.jsonl</code>) was interrupted while recording and is not used for training.</p>
+
+  <h3 id="cc-lineage">Traceability</h3>
+  <p>Shows which data each model was made from, how it was evaluated and where it drove (its lineage). A diagram connects driving data → manual labels → models → cross-validation and runs on the Pi. Lines are drawn only between things that are really connected, and lights flow from each source to what was made from it (changing from the color of the source to the color of the result). Press a node to highlight only the flow from what it was made from and to what was made from it. Nodes with no connection (such as sessions not yet used for training) have no lines and are dimmed. The shape of the moving marks tells the kind of connection: round dots (・・・) are used for training, long dashes (— —) are used for validation, and dashes with dots (—・—・) are evaluated on the same data. The legend above the diagram shows the same shapes.</p>
+
+  <h3 id="cc-machine">Machine &amp; calibration</h3>
+  <p>For the machine chosen under “Machine” at the top left, this page shows its parts, what it can do, what it cannot do and what is missing, the results of self-calibration, and the causes when it does not drive well.</p>
+  <ul>
+    <li><b>Switching machines</b>: choose a registered real machine or a simulated one (<code>sim-…</code>; it runs only as a calculation and no car moves). The tools are then limited to the ones that work with that machine, and their arguments change to match it. The others are listed with the reasons at the bottom of “Tools”. The connection does not change. While you have chosen a real machine other than the one connected in Settings, you cannot start tools that use the car.</li>
+    <li><b>Self-calibration</b>: the procedures it can run, what it takes to pass, how to place the car beforehand, and the last result with a record of each run. Results of simulated machines are not kept; see them in the job's output.</li>
+    <li><b>Possible causes</b>: when a calibration did not pass, the causes that fit its symptoms are listed with the most likely first. With “Look up a symptom” you can also choose a symptom you saw yourself. Work down the list: try “How to check”, and if that is the cause, do “How to fix”.</li>
+    <li><b>Marks of evidence</b>: <span class="badge tag">Confirmed on this machine</span> and <span class="badge tag">Suspected on this machine</span> were actually seen on the chosen machine. <span class="badge outline">Confirmed on another machine</span> is experience from a different machine and may not hold for this one. <span class="badge outline">General knowledge</span> has not been confirmed on any machine yet.</li>
+    <li><b>Recording the outcome</b>: use “This was the cause…” or “Checked, not this…” to record what you found; it then affects the order next time. It is kept in this PC's record of the machine, not in Git.</li>
+  </ul>
+  <p>The pages for records such as data, models and runs are not yet separated by machine. While another machine is chosen, a banner tells you that the records are those of PiCar-X.</p>
+
+  <h3 id="cc-components">Structure</h3>
+  <p>Shows PiCar-X as parts divided by role: whether each part runs on the Pi (the body) or the PC (the brain), how it relates to safety and which version it is. The fields at the top show the version of the Pi driving server (from the last run), the model in use on the Pi, the current body, and the commit of the PC code (<code>*</code> means uncommitted changes).</p>
+  <ul>
+    <li><b>Safety functions on the Pi</b>: the emergency stop, whether drop detection is on, the speed of the reflex loop, why driving forward or backward is refused, and the camera. Shown only while connected to the Pi. A warning appears while drop detection is off for driving on the floor; do not drive on a table then.</li>
+    <li><b>Relation to safety</b>: <span class="badge tag">Safety-critical</span> parts run only on the Pi and stop the car before any command is followed. <span class="badge outline">Safety-related</span> parts either send commands that a safety-critical part must allow, or check what is loaded. <span class="badge stage-archived">Isolated from safety</span> parts cannot move the motors directly; they only pass intents and commands to the Pi's API.</li>
+  </ul>
+  <p>The list of parts is in <code>python/src/gui/components.py</code>. Update it when you add a part or change what one does.</p>
+
+  <h3 id="cc-chat">Chat</h3>
+  <p>Press “Chat” at the top of the page to open it on the right. It answers questions about using Control Center and the tools, the records of models, data, runs and deployments, and the current specification (motion, thresholds, structure, the Pi's API). It reads the specification at the time you ask. It does not answer questions about development plans; see <code>docs/en/ROADMAP.md</code>. Press “Sources” under an answer to go to the page or explanation it came from. The chat answers in Japanese.</p>
+  <ul>
+    <li><b>Buttons that open a page</b>: if you ask for something or how to do it, such as “put v006 through the gate test”, “approve v007” or “how do I send it to the Pi?”, a button appears under the answer that opens the tool's start dialog or the stage dialog with the values filled in. It only opens the dialog; you press Start or Save. The checks in the dialog (such as the one before the car moves) are the same as always</li>
+    <li><b>What it cannot do</b>: the chat does not start tools, change stages or deploy by itself. For asking the car to move, what the camera sees, or small talk, talk to PiCar-X in the Talk and drive manually window</li>
+    <li><b>Stopping the car</b>: send 「止めて」 (stop) or 「車を止めて」 (stop the car) to stop the car just like “Emergency stop” at the top of the page. You can send it while waiting for an earlier answer. <em>In a hurry, the “Emergency stop” button is faster and more reliable</em></li>
+    <li><b>AI</b>: “Gemini Flash-Lite” sends your question, the conversation so far, the recorded values used in the answer and excerpts of the manual and specification to Gemini. It does not send images, audio, logs, file locations or place names. “NeuraCPU” is an AI that runs on the PC's CPU and sends nothing out, but each answer takes about 30 seconds and it makes more mistakes. When Gemini's usage limit is reached, NeuraCPU answers instead, and the answer says so</li>
+    <li><b>Numbers and names</b>: a question about one recorded value, such as how many runs there are, is answered at once from the records without AI. If any other answer contains a number or name that the records and documents cannot confirm, you see a warning and the closest sentence in the documents. Check the source page before an important decision</li>
+    <li><b>While you wait</b>: the chat shows what it is doing (finding sources, writing the answer with Gemini or NeuraCPU, checking the answer against the sources) and the seconds so far. NeuraCPU runs on the PC's CPU and can take about a minute. When you choose NeuraCPU, it starts loading in the background; if you wait 30–40 seconds before asking, the first answer comes faster. An answer is shown in full after it has been checked.</li>
+    <li><b>Follow-up questions</b>: within one chat, answers take the earlier exchange into account (“Why is that?”, “What about the right?”). NeuraCPU can read only a little at a time, so it uses just the last few exchanges. Current values such as the battery, and exchanges with NeuraCPU, are not sent to Gemini, so they are not taken into account after you switch to Gemini</li>
+    <li><b>New chat and history</b>: “New chat” starts separately from the earlier conversation. Open an earlier chat from “History” to continue it. The history stays in <code>python/data/chats</code> on this PC (not in Git), and × in “History” deletes one chat at a time. It does not go into the robot's memory of conversations</li>
+  </ul>
+
+  <h3 id="cc-settings">Settings</h3>
+  <p>Sets the values that <em>differ from PC to PC</em>: the Pi's ssh destination, the URL and token of the Pi's API, API keys such as Gemini's, the NeuraCPU folder, the backup destination and so on. Fill this in first when you use another PC or someone else sets up the project. These values do not go into the repository.</p>
+  <ul>
+    <li><b>Storage</b>: ordinary values go to <code>python/.env</code> (not in Git); API keys and tokens are encrypted in Windows Credential Manager. Once saved, a secret is not shown even on this page. Enter it only to change it, and use “Remove” to delete it.</li>
+    <li><b>Secrets in plain text</b>: a warning appears if <code>python/.env</code> contains an API key in plain text. “Move to Credential Manager” moves it to the vault and removes it from the file.</li>
+    <li><b>Environment variables</b>: a value set by an environment variable of the OS takes priority and cannot be changed on this page.</li>
+    <li><b>When changes apply</b>: saved values are used by tools you start from now on and by this page's connection to the Pi. Restart windows and tools that are already running.</li>
+    <li><b>Token of the Pi's API</b>: use the same value as <code>PICARX_API_TOKEN</code> of the Pi driving server (in <code>.env</code> in the same folder as the executable).</li>
+  </ul>
+
+  <h3 id="cc-deploy"><span class="ph-icon" data-phase="deploy" style="--ph: #2f9e5b"></span> Deploy</h3>
+  <p>Shows the version in use on the Pi, the version used in the last run, the latest approved model and the current body. “Models to deploy” lists approved models first, and “Deploy to Pi…” opens the start dialog with that model filled in. A model whose training data came from a different body is marked “Differs from now”. The deployment history (<code>data/deployments.jsonl</code>) is at the bottom.</p>
+  <p>If there are runs from the Pi but no record of a deployment (for example, because you deployed by hand outside Control Center), a “Not recorded” warning appears. The flow diagram then assumes that the version in the run logs was the one in use on the Pi and draws the flow like the other stretches.</p>
+
+  <h3 id="cc-runs">Runs</h3>
+  <p>The records of autonomous driving on the Pi. Compares human interventions per 10 minutes for each model (fewer is better). Bring the records over from the Pi with “Fetch run logs”.</p>
+  <p><b>Map</b>: press a run to open its map. It repeats the dead reckoning from the commands the Pi recorded (speed and steering) and plots the distance ahead (the same as <a href="#/manual?s=tool-map_replay">Redraw a map</a>). Stretches where a person took over with the gamepad are filled in from the corrections recorded on the PC. The same area is drawn twice. The <b>environment map</b> shows free space (white), obstacles (dark gray), obstacles whose readings change each time (brown, uncertain), unexplored areas (hatched) and the path driven (autonomous in blue, manual in orange). Marks show where the car got stuck (the wheels slipped or were caught and it could not move), stopped at a drop, or stopped at an obstacle. The <b>confidence map</b> shows how far you can trust the environment map. High (green) was measured at least three times from different places or directions with matching results, low (yellow) at most twice, and conflict (red hatching) is where some readings say free space and others say obstacle. Driving again through low and conflicting areas makes the map more certain. The grid is 1 m. The car's position is estimated from commands, so wheel slip or steering offset can distort the whole map; the confidence does not include this. Setting “Steering drift correction” to “14°/s left” adds the leftward drift seen in the floor runs of 2026-11. Setting “Manual driving” to “Exclude” draws only the parts the Pi drove by itself. The speed factor and wheelbase are the measured values in <code>configs/motion.toml</code>. Saved maps (<code>data/maps/*.npz</code>) are listed under “Saved maps” below; press one to open it.</p>
+
+  <h3 id="cc-tools">Tools &amp; jobs</h3>
+  <p>“Tools” lists all tools in phase order. Press a phase name at the top to jump to it, or type a word in “Find a tool” to filter by name and description. When you start a tool, its output and result are kept in “Jobs” (<code>data/jobs</code>). A job's page shows the output as it arrives, and “Run again with the same arguments…” repeats it. A training job can be reached from the “Traceability” tab of the model it made.</p>
+  <p>In the start dialog, arguments that point to a folder or file (configuration file, data folder, result destination, model and so on) have their own boxes with the default values filled in. “Choose…” lets you pick from inside the project (<code>python/</code>). For an output that does not exist yet, open the folder to put it in and enter a name. Write all other arguments under “Other arguments”, the same way as after <code>uv run python -m &lt;module&gt;</code> in a terminal. “Command to run” at the bottom shows the exact command. Choosing from “Examples” fills in commonly used arguments. For tools that take <code>models/vNNN</code>, you can choose the version under “Model”.</p>
+</section>
+
+<section id="gui">
+  <h2>Using each window (Qt)</h2>
+
+  <h3 id="gui-app">Talk and drive manually</h3>
+  <p class="when"><b>When to use</b>: to talk with the Pi, see the camera, move the car a little by hand, or check the car's state.</p>
+  <table>
+    <thead><tr><th>Where</th><th>How to use it</th></tr></thead>
+    <tbody>
+      <tr><td>Top bar</td><td>The car's state (Ready to drive / Caution: obstacle nearby / Cannot drive forward (with the reason) / Emergency stop active / Not connected to the car) and the emergency stop button</td></tr>
+      <tr><td>AI model</td><td>Choose the LLM for the conversation. The default is the value in the settings. “NeuraCPU (CPU, searches documents and the web)” runs only on the PC's CPU, and the AI itself looks up this manual, documents you put in <code>python/data/knowledge</code> and the web (Wikipedia, or Brave if you have a Brave API key) to suit what you said. Its answers show their sources</td></tr>
+      <tr><td>Camera</td><td>Updates every second. It does not fetch images while the window is minimized</td></tr>
+      <tr><td>Sensors</td><td>Below the camera: the distance ahead, the floor (Flat / Drop detected / Not calibrated) and the battery level (every 2 seconds)</td></tr>
+      <tr><td>Manual driving</td><td>Press ▲ to drive forward for only 0.25 seconds, about 5 cm, and ▼ to drive backward by the same amount. The speed is 40 when you drive by hand (the wheels do not turn below that). ◀ ▶ steer left and right, and ● centers the steering. The result, or why the car cannot move, appears under the buttons. “Release emergency stop” turns blue only during an emergency stop. “Calibrate floor” measures the reference for drop detection with the car on the floor</td></tr>
+      <tr><td>Conversation</td><td>Type and press <kbd>Enter</kbd> or “Send”. The robot talks in Japanese, so type and speak in Japanese.</td></tr>
+      <tr><td>Talking by voice</td><td>Press “🎤 Press to talk” once and speak; it is sent when you finish talking (after about 1 second of silence). Press again to send at once. You can also hold the button while speaking and release it to send. It uses the PC's microphone (the extra package for voice is required)</td></tr>
+      <tr><td>Having it look around</td><td>Say 「周りの様子どう？」 (how is it around you?) or 「見回して」 (look around). Without turning its wheels, the car pans the camera left, ahead and right and names up to three large objects in each direction (about 30 seconds). It can be wrong about small things and dark areas. It cannot drive during this. While driving it cannot pan, so it looks only ahead. For 「前に何がある？」 (what is in front?) it also looks only ahead</td></tr>
+      <tr><td>Having it look at you</td><td>Say 「こっちを見て」 (look at me) or 「カメラをこっちに向けて」 (turn the camera to me). Without turning its wheels, the car pans the camera left, ahead and right to find a person and points it there (about 10–15 seconds). It faces ahead again after 10 seconds. If it cannot find you, move in front of it or diagonally in front. It cannot do this while driving</td></tr>
+      <tr><td>Asking how the training is going</td><td>Ask 「今どのモデルで走ってるの？」 (which model are you driving with?), 「苦手な動きは？」 (what are you bad at?), 「上達した？」 (have you improved?) or 「学習状況を教えて」 (how is the training going?) and it answers from the records of the driving models. It uses the same records as Control Center and sends nothing out, even if you chose Gemini. Compare models and decide their stage on the “Models” page of Control Center.</td></tr>
+      <tr><td>When you ask about other windows, records or the specification</td><td>It points you to the chat in Control Center: 「それは、Control Center のチャットで聞いてください。」 Control Center's “Chat” answers questions about other windows, managing models and data, run logs and the current specification. With NeuraCPU, depending on the wording, it may fail to point you there and give a wrong answer</td></tr>
+      <tr><td>Teaching it places</td><td>Say 「ここはキッチンだよ」 (this is the kitchen) and it remembers the name of the place. Check with 「ここはどこ？」 (where is this?) or 「知ってる場所は？」 (which places do you know?), use 「浴室には入らないで」 (do not go into the bathroom) to mark a place as off limits, and 「キッチンを忘れて」 (forget the kitchen) to remove it. The car cannot yet tell places apart by itself, so stop it when it gets close to a place that is off limits. Conversations of this kind are not sent to Gemini</td></tr>
+    </tbody>
+  </table>
+  <p>Arguments: none.</p>
+
+  <h3 id="gui-collector">Collect driving data</h3>
+  <p class="when"><b>When to use</b>: to drive yourself and collect training data. When it starts, it makes a folder for a new session (<code>data/raw/&lt;date and time&gt;</code>).</p>
+  <ol>
+    <li>Check that the fps in the top bar is <b>10 or more</b> (green). If not, check the Wi-Fi and the load on the Pi.</li>
+    <li>Set “Forward speed” (40–100, default 50; below 40 the wheels do not turn).</li>
+    <li>With the window selected, press <kbd>R</kbd> or “● Start recording” to start recording, and drive. The top bar shows “● Recording”.</li>
+    <li>When you are done, press <kbd>R</kbd> to pause and close the window.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Key / gamepad</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>W</kbd> / A・ZR</td><td>Forward (while held). B・ZL on the gamepad drive backward</td></tr>
+      <tr><td><kbd>S</kbd> / X</td><td>Stop</td></tr>
+      <tr><td><kbd>A</kbd> <kbd>D</kbd> / left stick・D-pad ←→</td><td>Steer left / right (the D-pad steers fully)</td></tr>
+      <tr><td><kbd>X</kbd> / －</td><td>Center the steering</td></tr>
+      <tr><td><kbd>Q</kbd> <kbd>E</kbd> / L・R</td><td>Set the intent (the direction you want to go) to left / right while held</td></tr>
+      <tr><td><kbd>R</kbd> / ＋</td><td>Start / pause recording</td></tr>
+      <tr><td>HOME</td><td>Emergency stop (release it with “Release emergency stop” in the window)</td></tr>
+    </tbody>
+  </table>
+  <p>How to drive: normally go straight, and when blocked turn toward the open side. Intent means “which way to go at the next junction”. Frames driven backward are not used for training. If the actual motion does not match the commands (“Motion check” is red), the car stops by itself. Let go of all driving controls, then press again.</p>
+  <p>Arguments: none.</p>
+
+  <h3 id="gui-places">Collect place images</h3>
+  <p class="when"><b>When to use</b>: to collect images for the trial of telling rooms apart (place recognition) while carrying the car by hand. The wheels do not move. The images stay on the PC (<code>data/places/images</code>).</p>
+  <ol>
+    <li>Start the Pi driving server and wait until the top bar shows “Camera OK”.</li>
+    <li>Choose a room from the list or enter a new name, then press “Start”. In the 12 seconds to get ready, hold the back of the car just above the floor, with the camera facing away from you so that your feet stay out of the picture.</li>
+    <li>When the screen says “Turn slowly”, make one full turn on the spot in 15 seconds. At 「半分」 (Hanbun, half) you should be facing the other way.</li>
+    <li>After 「止めてください」 (Tomete kudasai, stop) you get the result. If that spot is done, move 1–2 m; if the card says “Once more”, wait at the same spot for the next cue.</li>
+    <li>It ends after the number of spots you set (default 4). If you stop early with “Finish here”, the spots already done are kept.</li>
+  </ol>
+  <p>The cues come from the car's voice (in Japanese) and from PC sounds (start = one high tone, end = two falling tones, redo = three low tones). The angle turned is estimated from the images; less than 270° or more than 540° means a redo. If two redos do not help, the spot is kept and marked “Needs checking”. “OK (few patterns)” means that many directions showed only a wall; you do not need to redo it.</p>
+  <p>People in the picture, such as your feet, are found by image recognition on the PC when accuracy is measured, and left out of the matching (5–20 seconds per image, only the first time). To check the areas found, run <code>uv run python -m src.e2e.places.people --sheet</code>, which makes a sheet with outlines.</p>
+  <p>If you collect the same room at least once more on another day, you can measure accuracy with <code>uv run python -m src.e2e.places.recognize</code>.</p>
+  <p>Arguments: <code>--place &lt;room name&gt;</code> (the room selected at the start).</p>
+
+  <h3 id="gui-viewer">Review and label data</h3>
+  <p class="when"><b>When to use</b>: to look at collected data, leave bad frames out of training, correct the intent or whether the way ahead is blocked, and check the balance of the data with statistics.</p>
+  <ul>
+    <li><b>Frames</b> tab: filter with “Show” and “Condition”. Row colors: green = used for training, gray = not used (stopped etc.), yellow = has warnings, red = excluded by hand. Right-click the header to choose which columns to show.</li>
+    <li>The strip below the table shows the whole session (the state as colors, the steering as a line). Drag to select the frames in a range.</li>
+    <li>“Labels” on the right applies tags, exclusion from training, a corrected intent or state ahead, and notes to all selected frames.</li>
+    <li>Choose the scenes for the <a href="#/manual?s=tool-gate">Gate test</a> with the suggested tags <code>gate:left</code>, <code>gate:right</code> and <code>gate:straight</code>. Give scenes where the car hit something, got stuck or failed to avoid something the direction it should have taken, and scenes where it drove straight normally the straight tag. You can also tag frames excluded from training (the test uses them separately from training).</li>
+    <li><b>Statistics</b> tab: counts and shares for each column, and combinations of two columns. Double-click a row to filter by that value and return to the frames.</li>
+  </ul>
+  <table>
+    <thead><tr><th>Key</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>Space</kbd></td><td>Play / stop</td></tr>
+      <tr><td><kbd>X</kbd></td><td>Exclude the selected frames, or undo it</td></tr>
+      <tr><td><kbd>I</kbd> / <kbd>O</kbd></td><td>Set the start / end of a range (Shift+click also selects a range)</td></tr>
+      <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
+    </tbody>
+  </table>
+  <p>Labels are saved to <code>data/annotations/&lt;session&gt;.json</code> (automatically after each change). The original driving data is never rewritten. Training uses these labels when <code>annotations = true</code> is set in <code>configs/train.toml</code>.</p>
+  <table class="args">
+    <thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead>
+    <tbody>
+      <tr><td><code>--data_dir</code></td><td>Sessions to look at, or their parent folders (more than one allowed)</td><td><code>data/raw data/interventions</code></td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="tools">
+  <h2>Tools and arguments</h2>
+  <p>Set folder and file arguments with the boxes and “Choose…” in the start dialog. Write the others under “Other arguments”, separated by spaces. A value follows a name that starts with <code>--</code> (for example <code>--epochs 20</code>). An argument without a value (for example <code>--verify</code>) takes effect just by being there. An on/off setting such as <code>--turn_intent</code> is turned off with <code>--no-turn_intent</code>.</p>
+
+  <h3 id="tools-prepare"><span class="ph-icon" data-phase="prepare" style="--ph: #6f7a8c"></span> Prepare — check the car and record its equipment and calibration</h3>
+
+  <div class="tool" id="tool-m1_check">
+    <h4>Safety check <code>src.e2e.m1_check</code></h4>
+    <p class="when"><b>When to use</b>: to check the car's state and its safety functions (whether it stops when a command expires, at an obstacle, at a drop, or when the Wi-Fi is lost). The first word chooses what to do.</p>
+    <table class="args"><thead><tr><th>Action</th><th>What it does</th><th>Car</th><th>Main arguments</th></tr></thead><tbody>
+      <tr><td><code>status</code></td><td>Shows the state</td><td>—</td><td>None</td></tr>
+      <tr><td><code>camera</code></td><td>Measures the fps of the camera stream</td><td>—</td><td><code>--seconds 20</code></td></tr>
+      <tr><td><code>events</code></td><td>Shows safety events and the time it took to stop</td><td>—</td><td>None</td></tr>
+      <tr><td><code>ttl</code></td><td>Whether the car stops when the command expires after the connection is lost</td><td class="moves-cell">Moves a little</td><td><code>--i-understand-the-car-will-move</code></td></tr>
+      <tr><td><code>approach</code></td><td>Whether it stops when it approaches an obstacle or a drop</td><td class="moves-cell">Moves</td><td><code>--speed 50 --seconds 3 --i-understand-the-car-will-move</code></td></tr>
+      <tr><td><code>wifi</code></td><td>Whether it stops when the Wi-Fi is lost while driving</td><td class="moves-cell">Moves</td><td><code>--seconds 30 --speed …</code>; to keep the PC's Wi-Fi on, <code>--simulate --ssh_host &lt;Pi&gt;</code>; <code>--i-understand-the-car-will-move</code></td></tr>
+    </tbody></table>
+    <p class="example">Examples: <code>status</code> / <code>camera --seconds 20</code> / <code>approach --speed 50 --i-understand-the-car-will-move</code></p>
+  </div>
+
+  <div class="tool" id="tool-m3_check">
+    <h4>Motion measurement <code>src.e2e.m3_check</code></h4>
+    <p class="when"><b>When to use</b>: to calibrate the detection of mismatches between commands and actual motion by measuring on the real car. Records are kept in <code>data/m3_checks/</code> (without images).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>run --scenario &lt;scenario&gt;</code></td><td>Measures one scenario: <code>still</code> (not moving), <code>walk</code> (a person walks across in front), <code>push</code> (pushed by hand), <code>forward</code> (straight), <code>left</code> / <code>right</code> (forward with the steering turned), <code>lifted</code> (told to go forward with the rear wheels off the floor)</td><td>—</td></tr>
+      <tr><td><code>--speed</code> / <code>--steer</code> / <code>--seconds</code></td><td>Speed / steering angle (default depends on the scenario) / duration</td><td>50 / depends on the scenario / 5</td></tr>
+      <tr><td><code>--note</code></td><td>A note such as the kind of floor or the lighting</td><td>None</td></tr>
+      <tr><td><code>--i-understand-the-car-will-move</code></td><td>Required for <code>forward</code>, <code>left</code>, <code>right</code> and <code>lifted</code> (the car moves)</td><td>—</td></tr>
+      <tr><td><code>calibrate --still … --moving …</code></td><td>Suggests configuration values (<code>configs/motion.toml</code>) from the records. Also takes <code>--push</code>, <code>--turn</code> with <code>--measured_deg</code>, <code>--straight</code> and <code>--wall</code></td><td>—</td></tr>
+    </tbody></table>
+    <p class="example">Examples: <code>run --scenario still</code> / <code>run --scenario forward --i-understand-the-car-will-move</code></p>
+  </div>
+
+  <div class="tool" id="tool-speed_check">
+    <h4>Speed check <code>src.e2e.speed_check</code> <span class="badge moves">Moves the car</span></h4>
+    <p class="when"><b>When to use</b>: to measure the lowest speed at which the wheels start to turn, for example after the floor changes. <em>Place the car 1–1.5 m from a wall, facing it straight</em>, before you start.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--speeds</code></td><td>Speeds to measure (more than one)</td><td><code>30 35 40 45</code></td></tr>
+      <tr><td><code>--mode</code></td><td><code>start</code> (from a standstill), <code>rolling</code> (slowing down while moving), <code>both</code></td><td><code>both</code></td></tr>
+      <tr><td><code>--note</code></td><td>A note such as the kind of floor</td><td>None</td></tr>
+      <tr><td><code>--i-understand-the-car-will-move</code> <span class="req">required</span></td><td>Confirms that the car moves toward the wall</td><td>—</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-wheel_check">
+    <h4>Rear wheel check <code>src.e2e.wheel_check</code> <span class="badge moves">Moves the car</span></h4>
+    <p class="when"><b>When to use</b>: to check that each rear wheel can push the car on its own, when the car does not turn although it steers, or after you repaired a rear wheel. Each wheel in turn drives the car forward for 1.5 seconds and back, and the usual settings are restored at the end. Leave 1 m free ahead and to the left and about 50 cm behind, and start it <em>while no other heavy work is running</em>. It restarts the driving server twice, so it takes about 40 seconds.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--i-understand-the-car-will-move</code> <span class="req">required</span></td><td>Confirms that the car moves</td><td>—</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-place_survey">
+    <h4>Capture a distant room <code>src.e2e.places.survey</code></h4>
+    <p class="when"><b>When to use</b>: to collect images and floor values of a room out of reach of the PC. The car measures alone, keeps the data on its SD card, and hands it over when it is back near the PC. The wheels do not move (the camera pans left and right).</p>
+    <ol>
+      <li>Near the PC, run <code>run 寝室 --teach</code> (<code>--teach</code> only for a new room; 寝室 is “bedroom”). The car says in Japanese that it will measure 6 spots in the bedroom. If you cannot hear it, stop and check the sound before you leave.</li>
+      <li>Carry it to the room, put it on the floor, and when you are ready say <b>「始めていいよ」</b> (Hajimete ii yo, you can start) near the car. 「始めて」, 「始めてください」, 「開始」 and 「スタート」 also work. The car answers 「わかりました」 (understood), says that it is taking pictures and not to move it, and then takes 3 pictures with the camera facing left, ahead and right.</li>
+      <li>After each spot, move the car 1–2 m, put it down and say 「始めていいよ」 again. There is no hurry (after 15 minutes without a cue it ends and keeps what it has). It does not start on 「まだ」 (not yet) or 「待って」 (wait). It does not listen while it is talking, so speak after it has finished.</li>
+      <li>If it says 「暗くてよく写りません」 (too dark to see well), turn on the light and then say 「始めていいよ」.</li>
+      <li>When it says 「全部測り終わりました」 (all measured), bring it back near the PC. If the <code>run</code> window is still open, it receives the data by itself as soon as it connects. If you closed it, run <code>fetch</code>.</li>
+    </ol>
+    <p>Received images are checked one by one. The temporary data on the Pi is deleted only for rooms whose copy on the PC is confirmed to be the same. Rooms that were cut off or did not match stay on the Pi, and you can <code>fetch</code> them again. The images go to <code>data/places/images</code> on the PC and can be evaluated in the same way as those from <a href="#/manual?s=gui-places">Collect place images</a>.</p>
+    <p>The car's microphone is on only while it waits for a cue. Speech is recognized only inside the car and is neither saved nor sent. In a noisy room, or when the microphone does not work, add <code>--timer</code> to go on at fixed times.</p>
+    <p>Charge the battery first, and do not switch the car off while it is measuring. If it does lose power, the spots already captured are kept. In that case, switch it on near the PC, start the driving server and run <code>fetch</code> (a <code>run</code> window left open also receives the data).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>run &lt;room name&gt; …</code></td><td>Starts measuring, waits for the car to return and receives the data. List several names to measure them in turn (up to 5 rooms)</td><td>—</td></tr>
+      <tr><td><code>fetch</code> / <code>status</code> / <code>stop</code></td><td>Only receive / see the progress / cancel partway (what was captured is kept)</td><td><code>fetch</code></td></tr>
+      <tr><td><code>--teach</code></td><td>Registers a name that has not been taught yet as a new room (<code>run</code>)</td><td>Not registered</td></tr>
+      <tr><td><code>--unknown</code></td><td>Captures it as a room that is not taught (for testing recognition; <code>run</code>)</td><td>None</td></tr>
+      <tr><td><code>--spots</code></td><td>Number of spots to capture per room (1–20)</td><td><code>6</code></td></tr>
+      <tr><td><code>--timer</code></td><td>Goes on at fixed times instead of waiting for a voice cue (<code>run</code>)</td><td>Voice cue</td></tr>
+      <tr><td><code>--first_wait</code></td><td>With <code>--timer</code>, the time to carry it to the room (seconds, 5–600)</td><td><code>60</code></td></tr>
+      <tr><td><code>--next_wait</code></td><td>With <code>--timer</code>, the time to move it to the next spot (seconds, 5–120)</td><td><code>20</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-body_show">
+    <h4>List body versions <code>src.e2e.registry.body show</code></h4>
+    <p class="when"><b>When to use</b>: to see the registered body versions (equipment and calibration) and the one in use. It shows the same as the “Body” page of Control Center. The only argument is <code>show</code>.</p>
+  </div>
+
+  <div class="tool" id="tool-probe">
+    <h4>Inspect the connected machine <code>src.e2e.registry.probe</code></h4>
+    <p class="when"><b>When to use</b>: when you connect a new machine, and after you add or remove parts. It finds the attached parts by itself and shows a draft of the parts list and the differences from what is registered. The car does not move, and nothing changes unless you add an argument.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--save</code></td><td>Registers the machine. If there are new sensors, they are added to the parts list and the body versions</td><td>None</td></tr>
+      <tr><td><code>--id</code></td><td>Name of the machine. If you replaced the computer, use the earlier name</td><td>automatic</td></tr>
+      <tr><td><code>--set</code></td><td>An answer for something it cannot find out by itself (for example <code>drive.kind=differential</code>). The screen tells you when it is needed</td><td>None</td></tr>
+      <tr><td><code>--host</code></td><td>ssh destination of the machine to inspect</td><td>The destination in Settings</td></tr>
+    </tbody></table>
+    <p>If the driving server is running, it also checks that the distance, floor and battery sensors can be read. A registered part that is not found may be broken or unplugged, so it is reported, not removed automatically.</p>
+  </div>
+
+  <div class="tool" id="tool-connect">
+    <h4>Read the machine's state <code>src.e2e.registry.connect</code></h4>
+    <p class="when"><b>When to use</b>: to see whether the distance, turning speed, battery and so on can be read, and why driving is refused. It looks the same for every machine. The car does not move.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>Name of the machine. Names that start with <code>sim-</code> are simulated machines that exist only on the screen (<code>sim-small-steer</code>, <code>sim-two-wheel</code>, <code>sim-heavy-four</code>, <code>sim-no-heading</code>, <code>sim-dragging</code>, <code>sim-all-sensors</code>)</td><td>The machine connected in Settings</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-measure">
+    <h4>Choose and cross-check measurements <code>src.e2e.calibration.measure</code></h4>
+    <p class="when"><b>When to use</b>: to find out what this machine can use to measure heading change, distance traveled and speed, and to check that its sensors agree with each other. If different sensors disagree, none of the values is used. A real car does not move.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--id</code></td><td>Name of the machine. <code>sim-all-sensors</code> is a simulated machine that can measure everything</td><td>The machine connected in Settings</td></tr>
+      <tr><td><code>--still</code></td><td>Measures and cross-checks standing still. For a real car, start the driving server first</td><td>none (only lists the ways to measure)</td></tr>
+      <tr><td><code>--power</code> / <code>--turn</code></td><td>Output (−100 to 100, positive is forward) and turn (−1 to 1, positive is right). Only for simulated machines</td><td>none / 0</td></tr>
+      <tr><td><code>--seconds</code></td><td>Seconds to move (with <code>--still</code>, to measure)</td><td>2</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-calibrate">
+    <h4>Self-calibration <code>src.e2e.calibration.run</code></h4>
+    <p class="when"><b>When to use</b>: after you register a machine or change the wheels or the floor, to adjust it so that it drives straight again. The machine measures by itself, driving about 60 cm forward and back 20–30 times, and decides the correction (10–15 minutes). If that does not help, it goes back to the earlier values, and if it suspects a mechanical fault, it stops and tells you instead of correcting it.</p>
+    <p><b>Before you start</b>: put it on a flat floor, facing straight at a flat surface (a wall or a box) 110–145 cm away. Leave 40 cm free on both sides and 50 cm behind. Move chair legs, cloth and cables away, since the distance sensor hardly sees them. Stay close and watch until it ends. The machine restarts its driving server by itself.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--i-understand-the-car-will-move</code></td><td>Drives the real car. Without it, only the procedure is shown</td><td>with the argument</td></tr>
+      <tr><td><code>--id</code></td><td>Name of the machine. You can also try simulated machines such as <code>sim-small-steer</code></td><td>The machine connected in Settings</td></tr>
+      <tr><td><code>--host</code> / <code>--pi_bin</code></td><td>ssh destination and location of the driving server</td><td>The values in Settings</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-causes">
+    <h4>Find causes from a symptom <code>src.e2e.calibration.causes</code></h4>
+    <p class="when"><b>When to use</b>: when the car does not drive straight, does not move, or a calibration stopped partway. Lists the causes that fit the machine's drivetrain and parts, the most likely first, with how to check and how to fix each one. The car does not move. The “<a href="#/manual?s=cc-machine">Machine &amp; calibration</a>” page shows the same.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--symptom</code></td><td>Name of the symptom. Without it, it is taken from the last calibration result. If there is none, the symptoms you can choose are listed</td><td>Symptoms of the last calibration</td></tr>
+      <tr><td><code>--id</code></td><td>Name of the machine. Simulated machines can be chosen too</td><td>The machine connected in Settings</td></tr>
+    </tbody></table>
+    <p>The knowledge is in <code>configs/causes.toml</code>. When you add a cause, also write the machine and the date it was confirmed.</p>
+  </div>
+
+  <div class="tool" id="tool-machine">
+    <h4>What this machine can do <code>src.e2e.registry.machine</code></h4>
+    <p class="when"><b>When to use</b>: before you buy a part or after you add it, to see what it makes possible. From <code>configs/machine.toml</code> (the machine's parts list) it shows the functions you can use, the missing parts, the safety settings and what people must watch.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--file</code></td><td>Another parts list. Edit a copy to see what adding a part would change</td><td><code>configs/machine.toml</code></td></tr>
+      <tr><td><code>--id</code></td><td>Name of a registered or simulated machine. Takes priority over <code>--file</code></td><td>None</td></tr>
+      <tr><td><code>--json</code></td><td>Prints JSON instead of text</td><td>None</td></tr>
+    </tbody></table>
+    <p>Changing the list does not change how the car moves. Safety while driving is kept by the Pi driving server with its own values.</p>
+  </div>
+
+  <div class="tool" id="tool-body_add">
+    <h4>Register a body version <code>src.e2e.registry.body add</code> <span class="badge confirm-badge">Asks before changing</span></h4>
+    <p class="when"><b>When to use</b>: when you repaired or replaced a part, added a sensor, or changed calibration such as <code>MOTOR_BALANCE</code>, to add a new version <em>before you collect more driving data</em>. Sessions collected from then on are recorded as data of this body version. Existing versions are not rewritten.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>add</code> <span class="req">required</span></td><td>The action, to register (write it first)</td><td>—</td></tr>
+      <tr><td><code>--id</code> <span class="req">required</span></td><td>Name of the version (for example <code>b4</code>). A name already in use is not accepted</td><td>—</td></tr>
+      <tr><td><code>--title</code> <span class="req">required</span></td><td>What you changed (for example <code>"After M6"</code>)</td><td>—</td></tr>
+      <tr><td><code>--since</code></td><td>Date and time it came into use (for example <code>2026-11-25T14:00</code>). Must be later than the last version</td><td>now</td></tr>
+      <tr><td><code>--equipment</code></td><td>A piece of equipment. Repeat it for each one</td><td>None</td></tr>
+      <tr><td><code>--set name=value</code></td><td>A calibration value (for example <code>--set motor_balance=0</code>). Can be repeated. Copy the values from <code>~/.env</code> on the Pi</td><td>None</td></tr>
+      <tr><td><code>--notes</code></td><td>A note (such as measured results)</td><td>None</td></tr>
+    </tbody></table>
+    <p class="example">Example: <code>add --id b4 --title "After M6" --equipment "Front camera" --equipment "Gyro (I2C)" --set dir_servo_offset=6 --set motor_balance=0</code></p>
+    <div class="note">Writing the version directly into <code>configs/body.toml</code> has the same effect. If you change the content of an existing version later, the sessions and models recorded with it are marked as changed after recording.</div>
+  </div>
+
+  <h3 id="tools-collect"><span class="ph-icon" data-phase="collect" style="--ph: #2a78d6"></span> Collect — drive and record driving data</h3>
+
+  <div class="tool" id="tool-auto_collector">
+    <h4>Automatic data collection <code>src.e2e.auto_collector</code> <span class="badge moves">Moves the car</span></h4>
+    <p class="when"><b>When to use</b>: to collect example data by driving with fixed rules (go straight while the way ahead is clear, turn toward the open side when something is close). Clear the area before you start.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--seconds</code></td><td>Driving time (seconds)</td><td><code>150</code></td></tr>
+      <tr><td><code>--output</code></td><td>Folder to make the session in</td><td><code>data/raw</code></td></tr>
+      <tr><td><code>--min_battery_v</code></td><td>Does not start if the battery voltage is below this</td><td><code>7.0</code></td></tr>
+      <tr><td><code>--steer_trim</code></td><td>Angle added to all steering (a correction when the car does not go straight)</td><td><code>0.0</code></td></tr>
+      <tr><td><code>--seed</code></td><td>Random seed (to repeat the same choices)</td><td>None</td></tr>
+      <tr><td><code>--i-understand-the-car-will-move</code> <span class="req">required</span></td><td>Confirms that the car moves</td><td>—</td></tr>
+    </tbody></table>
+  </div>
+
+  <h3 id="tools-curate"><span class="ph-icon" data-phase="curate" style="--ph: #13899a"></span> Curate — check, label and seal the data</h3>
+
+  <div class="tool" id="tool-manifest">
+    <h4>Create / verify manifests <code>src.e2e.dataset.manifest</code></h4>
+    <p class="when"><b>When to use</b>: to seal collected sessions (create), and to check before training or after moving data that nothing has changed (verify).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--data_dir</code></td><td>Sessions, or their parent folder</td><td><code>data/raw</code></td></tr>
+      <tr><td><code>--verify</code></td><td>Verifies. Without it, manifests are created for sessions that have none (existing ones are not rewritten)</td><td>None</td></tr>
+    </tbody></table>
+    <p class="example">Examples: create <code>--data_dir data/raw</code> / verify <code>--data_dir data/raw --verify</code></p>
+  </div>
+
+  <div class="tool" id="tool-session_report">
+    <h4>Session report <code>src.e2e.dataset.session_report</code></h4>
+    <p class="when"><b>When to use</b>: right after collecting, to check that the drive is usable for training. It warns about less than 10 fps, few moving frames, an imbalance between left and right, frames steered too far, missing sensor values and so on.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--data_dir</code></td><td>Sessions, or their parent folder</td><td><code>data/raw</code></td></tr>
+    </tbody></table>
+    <p class="example">Example: one session only <code>--data_dir data/raw/20261113_000453</code></p>
+  </div>
+
+  <div class="tool" id="tool-cleaner">
+    <h4>Clean data <code>src.e2e.dataset.cleaner</code></h4>
+    <p class="when"><b>When to use</b>: to make a copy of the data, in another folder, without the frames that differ greatly from a model's predictions (such as driving mistakes). The original data is not changed. To choose by hand, use Review and label data.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--model</code> <span class="req">required</span></td><td>Model used to measure the error (<code>.onnx</code> or <code>.pth</code>)</td><td>—</td></tr>
+      <tr><td><code>--data_dir</code></td><td>Original data (more than one allowed)</td><td><code>data/raw</code></td></tr>
+      <tr><td><code>--output_dir</code></td><td>Where to put the cleaned data</td><td><code>data/processed/clean_v1</code></td></tr>
+      <tr><td><code>--threshold</code></td><td>Steering error allowed (on a scale of -1 to 1). Frames above it are left out</td><td><code>0.4</code></td></tr>
+      <tr><td><code>--top_k_percent</code></td><td>Leaves out this share (%) of the frames with the largest errors</td><td>None</td></tr>
+    </tbody></table>
+    <p class="example">Example: <code>--data_dir data/raw --model models/v006/model.onnx --output_dir data/processed/clean_v2 --threshold 0.4</code></p>
+  </div>
+
+  <h3 id="tools-train"><span class="ph-icon" data-phase="train" style="--ph: #7b5fd6"></span> Train — make models from driving data</h3>
+
+  <div class="tool" id="tool-train">
+    <h4>Train <code>src.e2e.training.train</code></h4>
+    <p class="when"><b>When to use</b>: to make a new model. The result is kept in <code>models/&lt;version&gt;/</code>: the ONNX file and a record of the data, code, environment and settings used (<code>metadata.json</code>).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--data_dir</code> <span class="req">required</span></td><td>Training data: a parent folder (<code>data/raw</code>), one session, or several</td><td>—</td></tr>
+      <tr><td><code>--output_dir</code> <span class="req">required</span></td><td>Folder for the new version. <em>Do not name an existing version</em> (Control Center fills in the next one)</td><td>—</td></tr>
+      <tr><td><code>--config</code></td><td>Configuration file. <em>Normally use <code>configs/train.toml</code></em> and override only the values you want to change with the arguments below</td><td>None (built-in values)</td></tr>
+      <tr><td><code>--epochs</code></td><td>Number of epochs</td><td>from the configuration (15)</td></tr>
+      <tr><td><code>--batch_size</code> / <code>--lr</code> / <code>--seed</code></td><td>Batch size / learning rate / random seed</td><td>32 / 0.001 / 42</td></tr>
+      <tr><td><code>--val_sessions</code></td><td>Session IDs for validation (more than one allowed). Without it, the last session by name</td><td>None</td></tr>
+      <tr><td><code>--blocked_loss_weight</code></td><td>Weight for learning the output “is the way ahead blocked?”. 0 means it is not learned</td><td>0</td></tr>
+      <tr><td><code>--turn_intent</code> / <code>--no-turn_intent</code></td><td>Relabels stretches with a turn so that the intent is the direction turned</td><td>on</td></tr>
+      <tr><td><code>--blocked_stuck</code> / <code>--no-blocked_stuck</code></td><td>Treats frames where the car was stuck as “blocked”</td><td>on</td></tr>
+      <tr><td><code>--flip_augment</code> / <code>--no-flip_augment</code></td><td>Adds mirrored copies (training takes twice as long)</td><td>off</td></tr>
+    </tbody></table>
+    <p class="example">Examples: usual training <code>--config configs/train.toml --data_dir data/raw --output_dir models/v007</code><br>more epochs <code>--config configs/train.toml --data_dir data/raw --output_dir models/v008 --epochs 25</code></p>
+    <div class="note">The validation values from training look slightly too good, because they were also used to choose the model. Use cross-validation to check the effect of a changed setting.</div>
+  </div>
+
+  <h3 id="tools-evaluate"><span class="ph-icon" data-phase="evaluate" style="--ph: #c46f1a"></span> Evaluate — compare models and decide which to use</h3>
+
+  <div class="tool" id="tool-cross_validate">
+    <h4>Cross-validation <code>src.e2e.training.cross_validate</code></h4>
+    <p class="when"><b>When to use</b>: to measure the effect of a changed setting without bias. It leaves out one session at a time, trains on the rest and evaluates on the one left out (it trains once per session, so it takes time).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--data_dir</code> <span class="req">required</span></td><td>Data (written as for training)</td><td>—</td></tr>
+      <tr><td><code>--config</code></td><td>Configuration file (normally <code>configs/train.toml</code>)</td><td>None</td></tr>
+      <tr><td><code>--output</code></td><td>Result as JSON. <em>Choose a name that tells what you changed</em> (for example <code>data/cv/flip_on.json</code>). Used for comparison and traceability</td><td>None (only shown on the screen)</td></tr>
+      <tr><td><code>--epochs</code> / <code>--seed</code></td><td>Number of epochs / random seed</td><td>from the configuration</td></tr>
+      <tr><td><code>--blocked_loss_weight</code>、<code>--turn_intent</code>、<code>--blocked_stuck</code>、<code>--flip_augment</code></td><td>The same as for training. Change only the settings you want to try</td><td>from the configuration</td></tr>
+    </tbody></table>
+    <p class="example">Example: try mirroring <code>--config configs/train.toml --data_dir data/raw --flip_augment --output data/cv/flip_on.json</code></p>
+  </div>
+
+  <div class="tool" id="tool-compare_cv">
+    <h4>Compare cross-validations <code>src.e2e.evaluation.compare_cv</code></h4>
+    <p class="when"><b>When to use</b>: to compare two cross-validation results and decide whether the candidate can be adopted. It compares only results from the same data with the same sessions left out.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--current</code> <span class="req">required</span></td><td>Result of the settings in use (<code>data/cv/*.json</code>)</td><td>—</td></tr>
+      <tr><td><code>--candidate</code> <span class="req">required</span></td><td>Result of the candidate settings</td><td>—</td></tr>
+      <tr><td><code>--tolerance</code></td><td>How much worse the overall MAE may get and still count as “not worse”</td><td><code>0.0</code></td></tr>
+      <tr><td><code>--output</code></td><td>Keeps the decision as JSON (shown on the Compare &amp; evaluate page)</td><td>None</td></tr>
+    </tbody></table>
+    <p>Decisions: <b>OK to adopt</b> (adopt) / <b>Do not adopt</b> (keep_current: the overall MAE got worse, or it lost to the “mean per intent” baseline) / <b>Not comparable</b> (not_comparable: the data or the sessions left out differ). A person makes the final decision.</p>
+    <p class="example">Example: <code>--current data/cv/auto_8sessions_turn.json --candidate data/cv/flip_on.json --output data/cv/compare_flip.json</code></p>
+  </div>
+
+  <div class="tool" id="tool-evaluate">
+    <h4>Offline evaluation <code>src.e2e.evaluation.evaluate</code></h4>
+    <p class="when"><b>When to use</b>: to evaluate a model on all the data you give and write <code>eval_metrics.json</code>. If that includes data used for training, it counts too, so <em>do not use this to compare how well models drive</em>.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--data_dir</code> <span class="req">required</span></td><td>Data for the evaluation</td><td>—</td></tr>
+      <tr><td><code>--model_path</code> <span class="req">required</span></td><td>Model weights (<code>models/&lt;version&gt;/best_model.pth</code>)</td><td>—</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-gate">
+    <h4>Gate test <code>src.e2e.evaluation.gate</code></h4>
+    <p class="when"><b>When to use</b>: before you send a new model to the Pi, to score it frame by frame on the scenes with gate test tags. In scenes where it should avoid to the left or right, it is given that intent and must steer at least 5.25°; in straight scenes it is given no intent (no preference) and must stay within 5.25°. The recorded intent is not used. The result is kept as <code>gate.json</code> in the model's folder and shown in the details under <a href="#/manual?s=cc-models">Models</a>. <em>“Deploy to Pi” runs this test itself and does not send a model that fails</em>. It replays recorded images, so it cannot test driving, where the model's decisions change the next image.</p>
+    <p>To pass (proposed values): at least 5 frames each of avoiding and straight scenes, a pass rate of at least 70% for left and right and 90% for straight, and no more than 5 points below the baseline (the version in use on the Pi, or else the <span class="badge stage-approved">Approved</span> one).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--model_dir</code></td><td>Model to test (<code>models/&lt;version&gt;</code>). Not needed with <code>--list</code></td><td>—</td></tr>
+      <tr><td><code>--baseline</code></td><td>Baseline model. <code>auto</code> is the version in use on the Pi or the approved one, <code>none</code> means no comparison</td><td><code>auto</code></td></tr>
+      <tr><td><code>--data_dir</code></td><td>Folders to look for scenes in (more than one allowed)</td><td><code>data/raw data/interventions</code></td></tr>
+      <tr><td><code>--min_cases</code> / <code>--max_drop</code></td><td>Number of scenes needed / largest drop from the baseline allowed (0–1)</td><td><code>5</code> / <code>0.05</code></td></tr>
+      <tr><td><code>--list</code></td><td>Only shows the number of gate test scenes, without scoring</td><td>None</td></tr>
+      <tr><td><code>--no_write</code></td><td>Does not write <code>gate.json</code></td><td>None</td></tr>
+    </tbody></table>
+    <p class="example">Examples: <code>--model_dir models/v007</code> / choose the baseline <code>--model_dir models/v007 --baseline models/v006</code> / see the scenes <code>--list</code></p>
+  </div>
+
+  <div class="tool" id="tool-registry_compare">
+    <h4>Compare models <code>src.e2e.registry.compare</code></h4>
+    <p class="when"><b>When to use</b>: to print data and models as text tables (a simple version of the Models page in Control Center).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--target</code></td><td>One of <code>all</code>, <code>datasets</code>, <code>models</code></td><td><code>all</code></td></tr>
+      <tr><td><code>--data_dir</code> / <code>--models_dir</code></td><td>Data folder / model folder</td><td><code>data/raw</code> / <code>models</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <h3 id="tools-deploy"><span class="ph-icon" data-phase="deploy" style="--ph: #2f9e5b"></span> Deploy — send a model to the Pi and put it in use</h3>
+  <div class="note warn"><b>Preparing tools that connect to the Pi</b>: set the destination with “SSH destination of the Pi” on the <a href="#/manual?s=cc-settings">Settings</a> page, or put <code>--host pi@raspberrypi.local</code> before the other arguments. Jobs in Control Center cannot enter a password, so <em>set up an SSH key that connects without one</em>.</div>
+
+  <div class="tool" id="tool-bundle">
+    <h4>Build bundle <code>src.e2e.deploy.bundle</code></h4>
+    <p class="when"><b>When to use</b>: to make the folder that is sent to the Pi and check in advance that the Pi can load it (file hashes, input size, no unsupported operations). “Deploy to Pi” does this itself.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--model_dir</code> <span class="req">required</span></td><td>Model to send (<code>models/&lt;version&gt;</code>)</td><td>—</td></tr>
+      <tr><td><code>--output</code></td><td>Folder for the bundle</td><td><code>dist/models</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-deploy_push">
+    <h4>Deploy to Pi <code>src.e2e.deploy.pi push</code> <span class="badge confirm-badge">Changes the Pi</span></h4>
+    <p class="when"><b>When to use</b>: to put an adopted model on the Pi and into use. It is used from the next time autonomous driving starts. <em>Send a model that is “Approved”</em> (otherwise you get a warning). The <a href="#/manual?s=tool-gate">Gate test</a> runs first, and <em>a model that fails is not sent and the reason is shown</em>. The deployment is recorded together with the test result.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>push</code> <span class="req">required</span></td><td>The action, to deploy (write it first)</td><td>—</td></tr>
+      <tr><td><code>--model_dir</code> <span class="req">required</span></td><td>Model to send (<code>models/&lt;version&gt;</code>)</td><td>—</td></tr>
+      <tr><td><code>--no_activate</code></td><td>Only puts it on the Pi, without using it</td><td>None</td></tr>
+      <tr><td><code>--skip_gate "reason"</code></td><td>Sends it without the gate test. A reason is required and is kept in the deployment record</td><td>None</td></tr>
+      <tr><td><code>--baseline</code> / <code>--gate_data_dir</code></td><td>Baseline of the gate test / folders to look for scenes in</td><td><code>auto</code> / <code>data/raw data/interventions</code></td></tr>
+      <tr><td><code>--host</code> (before <code>push</code>)</td><td>Destination. Without it, <code>PICARX_SSH_HOST</code></td><td>environment variable</td></tr>
+      <tr><td><code>--pi_bin</code> (before <code>push</code>)</td><td>Executable on the Pi</td><td><code>~/picar-x-rust</code></td></tr>
+    </tbody></table>
+    <p class="example">Examples: <code>push --model_dir models/v006</code> / choose the destination <code>--host pi@raspberrypi.local push --model_dir models/v006</code></p>
+  </div>
+
+  <div class="tool" id="tool-deploy_rollback">
+    <h4>Roll back the Pi's model <code>src.e2e.deploy.pi rollback</code> <span class="badge confirm-badge">Changes the Pi</span></h4>
+    <p class="when"><b>When to use</b>: when a deployed model drives badly, to go back at once to the version used before it. The only argument is <code>rollback</code> (the destination is the same as for deploying).</p>
+  </div>
+
+  <div class="tool" id="tool-deploy_list">
+    <h4>List models on the Pi <code>src.e2e.deploy.pi list</code></h4>
+    <p class="when"><b>When to use</b>: to see the versions on the Pi and the one in use. Use it when “In use on the Pi” and “Version used in the Pi's last run” on the Overview page differ. The only argument is <code>list</code>.</p>
+  </div>
+
+  <h3 id="tools-operate"><span class="ph-icon" data-phase="operate" style="--ph: #c8467f"></span> Drive — drive on the Pi and record runs and interventions</h3>
+  <div class="note">“Fetch run logs” connects to the Pi. Prepare it as for <a href="#/manual?s=tools-deploy">Deploy</a>.</div>
+
+  <div class="tool" id="tool-pi_autopilot">
+    <h4>Autonomous driving on the Pi <code>src.e2e.pi_autopilot</code> <span class="badge moves">Moves the car</span></h4>
+    <p class="when"><b>When to use</b>: to drive autonomously with the model in use on the Pi. The Pi does the inference and decides how to avoid obstacles; the PC starts, watches and stops it. To stop, use “■ Stop the car and end” on the job's page, or the emergency stop.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--speed</code></td><td>Forward speed (below 40 the wheels do not turn)</td><td><code>50</code></td></tr>
+      <tr><td><code>--intent</code></td><td>Direction you want to go: <code>any</code>, <code>left</code>, <code>right</code></td><td><code>any</code></td></tr>
+      <tr><td><code>--gamepad</code></td><td>Lets a person take over with the gamepad. The images and controls during that time are kept as training data</td><td>None</td></tr>
+      <tr><td><code>--corrections_dir</code></td><td>Where to put the data from taking over</td><td><code>data/interventions</code></td></tr>
+      <tr><td><code>--place</code></td><td>Name of the place the car is in. Tells you if the floor values differ from the usual floor there</td><td>None</td></tr>
+    </tbody></table>
+    <p class="example">Examples: <code>--speed 50</code> / intervene with the gamepad <code>--speed 50 --gamepad</code> / to the left <code>--speed 50 --intent left</code></p>
+  </div>
+
+  <div class="tool" id="tool-deploy_pull_runs">
+    <h4>Fetch run logs <code>src.e2e.deploy.pi pull-runs</code></h4>
+    <p class="when"><b>When to use</b>: after autonomous driving on the Pi, to bring the run logs to the PC. They appear on the Runs page and in the “Runs &amp; deployment” tab of the model.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>pull-runs</code> <span class="req">required</span></td><td>The action, to fetch</td><td>—</td></tr>
+      <tr><td><code>--pi_runs</code></td><td>Folder of the logs on the Pi</td><td><code>~/picarx/runs</code></td></tr>
+      <tr><td><code>--runs_dir</code></td><td>Where to put them on the PC</td><td><code>data/runs</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-deploy_pull_clips">
+    <h4>Fetch records around stops <code>src.e2e.deploy.pi pull-clips</code></h4>
+    <p class="when"><b>When to use</b>: to see in images why the car stopped. Brings the images and sensor values from 20 seconds before to 5 seconds after each safety stop, intervention and emergency stop to the PC. They are pictures of the inside of a home, so they are not sent anywhere else.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>pull-clips</code> <span class="req">required</span></td><td>The action, to fetch</td><td>—</td></tr>
+      <tr><td><code>--pi_clips</code></td><td>Folder of the logs on the Pi</td><td><code>~/picarx/clips</code></td></tr>
+      <tr><td><code>--clips_dir</code></td><td>Where to put them on the PC</td><td><code>data/clips</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-pi_headroom">
+    <h4>Measure spare capacity of the Pi <code>src.e2e.pi_headroom</code></h4>
+    <p class="when"><b>When to use</b>: after you add a function to the Pi, or when driving seems slow. Measures the CPU, memory, temperature, power supply, Wi-Fi and free space on the SD card. This tool does not move the car. To see the speed of the driving loop too, start <a href="#/manual?s=tool-pi_autopilot">Autonomous driving on the Pi</a> first.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--seconds</code></td><td>Measuring time (seconds)</td><td><code>60</code></td></tr>
+      <tr><td><code>--output</code></td><td>JSON file for the result</td><td>None</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-weakness">
+    <h4>Find difficult situations <code>src.e2e.evaluation.weakness</code></h4>
+    <p class="when"><b>When to use</b>: to decide what driving data to collect next. Compares how often interventions and automatic stops happen per driving time in each situation 2 seconds before them (distance ahead, steering, intent, slowing down). Only patterns that are unlikely to be chance are reported as concentrated.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--runs_dir</code></td><td>Folder of the run logs</td><td><code>data/runs</code></td></tr>
+      <tr><td><code>--model</code></td><td>Looks only at runs of this model version</td><td>all</td></tr>
+      <tr><td><code>--json</code></td><td>Prints JSON instead of tables</td><td>None</td></tr>
+    </tbody></table>
+    <p>With only a few minutes of run logs, it is normal that nothing is found.</p>
+  </div>
+
+  <div class="tool" id="tool-places_floor">
+    <h4>Check the floor of a place <code>src.e2e.places.floor</code></h4>
+    <p class="when"><b>When to use</b>: before driving, to check that the floor sensor sees the usual floor of that place. If it is calibrated on a cable or a rug, it notices drops late. Put the car on the floor and run it. The car does not move.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>check place</code></td><td>Calibrates on the current floor and compares with the usual values. If they are close, they are remembered</td><td>—</td></tr>
+      <tr><td><code>--accept</code></td><td>Used with <code>check</code>. Remembers a different floor as another usual floor of that place</td><td>None</td></tr>
+      <tr><td><code>list</code></td><td>Shows the remembered values for each place</td><td>—</td></tr>
+      <tr><td><code>forget place</code></td><td>Forgets the floor values of that place</td><td>—</td></tr>
+      <tr><td><code>--file</code></td><td>File of the place graph. Write it before the action</td><td><code>data/places/graph.json</code></td></tr>
+    </tbody></table>
+    <p>Teach the place first by telling the robot, for example 「ここはリビングだよ」 (this is the living room).</p>
+  </div>
+
+  <div class="tool" id="tool-interventions">
+    <h4>Summarize interventions <code>src.e2e.evaluation.interventions</code></h4>
+    <p class="when"><b>When to use</b>: to print a table of interventions by people and by the safety functions for each model, from the run logs (the same as the Runs page).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--runs_dir</code></td><td>Folder of the run logs</td><td><code>data/runs</code></td></tr>
+      <tr><td><code>--json</code></td><td>Prints JSON instead of a table</td><td>None</td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-map_replay">
+    <h4>Redraw a map <code>src.e2e.mapping.replay</code></h4>
+    <p class="when"><b>When to use</b>: to redraw a map from a run log without driving, as an image with the environment map and the confidence map side by side (<code>data/maps/replay_&lt;run ID&gt;.png</code>), or to open a saved map (<code>.npz</code>). If you only want to look, pressing a run on the <a href="#/manual?s=cc-runs">Runs</a> page is quicker.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--run</code></td><td>Folder of a run log (<code>data/runs/&lt;run ID&gt;</code>). With <code>data/runs</code>, the latest run. Use either this or <code>--map</code></td><td>—</td></tr>
+      <tr><td><code>--map</code></td><td>Map to open (<code>.npz</code>). With <code>data/maps</code>, the last saved map. Make maps first with <code>--save_map</code></td><td>—</td></tr>
+      <tr><td><code>--drift_dps</code></td><td>Leftward drift added while the car moves (degrees per second). 14 for the floor runs of 2026-11</td><td><code>0</code></td></tr>
+      <tr><td><code>--no_corrections</code></td><td>Draws only from the Pi's log, without a person's corrections</td><td>None</td></tr>
+      <tr><td><code>--out</code></td><td>Where to save the image</td><td><code>data/maps/replay_&lt;name&gt;.png</code></td></tr>
+      <tr><td><code>--save_map</code></td><td>Also saves the state of the map (<code>.npz</code>) next to the image</td><td>None</td></tr>
+      <tr><td><code>--show</code></td><td>Opens a window (press any key to close it)</td><td>None</td></tr>
+      <tr><td><code>--size</code></td><td>Size of each map (pixels)</td><td><code>640</code></td></tr>
+    </tbody></table>
+    <p>Maps saved with <code>--save_map</code> before 2026-12-16 have no measurement counts, so only the environment map is shown. Save them again with <code>--run … --save_map</code> to get both.</p>
+  </div>
+
+  <h3 id="tools-common"><span class="ph-icon" data-phase="common" style="--ph: #898781"></span> General — the Pi driving server</h3>
+  <div class="note warn"><b>Preparation</b>: these tools log in to the Pi over ssh. Jobs cannot enter a password, so <em>set up a key that logs in without one</em> (you are ready if <code>ssh -o BatchMode=yes &lt;destination&gt; true</code> ends without an error in PowerShell). If you set the destination on the <a href="#/manual?s=cc-settings">Settings</a> page, you do not need <code>--host</code> each time. None of them moves the car.</div>
+
+  <div class="tool" id="tool-backup">
+    <h4>Back up <code>src.backup</code></h4>
+    <p class="when"><b>When to use</b>: after you collect driving data or make a model. Back up when “Data has been added since the last backup” appears under “Needs attention” on the Overview page. Copies driving data, models and the memory of conversations to another disk, set as “Backup destination” in <a href="#/manual?s=cc-settings">Settings</a>.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--check</code></td><td>Only counts the files not copied yet, without copying</td><td>None</td></tr>
+      <tr><td><code>--verify</code></td><td>Checks that the content of the copied files is the same as the originals</td><td>None</td></tr>
+      <tr><td><code>--restore_to</code></td><td>Restores the backup to the empty folder you name</td><td>None</td></tr>
+      <tr><td><code>--to</code></td><td>Copies to another place, this time only</td><td>from the configuration</td></tr>
+    </tbody></table>
+    <p>Only new and changed files are copied, and copies are never deleted. You can leave the conversation window open. The data includes images from inside your home and conversations, so a folder that syncs with a cloud service such as OneDrive is refused.</p>
+  </div>
+
+  <div class="tool" id="tool-memory_summarize">
+    <h4>Summarize conversations <code>src.memory.summarize</code></h4>
+    <p class="when"><b>When to use</b>: after many conversations, while you are not using the PC. Short summaries of finished conversations help the robot answer questions such as what you talked about last week. They are made by the AI on the PC and nothing is sent out. Each conversation takes a few seconds (the first one waits for the model to load).</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--limit</code></td><td>Number of conversations to summarize at a time</td><td><code>10</code></td></tr>
+      <tr><td><code>--list</code></td><td>Shows the existing summaries without making new ones</td><td>None</td></tr>
+    </tbody></table>
+    <p>A sentence in a summary is dropped if its words do not appear in the original conversation. The original conversations are not deleted. Summaries are used only when you talk with the AI on the PC.</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_start">
+    <h4>Start the Pi driving server <code>src.e2e.deploy.pi_server start</code></h4>
+    <p class="when"><b>When to use</b>: after you switch on the Pi, before talking, driving by hand, collecting data or driving autonomously. It does the same as running <code>./picar-x-rust</code> after <code>ssh &lt;destination&gt;</code>, and keeps running after ssh disconnects. It does nothing if the server is already running. The output is kept in <code>~/picarx/server.log</code> on the Pi, and the previous one becomes <code>server.log.1</code>. Once it is running, “Pi connected” appears at the top right.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--no_cliff_guard</code></td><td>Turns off drop detection (only for driving on the floor; the same as the floor version below)</td><td>None</td></tr>
+      <tr><td><code>--host</code> (before <code>start</code>)</td><td>Destination. Without it, <code>PICARX_SSH_HOST</code> (environment variable or <code>python/.env</code>)</td><td>—</td></tr>
+      <tr><td><code>--pi_bin</code> (before <code>start</code>)</td><td>Executable on the Pi</td><td><code>~/picar-x-rust</code></td></tr>
+    </tbody></table>
+  </div>
+
+  <div class="tool" id="tool-pi_server_start_floor">
+    <h4>Start the Pi driving server (floor) <code>src.e2e.deploy.pi_server start --no_cliff_guard</code> <span class="badge confirm-badge">No drop detection</span></h4>
+    <p class="when"><b>When to use</b>: for driving on the floor. A black mat looks like a drop and stops the car, so this starts the server with drop detection off (<code>PICARX_DISABLE_CLIFF_GUARD=1</code>). <em>Never use it on a table or anywhere the car could fall</em>. To see which way it is running, look at “State” or at “Drop detection” on the <a href="#/manual?s=cc-components">Structure</a> page. To switch, stop the server and start it again.</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_stop">
+    <h4>Stop the Pi driving server <code>src.e2e.deploy.pi_server stop</code> <span class="badge confirm-badge">Changes the Pi</span></h4>
+    <p class="when"><b>When to use</b>: when you have finished driving, or before you change the drop detection setting. If the car is driving autonomously, it is stopped first. Waits up to 10 seconds for the server to stop.</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_status">
+    <h4>State of the Pi driving server <code>src.e2e.deploy.pi_server status</code></h4>
+    <p class="when"><b>When to use</b>: when you see “Pi not connected”, to check whether the driving server is running and drop detection is on, and to see the last lines of its output. <code>log --lines 50</code> shows more of the output. The commit of the running version is in parentheses on the <code>Build:</code> line. <code>versions</code> lists the current version and the earlier ones kept on the Pi.</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_install">
+    <h4>Update the Pi driving server <code>src.e2e.deploy.pi_server install</code> <span class="badge confirm-badge">Changes the Pi</span></h4>
+    <p class="when"><b>When to use</b>: when you have a new build of the driving server (Rust). <a href="#/manual?s=tool-pi_server_stop">Stop</a> it first, update it, and then <a href="#/manual?s=tool-pi_server_start">start</a> it. It refuses while the server is running.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--binary</code></td><td>Executable to send (built for the Pi)</td><td><code>rust/target/aarch64-unknown-linux-gnu/release/picar-x-rust</code></td></tr>
+    </tbody></table>
+    <p>Before replacing the server, it checks that the file did not change on the way and that it runs on that Pi. If not, the current version stays. Up to five earlier versions are kept in <code>~/picar-x-rust.old/</code> on the Pi. Check on the <code>Build:</code> line shown at the start that the new version is running.</p>
+  </div>
+
+  <div class="tool" id="tool-pi_server_rollback">
+    <h4>Roll back the Pi driving server <code>src.e2e.deploy.pi_server rollback</code> <span class="badge confirm-badge">Changes the Pi</span></h4>
+    <p class="when"><b>When to use</b>: when something is wrong after an update. Stop the server, roll back and start it. Doing it again returns to the version you rolled back from.</p>
+    <table class="args"><thead><tr><th>Argument</th><th>Meaning</th><th>Default</th></tr></thead><tbody>
+      <tr><td><code>--to</code></td><td>Version to go back to: a name shown by <code>versions</code> (at least the first 4 characters)</td><td>the previous version</td></tr>
+    </tbody></table>
+  </div>
+
+</section>
+
+<section id="trouble">
+  <h2>Troubleshooting</h2>
+  <table>
+    <thead><tr><th>Symptom</th><th>Cause and what to do</th></tr></thead>
+    <tbody>
+      <tr><td>“The Control Center server has stopped”</td><td>The Control Center server has stopped. Start it again and reload the page</td></tr>
+      <tr><td>“The token does not match”</td><td>The server makes a new token each time it starts. Reload the page</td></tr>
+      <tr><td>The top right shows “Pi not connected”</td><td>Check the Pi's power, the Wi-Fi and the API server on the Pi (<code>./picar-x-rust</code>). Work that does not use the car (training, evaluation, management) is not affected</td></tr>
+      <tr><td>A job that deploys to or fetches from the Pi hangs or fails</td><td>If SSH asks for a password, a job cannot enter it. Set up a key to connect, or run it in a terminal</td></tr>
+      <tr><td>A model shows “Action needed”</td><td>The data changed after training, or the ONNX file is missing. See the reason in the traceability check on the model's page, then restore the data or train again</td></tr>
+      <tr><td>Collecting runs at less than 10 fps</td><td>The Wi-Fi is weak or the Pi is under heavy load. Collect closer to the Pi, or stop other work</td></tr>
+      <tr><td>A window you opened closes suddenly</td><td>If you opened it from the launcher, the reason appears in the log at the bottom and the output is kept in <code>python/data/logs/</code>. If you opened it from Control Center, it is in the log under “Jobs”</td></tr>
+      <tr><td>Text in a Qt window overlaps or is cut off</td><td>Make the window wider or move the column borders. The right column scrolls when there is not enough room</td></tr>
+    </tbody>
+  </table>
+</section>
+
+</article>

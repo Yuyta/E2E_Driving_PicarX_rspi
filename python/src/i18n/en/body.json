@@ -1,0 +1,21 @@
+{
+  "前向きカメラ": "Front camera",
+  "前方の超音波 1 本": "One front ultrasonic sensor",
+  "床のグレースケール 3ch": "3-channel grayscale floor sensor",
+  "ジャイロ（I2C）": "Gyro (I2C)",
+  "ジャイロ（I2C、GY-521）": "Gyro (I2C, GY-521)",
+  "M1 の再構築後": "After the M1 rebuild",
+  "舵0で左へ寄るので DIR_SERVO_OFFSET で補正（3秒 −0.4°）": "Drifted left with the steering at 0, so corrected with DIR_SERVO_OFFSET (−0.4° in 3 s)",
+  "左右の後輪の差を補正": "Corrected the rear wheel balance",
+  "MOTOR_BALANCE=10 で直進3秒 −0.8°。2026-11-16 には同じ値で毎秒約 −14° まで左へ寄った": "−0.8° in 3 s straight with MOTOR_BALANCE=10. On 2026-11-16 the same value drifted left at about −14° per second",
+  "補正を 0 に戻す（M6 まで）": "Correction back to 0 (until M6)",
+  "M6（前輪の点検、ジャイロ）まで調整しないと決めた。戻した日時は記録からの推定なので、Pi の ~/.env と合わせて確かめる": "Decided not to tune until M6 (front wheel check, gyro). The date of the change is estimated from records, so check it against ~/.env on the Pi",
+  "前輪の座金を減らし、舵の中心を 0 に": "Fewer front wheel washers, steering center at 0",
+  "前輪の座金 B を左右とも3枚から2枚に減らし、左の前輪の引きずりを直した。舵0の向きの変化は 0.3秒で −0.5〜+2.6°。直進3秒は未測定": "Reduced washer B on both front wheels from 3 to 2, which fixed the dragging left front wheel. Heading change at steering 0 is −0.5 to +2.6° in 0.3 s. 3 s straight not measured",
+  "ジャイロを追加": "Added a gyro",
+  "ジャイロは部品の面が下、傾き約7.5°。直進補正（PICARX_HEADING_HOLD）は切で使う。直進3秒は、補正なし・ありとも3回ずつ 1° 以内": "The gyro is mounted component side down, tilted about 7.5°. Used with the straight-driving correction (PICARX_HEADING_HOLD) off. 3 s straight stayed within 1° in 3 runs each, with and without the correction",
+  "超音波 HC-SR04": "HC-SR04 ultrasonic",
+  "グレースケール 3ch": "3-channel grayscale",
+  "Robot HAT の ADC A4": "ADC A4 of the Robot HAT",
+  "GY-521（MPU-6050、I2C の 0x68）": "GY-521 (MPU-6050, I2C 0x68)"
+}

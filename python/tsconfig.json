@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "types": []
   },
-  "files": ["src/gui/web/static/app.js", "src/gui/web/api.d.ts"]
+  "files": ["src/gui/web/static/i18n.js", "src/gui/web/static/app.js", "src/gui/web/api.d.ts"]
 }

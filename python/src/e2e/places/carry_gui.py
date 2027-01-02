@@ -41,6 +41,7 @@ from src.e2e.places.graph import PlaceError, PlaceStore
 from src.e2e.places.images import VisitWriter, default_images_dir, load_visits
 from src.e2e.places.laps import DEFAULT_LAPS, LAP_SEC, MOVE_SEC, STALE_SEC, LapSession
 from src.e2e.sound import beep
+from src.i18n import tr
 from src.picarx_client.client import PicarxClient
 
 POLL_MS = 25
@@ -96,9 +97,9 @@ class LapCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 10)
         layout.setSpacing(4)
-        caption = QLabel(f"{number}か所目")
+        caption = QLabel(tr(f"{number}か所目"))
         caption.setObjectName("tileLabel")
-        self.state = theme.pill("まだ")
+        self.state = theme.pill(tr("まだ"))
         self.detail = QLabel("")
         self.detail.setObjectName("hint")
         self.detail.setWordWrap(True)
@@ -117,7 +118,7 @@ class LapCard(QFrame):
 class CarryWindow(QMainWindow):
     def __init__(self, place: Optional[str] = None, client=None, store=None, images_dir=None):
         super().__init__()
-        self.setWindowTitle("場所の画像を集める — PiCar-X")
+        self.setWindowTitle(tr("場所の画像を集める — PiCar-X"))
         self.setWindowIcon(theme.icon_pixmap(ICON, theme.ACCENT, 64))
         self.resize(1080, 780)
         self.client = client or PicarxClient()
@@ -146,11 +147,11 @@ class CarryWindow(QMainWindow):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
         bar, right = theme.header(
-            "場所の画像を集める",
-            "車を床の高さで持ち、合図に合わせて1か所ずつ1周する",
+            tr("場所の画像を集める"),
+            tr("車を床の高さで持ち、合図に合わせて1か所ずつ1周する"),
             icon_svg=ICON,
         )
-        self.lbl_camera = theme.pill("カメラを待っています", "warn")
+        self.lbl_camera = theme.pill(tr("カメラを待っています"), "warn")
         right.addWidget(self.lbl_camera)
         outer.addWidget(bar)
 
@@ -161,7 +162,7 @@ class CarryWindow(QMainWindow):
 
         left = QVBoxLayout()
         left.setSpacing(10)
-        self.camera = QLabel("カメラの画像を待っています")
+        self.camera = QLabel(tr("カメラの画像を待っています"))
         self.camera.setObjectName("cameraView")
         self.camera.setAlignment(Qt.AlignCenter)
         self.camera.setMinimumSize(480, 320)
@@ -174,19 +175,19 @@ class CarryWindow(QMainWindow):
         self.lbl_phase_sub.setAlignment(Qt.AlignCenter)
         self.lbl_phase_sub.setObjectName("muted")
         left.addWidget(self.lbl_phase_sub)
-        self.bar_time = self._bar(left, "時間", round(LAP_SEC * 10))
-        self.bar_turn = self._bar(left, "回った量（推定）", 360)
+        self.bar_time = self._bar(left, tr("時間"), round(LAP_SEC * 10))
+        self.bar_turn = self._bar(left, tr("回った量（推定）"), 360)
         body.addLayout(left, 3)
 
         side = QVBoxLayout()
         side.setSpacing(12)
-        group = QGroupBox("集める部屋")
+        group = QGroupBox(tr("集める部屋"))
         form = QVBoxLayout(group)
         form.setSpacing(8)
         self.combo = QComboBox()
         self.combo.setEditable(True)
         self.combo.setInsertPolicy(QComboBox.NoInsert)
-        self.combo.lineEdit().setPlaceholderText("選ぶか、新しい部屋の名前を書く")
+        self.combo.lineEdit().setPlaceholderText(tr("選ぶか、新しい部屋の名前を書く"))
         self.combo.currentTextChanged.connect(self._show_history)
         form.addWidget(self.combo)
         self.lbl_history = QLabel()
@@ -194,7 +195,7 @@ class CarryWindow(QMainWindow):
         self.lbl_history.setWordWrap(True)
         form.addWidget(self.lbl_history)
         row = QHBoxLayout()
-        row.addWidget(QLabel("写す場所の数"))
+        row.addWidget(QLabel(tr("写す場所の数")))
         row.addStretch(1)
         self.spin = QSpinBox()
         self.spin.setObjectName("stepper")
@@ -209,27 +210,29 @@ class CarryWindow(QMainWindow):
         for widget in (self.btn_less, self.spin, self.btn_more):
             row.addWidget(widget)
         form.addLayout(row)
-        self.check_voice = QCheckBox("車の声でも合図する")
+        self.check_voice = QCheckBox(tr("車の声でも合図する"))
         self.check_voice.setChecked(True)
         form.addWidget(self.check_voice)
         side.addWidget(group)
 
-        self.btn = QPushButton("始める")
+        self.btn = QPushButton(tr("始める"))
         self.btn.setObjectName("primary")
         self.btn.setMinimumHeight(48)
         self.btn.clicked.connect(self._toggle)
         side.addWidget(self.btn)
 
-        guide = QGroupBox("進め方")
+        guide = QGroupBox(tr("進め方"))
         guide_layout = QVBoxLayout(guide)
         text = QLabel(
-            f"1. 始めると {MOVE_SEC:.0f} 秒の準備の時間があります。車の後ろを持ち、床すれすれで"
-            "カメラを体と反対側へ向けます（足が写りにくくなります）。\n"
-            f"2. 「回してください」で、その場で {LAP_SEC:.0f} 秒かけて1周します。「半分」で"
-            "反対側を向いているくらいが目安です。\n"
-            "3. 「止めてください」の後に結果を言います。できていたら1〜2m動いて待ちます。"
-            "やり直しの時は同じ場所で待ちます。\n\n"
-            "車輪は動きません。部屋の明かりはつけてください。"
+            tr(
+                f"1. 始めると {MOVE_SEC:.0f} 秒の準備の時間があります。車の後ろを持ち、床すれすれで"
+                "カメラを体と反対側へ向けます（足が写りにくくなります）。\n"
+                f"2. 「回してください」で、その場で {LAP_SEC:.0f} 秒かけて1周します。「半分」で"
+                "反対側を向いているくらいが目安です。\n"
+                "3. 「止めてください」の後に結果を言います。できていたら1〜2m動いて待ちます。"
+                "やり直しの時は同じ場所で待ちます。\n\n"
+                "車輪は動きません。部屋の明かりはつけてください。"
+            )
         )
         text.setWordWrap(True)
         guide_layout.addWidget(text)
@@ -267,7 +270,7 @@ class CarryWindow(QMainWindow):
         try:
             self.combo.addItems([p.name for p in self.store.load().places.values()])
         except (PlaceError, OSError, ValueError) as error:
-            self.lbl_history.setText(f"場所の一覧を読めません: {error}")
+            self.lbl_history.setText(tr(f"場所の一覧を読めません: {error}"))
         self.combo.setCurrentIndex(-1)
         self.combo.setEditText(select or "")
 
@@ -276,23 +279,25 @@ class CarryWindow(QMainWindow):
             place = self.store.load().find(name) if name.strip() else None
             visits = load_visits(self.images_dir) if place else []
         except (PlaceError, OSError, ValueError, RuntimeError) as error:
-            self.lbl_history.setText(str(error))
+            self.lbl_history.setText(tr(str(error)))
             return
         if place is None:
-            self.lbl_history.setText("新しい部屋です。始める時に登録します" if name.strip() else "")
+            self.lbl_history.setText(
+                tr("新しい部屋です。始める時に登録します") if name.strip() else ""
+            )
             return
         days = [v.started_at[5:10].replace("-", "/") for v in visits if v.place == place.id]
         if not days:
-            self.lbl_history.setText("まだ集めていません")
+            self.lbl_history.setText(tr("まだ集めていません"))
             return
-        more = "" if len(set(days)) > 1 else "。別の日にもう1回集めると正答率を測れます"
-        self.lbl_history.setText(f"これまで {len(days)}回（{'、'.join(days)}）{more}")
+        more = "" if len(set(days)) > 1 else tr("。別の日にもう1回集めると正答率を測れます")
+        self.lbl_history.setText(tr(f"これまで {len(days)}回（{tr('、').join(days)}）{more}"))
 
     # ------------------------------------------------------------------ 進行
 
     def _toggle(self) -> None:
         if self.session is not None:
-            self._finish("途中で終えました")
+            self._finish(tr("途中で終えました"))
             return
         place_id = self._place_id()
         if place_id is None:
@@ -302,18 +307,18 @@ class CarryWindow(QMainWindow):
         writer = VisitWriter(self.images_dir, place_id, "carry")
         self.session = LapSession(writer, self.spin.value(), self._cue)
         self._set_editable(False)
-        self.btn.setText("ここで終える（できた分は残す）")
+        self.btn.setText(tr("ここで終える（できた分は残す）"))
 
     def _place_id(self) -> Optional[str]:
         """選んだ部屋の ID。新しい名前は確かめてから登録する"""
         name = self.combo.currentText().strip()
         try:
             if not name:
-                raise PlaceError("部屋を選ぶか、新しい名前を書いてください")
+                raise PlaceError(tr("部屋を選ぶか、新しい名前を書いてください"))
             place = self.store.load().find(name)
             if place is None:
                 answer = QMessageBox.question(
-                    self, "新しい部屋", f"「{name}」を新しい部屋として登録しますか？"
+                    self, tr("新しい部屋"), tr(f"「{name}」を新しい部屋として登録しますか？")
                 )
                 if answer != QMessageBox.Yes:
                     return None
@@ -322,7 +327,7 @@ class CarryWindow(QMainWindow):
                 self._reload_places(place.name)
             return place.id
         except (PlaceError, OSError, ValueError) as error:
-            QMessageBox.warning(self, "始められません", str(error))
+            QMessageBox.warning(self, tr("始められません"), tr(str(error)))
             return None
 
     def _cue(self, kind: str, text: str) -> None:
@@ -334,10 +339,14 @@ class CarryWindow(QMainWindow):
     def _finish(self, reason: str) -> None:
         session, self.session = self.session, None
         visit = session.writer.finish()
-        done = f"{session.spot}か所、{len(visit.shots)}枚を保存しました" if visit else "保存なし"
-        self._saved = f"{reason}（{done}）"
+        done = (
+            tr(f"{session.spot}か所、{len(visit.shots)}枚を保存しました")
+            if visit
+            else tr("保存なし")
+        )
+        self._saved = tr(f"{reason}（{done}）")
         self._set_editable(True)
-        self.btn.setText("始める")
+        self.btn.setText(tr("始める"))
         self._show_history(self.combo.currentText())
 
     def _set_editable(self, on: bool) -> None:
@@ -357,7 +366,7 @@ class CarryWindow(QMainWindow):
             self.session.tick()
             self._show_results(self.session)
             if self.session.state == LapSession.DONE:
-                self._finish("全部できました")
+                self._finish(tr("全部できました"))
         self._show_phase()
         self._show_connection()
 
@@ -373,57 +382,65 @@ class CarryWindow(QMainWindow):
     def _show_connection(self) -> None:
         live = time.monotonic() - self._last_frame <= STALE_SEC
         if not live:
-            text, level = "カメラにつながっていません", "bad"
+            text, level = tr("カメラにつながっていません"), "bad"
         elif self.voice.failed and self.check_voice.isChecked():
-            text, level = "車の声が出ません（PC の音だけ）", "warn"
+            text, level = tr("車の声が出ません（PC の音だけ）"), "warn"
         else:
-            text, level = "カメラ OK", "good"
+            text, level = tr("カメラ OK"), "good"
         if self.lbl_camera.text() != text:
             self.lbl_camera.setText(text)
             theme.set_level(self.lbl_camera, level)
             if not live:
                 self.camera.setText(
-                    "画像が届きません。車の電源と、Pi のサーバーの起動を確かめてください"
+                    tr("画像が届きません。車の電源と、Pi のサーバーの起動を確かめてください")
                 )
 
     def _show_results(self, session: LapSession) -> None:
         for number, card in enumerate(self.cards):
             tries = [r for r in session.results if r.spot == number]
             if session.state == LapSession.LAP and number == session.spot:
-                card.show_state("写しています", "accent", f"{len(session.meter.jpegs)}枚")
+                card.show_state(tr("写しています"), "accent", tr(f"{len(session.meter.jpegs)}枚"))
             elif tries and tries[-1].ok:
                 level = "good" if tries[-1].title.startswith("OK") else "warn"
-                card.show_state(tries[-1].title, level, tries[-1].detail)
+                card.show_state(tr(tries[-1].title), level, tr(tries[-1].detail))
             elif tries:
-                detail = f"{tries[-1].title}（{tries[-1].detail}）"
-                card.show_state("もう一度", "bad", detail)
+                detail = tr(f"{tries[-1].title}（{tries[-1].detail}）")
+                card.show_state(tr("もう一度"), "bad", detail)
             elif session.state == LapSession.MOVE and number == session.spot:
-                card.show_state("次はここ", "accent")
+                card.show_state(tr("次はここ"), "accent")
 
     def _show_phase(self) -> None:
         session = self.session
         elapsed = turned = 0.0
         color = theme.TEXT
         if session is None:
-            title = self._saved or "部屋を選んで「始める」を押してください"
-            sub = "" if self._saved is None else "続けて別の部屋も集められます"
+            title = self._saved or tr("部屋を選んで「始める」を押してください")
+            sub = "" if self._saved is None else tr("続けて別の部屋も集められます")
             color = theme.GOOD_INK if self._saved else theme.MUTED
         elif session.state == LapSession.LAP:
             left = session.remaining()
             elapsed = LAP_SEC - left
             turned = session.meter.turned_deg() or 0.0
-            title = f"ゆっくり回してください　あと {left:.0f} 秒"
+            title = tr(f"ゆっくり回してください　あと {left:.0f} 秒")
             # 時間と比べて早いか遅いかを、回している間に直せるように
-            sub = f"約 {turned:.0f}° 回りました（今の目安は {elapsed / LAP_SEC * 360:.0f}°）"
+            sub = tr(f"約 {turned:.0f}° 回りました（今の目安は {elapsed / LAP_SEC * 360:.0f}°）")
             color = theme.DANGER
         elif session.waiting_camera:
-            title, sub = "カメラを待っています", "つながると自動で続けます"
+            title, sub = tr("カメラを待っています"), tr("つながると自動で続けます")
             color = theme.WARN
         else:
             redo = bool(session.results) and not session.results[-1].ok
-            where = "同じ場所でもう一度" if redo else f"{session.spot + 1}か所目へ動いてください"
-            title = f"{where}　あと {session.remaining():.0f} 秒"
-            sub = session.results[-1].title if session.results else "車を床の高さで持ってください"
+            where = (
+                tr("同じ場所でもう一度")
+                if redo
+                else tr(f"{session.spot + 1}か所目へ動いてください")
+            )
+            title = tr(f"{where}　あと {session.remaining():.0f} 秒")
+            sub = (
+                tr(session.results[-1].title)
+                if session.results
+                else tr("車を床の高さで持ってください")
+            )
             color = theme.ACCENT
         if self.lbl_phase.property("ink") != color:
             self.lbl_phase.setProperty("ink", color)
@@ -436,7 +453,7 @@ class CarryWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.timer.stop()
         if self.session is not None:
-            self._finish("途中で終えました")
+            self._finish(tr("途中で終えました"))
         self.stream.stop()
         self.voice.close()
         super().closeEvent(event)

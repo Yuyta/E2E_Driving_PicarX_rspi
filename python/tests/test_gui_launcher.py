@@ -4,8 +4,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest  # noqa: E402
 from PySide6.QtCore import QProcess  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
+from src import i18n  # noqa: E402
 from src.gui import launcher  # noqa: E402
 from src.gui.launcher import WORKFLOWS, LauncherWindow  # noqa: E402
 from src.gui.tool_process import crash_text  # noqa: E402
@@ -100,6 +101,29 @@ def test_the_output_of_a_crashed_tool_is_kept(app, monkeypatch, tmp_path):
     assert "✗ 試し: 途中で止まりました" in text and kept.name in text
     # どの行を動かしていたかが残る
     assert "Fatal Python error: Aborted" in kept.read_text(encoding="utf-8")
+
+
+def test_output_that_arrives_in_pieces_is_kept_as_it_is(app):
+    """1行が2回に分かれて届いても、残す出力に改行を足さない"""
+    window = LauncherWindow()
+    process = QProcess()
+    for piece in (b"Fatal Python", b" error: Aborted\r\n", b"end\n"):
+        window._append_output("試し", piece, process)
+    assert process.property("output") == "Fatal Python error: Aborted\nend\n"
+    window.close()
+
+
+def test_the_language_button_rebuilds_the_window(app):
+    window = LauncherWindow()
+    window.log.append("前の出力")
+    window.centralWidget().findChild(QPushButton, "language").click()
+    button = window.centralWidget().findChild(QPushButton, "language")
+    assert window.windowTitle() == "PiCar-X Launcher" and "前の出力" in window.log.toPlainText()
+    labels = [label.text() for label in window.centralWidget().findChildren(QLabel)]
+    assert "Safety check" in labels and not [t for t in labels if i18n.HAS_JAPANESE.search(t)]
+    button.click()
+    assert window.windowTitle() == "PiCar-X ランチャー"
+    window.close()
 
 
 def test_crash_codes_are_explained():
