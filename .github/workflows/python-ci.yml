@@ -48,6 +48,27 @@ jobs:
       - name: Run pytest
         run: uv run --frozen pytest -q
 
+  docs-languages:
+    # 中身の対応は tests/test_docs_languages.py が確かめる。ここでは、片方の言語だけの変更を止める
+    name: Japanese and English documents change together
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Compare the changed files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed() { git diff --name-only "$BASE...HEAD" -- "docs/$1" | sed "s|^docs/$1/||" | sort; }
+          if ! diff <(changed ja) <(changed en); then
+            echo "::error::docs/ja and docs/en must change together (< only ja, > only en)"
+            exit 1
+          fi
+
   web-types:
     # Control Center の画面（素の JavaScript）の型だけを確かめる。何も作らず、配る app.js は変わらない
     name: Control Center screen types

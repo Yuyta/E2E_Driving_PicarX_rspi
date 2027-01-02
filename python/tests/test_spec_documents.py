@@ -10,11 +10,12 @@ import pytest
 
 ROOT = Path(__file__).parents[2]
 PYTHON = ROOT / "python"
-APPLICATION = ROOT / "docs" / "APPLICATION_SPECIFICATION.md"
+LANGUAGES = [ROOT / "docs" / "ja", ROOT / "docs" / "en"]
+APPLICATIONS = [folder / "APPLICATION_SPECIFICATION.md" for folder in LANGUAGES]
 DOCUMENTS = [
-    APPLICATION,
-    ROOT / "docs" / "E2E_SPECIFICATION.md",
-    ROOT / "docs" / "CALIBRATION_GUIDE.md",
+    *APPLICATIONS,
+    *(folder / "E2E_SPECIFICATION.md" for folder in LANGUAGES),
+    *(folder / "CALIBRATION_GUIDE.md" for folder in LANGUAGES),
     PYTHON / "src" / "gui" / "web" / "static" / "manual.html",
 ]
 PLACES = "python rust src tests scripts configs e2e agents places mapping safety registry dataset"
@@ -22,6 +23,10 @@ PLACES += " training evaluation motion deploy"
 # cargo などの、このプロジェクトの外の引数。--gui は「削除した」という説明
 OTHER_FLAGS = {"--check", "--all", "--all-targets", "--extra", "--release", "--target", "--locked"}
 OTHER_FLAGS |= {"--gui", "--yes"}  # --yes は npx（画面の型の確認）
+
+
+def _name(path: Path) -> str:
+    return f"{path.parent.name}/{path.name}"
 
 
 def _sources(*patterns: str):
@@ -38,7 +43,7 @@ def code() -> str:
     return "\n".join(p.read_text("utf-8", errors="ignore") for p in _sources(*patterns))
 
 
-@pytest.mark.parametrize("document", DOCUMENTS, ids=lambda p: p.name)
+@pytest.mark.parametrize("document", DOCUMENTS, ids=_name)
 def test_files_and_modules_in_the_documents_exist(document):
     text = document.read_text("utf-8")
     files = {
@@ -58,7 +63,7 @@ def test_files_and_modules_in_the_documents_exist(document):
     assert missing == []
 
 
-@pytest.mark.parametrize("document", DOCUMENTS, ids=lambda p: p.name)
+@pytest.mark.parametrize("document", DOCUMENTS, ids=_name)
 def test_arguments_in_the_documents_exist(document, code):
     # HTML の style の中の --ph は、引数ではなく CSS の変数
     text = re.sub(r'style="[^"]*"', "", document.read_text("utf-8"))
@@ -68,9 +73,10 @@ def test_arguments_in_the_documents_exist(document, code):
     assert flags - known - OTHER_FLAGS == set()
 
 
-def test_every_robot_api_is_in_the_specification():
+@pytest.mark.parametrize("document", APPLICATIONS, ids=_name)
+def test_every_robot_api_is_in_the_specification(document):
     routes = re.findall(r'"(/api/[\w/]+)"', (ROOT / "rust/src/api/mod.rs").read_text("utf-8"))
-    text = APPLICATION.read_text("utf-8")
+    text = document.read_text("utf-8")
     assert routes
     for route in routes:
         # `/api/autopilot/start`、`/stop` のように、続きだけを書くこともある

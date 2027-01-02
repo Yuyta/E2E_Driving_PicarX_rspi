@@ -1,4 +1,4 @@
-# 校正の症状と、考えられる原因（ROADMAP の M10 の5番）。元は docs/CALIBRATION_GUIDE.md
+# 校正の症状と、考えられる原因（ROADMAP の M10 の5番）。元は docs/ja/CALIBRATION_GUIDE.md
 #
 # - [[symptom]]: 自律校正が止まった理由か、人が見て気づいたこと
 # - [[cause]]: 原因。確かめる手間が小さい順に書く（同じ確からしさなら、この順に並ぶ）

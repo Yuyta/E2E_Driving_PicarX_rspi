@@ -1,31 +1,25 @@
 # PiCar-X
 
-Raspberry Pi 5 の PiCar-X（Rust）と PC（Python）で、人と話しながら家の中を走るロボットを作るプロジェクト。文書は `docs/` にまとめる。
+[日本語](README.ja.md)
 
-## 始め方
+A project to build a robot that drives around the home while talking with people, using a PiCar-X on a Raspberry Pi 5 (Rust) and a PC (Python). The documents are in [docs/en](docs/en/README.md) (English) and [docs/ja](docs/ja/README.md) (Japanese), always with the same content.
 
-PC 側は `uv` で動かす。
+The screens and the robot's conversation are currently in Japanese only.
+
+## Getting started
+
+The PC side runs with `uv`.
 
 ```powershell
 cd python
 uv sync --extra dev --extra e2e --extra voice
-uv run python -m src.gui.web        # Control Center（接続先や API キーは「設定」で決める）
-uv run python -m src.gui.launcher   # ランチャー（Qt）
+uv run python -m src.gui.web        # Control Center (set the car's address and API keys in 「設定」, Settings)
+uv run python -m src.gui.launcher   # launcher (Qt)
 uv run pytest tests
 ```
 
-各画面とツールの使い方は、Control Center の「操作マニュアル」（`python/src/gui/web/static/manual.html`）にある。Pi 側のビルドと起動は [APPLICATION_SPECIFICATION.md](docs/APPLICATION_SPECIFICATION.md) の §10。
+How to use each screen and tool is in the manual inside the Control Center (`python/src/gui/web/static/manual.html`, in Japanese). Building and starting the Pi side is in §10 of [APPLICATION_SPECIFICATION.md](docs/en/APPLICATION_SPECIFICATION.md).
 
-## 文書の一覧
+Plans and the current state are in [ROADMAP.md](docs/en/ROADMAP.md). The list of documents and the rules for changing them are in [docs/en/README.md](docs/en/README.md).
 
-| 文書 | 内容 |
-|---|---|
-| [ROADMAP.md](docs/ROADMAP.md) | 計画、順番、完了条件、決定事項 |
-| [APPLICATION_SPECIFICATION.md](docs/APPLICATION_SPECIFICATION.md) | アプリ、会話 Agent、Pi の API、設定、ビルドと起動 |
-| [E2E_SPECIFICATION.md](docs/E2E_SPECIFICATION.md) | 走行と MLOps の仕様、コマンド、実機の確認手順、装備（M6）の購入と取り付け |
-| [CALIBRATION_GUIDE.md](docs/CALIBRATION_GUIDE.md) | 走りの校正と出力の合わせ方。ほかの車でも使える手順と、PiCar-X の値 |
-| [agentic_ai_architecture_policy.md](docs/agentic_ai_architecture_policy.md) | 目標の構成と判断の理由 |
-| [CHAT_RESPONSIBILITY_PLAN.md](docs/CHAT_RESPONSIBILITY_PLAN.md) | 会話の窓口の分担（M11）の設計 |
-| [REVIEW_FINDINGS.md](docs/REVIEW_FINDINGS.md) | 未修正の課題 |
-
-`python/src/agents/knowledge/` の md は文書ではなく、会話 Agent が検索するデータなので、`docs/` には移さない。
+The Markdown files in `python/src/agents/knowledge/` are not documents but data the conversation agent searches, so they stay out of `docs/`.

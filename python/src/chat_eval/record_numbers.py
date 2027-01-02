@@ -4,7 +4,7 @@
     uv run python -m src.chat_eval.record_numbers --model neuracpu --part heldout
     uv run python -m src.chat_eval.record_numbers --model gemini --limit 25
 
-質問は、数字の差し込み（docs/CHAT_IMPROVEMENT_RESEARCH.md の段3）を作る前に書いて固定した
+質問は、数字の差し込み（docs/ja/CHAT_DESIGN.md の 3.3）を作る前に書いて固定した
 （2026-12-20）。外した質問に合わせて直した時は、新しい組を作る。
 期待する数は、その時の記録から求める（記録が増えても採点できるように）。書き方は、LLM に渡す
 記録の文（operator_chat/records.py）と同じにする。

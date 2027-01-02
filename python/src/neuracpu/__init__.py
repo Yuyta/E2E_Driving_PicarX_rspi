@@ -19,6 +19,6 @@ PiCar-X は NeuraCPU のモジュールを読まず、次の約束だけで使�
 
 会話の Agent は src/agents/research_agent.py、会話の評価は src/chat_eval/、検索させる資料は
 src/agents/knowledge/ にある。ここは会話の側を読まない（tests/test_layers.py が確かめる）。
-境界と評価の説明は、docs/APPLICATION_SPECIFICATION.md の §3.10 を参照。
+境界と評価の説明は、docs/ja/APPLICATION_SPECIFICATION.md の §3.10 を参照。
 NeuraCPU 単体の評価（bench_speed.py、bench_qa.py）は NeuraCPU のリポジトリにある。
 """
